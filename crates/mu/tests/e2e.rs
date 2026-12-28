@@ -3172,7 +3172,7 @@ fn desktop_lists_and_mutates_tasks_without_an_opus_turn() {
     e.mu_session();
     let merge = format!("gh pr merge 9 -R acme/muthur --merge --match-head-commit {SHA_B}");
     assert_eq!(e.pretool(&merge), "deny");
-    assert_eq!(e.pretool(&merge.replace(SHA_B, SHA_A)), "deny", "native permissions are independent of the reviewed head");
+    assert_eq!(e.pretool(&merge.replace(SHA_B, SHA_A)), "deny", "the coordinator delegates regardless of the reviewed head");
 }
 
 // ---- two agent CLIs and two code hosts side by side (mu-testbed) ----
@@ -4797,11 +4797,11 @@ fn a_github_issue_lives_the_whole_life_of_a_mu_task() {
     e.ok(&["issue", "update", I117, "--add-label", "review-ready", "--append-notes", "PR https://github.com/acme/alpha/pull/7 head x; about acme/alpha#117"]);
     assert_eq!(e.ok(&["status"])["projects"]["alpha"]["review_ready"][0]["pr"], "acme/alpha#7");
     e.mu_session();
-    let sid = e.seed_worker(I117, json!({"state":"working","status":"busy"}), "busy", OLD);
+    let sid = w["sessionId"].as_str().unwrap();
     let merge = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
     assert_eq!(e.pretool(&merge), "deny");
     e.approve_merge("acme/alpha#7", SHA_A, Some(&format!("alpha:{I117}")));
-    assert_eq!(e.worker_merge(&sid, &merge).code, 0);
+    assert_eq!(e.worker_merge(sid, &merge).code, 0);
 
     // delivered, sent back, delivered again, accepted; GitHub follows
     e.ok(&["agent", "stop", "alpha", I117]);
