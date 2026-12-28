@@ -981,7 +981,14 @@ mod tests {
 
     #[test]
     fn every_provider_has_a_row_in_its_group() {
-        let panel = Panel { state: Some(state(view_of("rows", "providers:\n  pager:\n    enabled: true\nprojects:\n  - id: beta\n    workspace: C:/beta\n", None))), ..Default::default() };
+        let mut views = view_of("rows", "providers:\n  pager:\n    enabled: true\nprojects:\n  - id: beta\n    workspace: C:/beta\n", None);
+        // Exercise the missing-settings row independently of the machine's credential store.
+        let pager = views.iter_mut().find(|v| v.id == "pager").unwrap();
+        for setting in pager.settings.iter_mut().filter(|s| s.kind == "secret") {
+            setting.saved = Some(false);
+            setting.problem = None;
+        }
+        let panel = Panel { state: Some(state(views)), ..Default::default() };
         let mut w = Screen::new(|ui| overview(ui, &Pal::get(false), &panel));
         for r in mu_core::adapters::providers() {
             assert!(w.shows(r.provider().name()) && w.shows(r.category().title()), "{:?}", w.all());
