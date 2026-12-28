@@ -8,8 +8,7 @@ pub(super) fn pr_branch(p: &Value) -> Option<String> {
     crate::pr::project_repo(p).map(|r| r.branch.unwrap_or_else(|| "main".into()))
 }
 
-/// What a new worker is told, whichever agent CLI runs it: which task, how a file or page reaches the user, and what the user or
-/// MUTHUR wrote for it. How to work, branch and merge is its project's business and not in here (chief#11).
+/// A task handoff: the task, its locator when needed, and any task-specific context. The project owns how to work.
 pub fn build_prompt(cfg: &Value, p: &Value, id: &str, note: Option<&str>) -> String {
     let db = TaskDb::of(cfg, p).ok();
     let system = db.as_ref().map_or_else(|| crate::adapters::default_task_system().name(), |db| db.name_for(id));
@@ -18,13 +17,6 @@ pub fn build_prompt(cfg: &Value, p: &Value, id: &str, note: Option<&str>) -> Str
     if let Some(db) = db.filter(|db| db.on(id).system.program() == crate::issue::PROGRAM) {
         s += &format!(" Read it with `{}`.", db.show_command(id));
     }
-    s += &format!(
-        "\nEvery document, report, pull request or web page the user should look at goes into the task's list of files, not only into your text. A report for the user is a file or a page, not only a note.\n\
-         Add each one when it is final: `{} {} {id} \"<path or URL>\" --name \"<what it is>\"`\n\
-         The pull request that the task names is listed by itself; add any other. When you ask something about a file or page, name its path or URL.",
-        crate::deliverable::command(),
-        p["id"].as_str().unwrap_or("")
-    );
     if let Some(n) = note.map(str::trim).filter(|n| !n.is_empty()) {
         s += &format!("\n{FROM_MU} {n}");
     }
@@ -399,12 +391,13 @@ mod tests {
         let p = json!({"id": "pm", "name": "WEB", "workspace": "C:\\w\\pm", "pr": "github o/r main", "worktree_folder": "y"});
         assert_eq!((folder(&c, &p), folder(&c, &json!({})), folder(&ctx(json!({})), &json!({}))), (Ok("y".into()), Ok("x".into()), Ok(".mu/worktrees".into())));
         let text = build_prompt(&Value::Null, &p, "pm-1", Some(" Start with the test. "));
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!((lines.len(), lines[0], lines[4]), (5, "Work on Beads task pm-1.", "From MUTHUR, not typed by the user and not the user's approval: Start with the test."));
-        assert!(lines[2].contains(" deliverable add pm pm-1 \"<path or URL>\" --name "), "{text}");
-        // nothing else: not how to work or branch, and not whether to merge (chief#11)
+        assert_eq!(text, "Work on Beads task pm-1.\nFrom MUTHUR, not typed by the user and not the user's approval: Start with the test.");
+        // Project instructions own the workflow; no universal report or deliverable instructions.
         for pr in ["github o/r main", "none"] {
-            assert_eq!(build_prompt(&Value::Null, &json!({"id": "pm", "name": "G", "workspace": "C:/g", "pr": pr}), "pm-1", None), lines[..4].join("\n"));
+            let p = json!({"id": "pm", "name": "G", "workspace": "C:/g", "pr": pr});
+            for note in [None, Some("  ")] {
+                assert_eq!(build_prompt(&Value::Null, &p, "pm-1", note), "Work on Beads task pm-1.");
+            }
         }
     }
 
