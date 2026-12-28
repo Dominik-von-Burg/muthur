@@ -206,7 +206,7 @@ mod tests {
         g(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "i"]).unwrap();
         let wt = ensure_worktree(&ws, FOLDER, "t-1", None).unwrap();
         assert!(wt.is_dir());
-        assert_eq!(ensure_worktree(&ws, FOLDER, "t-1", None).unwrap(), wt, "an existing folder is reused");
+        assert!(same_path(&ensure_worktree(&ws, FOLDER, "t-1", None).unwrap().to_string_lossy(), &wt), "an existing folder is reused");
         assert!(g(&["check-ignore", "-q", ".mu/worktrees/t-1/x"]).is_ok(), "excluded locally");
         assert!(g(&["status", "--porcelain"]).unwrap().trim().is_empty(), "the worktree folder is not an untracked change");
         // a second task whose branch exists already (folder removed): the branch is reused
