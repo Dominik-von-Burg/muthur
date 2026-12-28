@@ -1986,7 +1986,8 @@ fn a_worker_ends_by_itself_once_it_is_idle_on_a_closed_task() {
     e.ok(&["shutdown", "clear"]);
     let run = run_queue(&e);
     assert_eq!((&run["stopped"], &run["started"]), (&json!([a]), &json!([b])), "its slot is free at once: {run}");
-    assert!(e.problems().is_empty() && e.issue(&a)["notes"].as_str().unwrap().contains("(its task is closed)"), "{:?}", e.problems());
+    wait_for("the closed worker note is recorded", || e.issue(&a)["notes"].as_str().is_some_and(|n| n.contains("(its task is closed)")));
+    assert!(e.problems().is_empty(), "{:?}", e.problems());
     // one that is idle on an open task stays, also while the queue is paused; so does one that closes its task meanwhile
     let sid = e.ok(&["agent", "list", "--json"])["agents"][0]["session_id"].as_str().unwrap().to_string();
     e.act(&sid, &["idle"]);
