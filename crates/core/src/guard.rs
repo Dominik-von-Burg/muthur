@@ -758,6 +758,7 @@ mod tests {
     fn a_shell_that_is_not_named_runs_only_what_every_shell_reads_the_same() {
         let home = std::env::temp_dir().join(format!("mu-guard-any-{}", std::process::id()));
         std::fs::create_dir_all(home.join("sub")).unwrap();
+        let home = paths::canonical(&home).unwrap();
         let grant = Grant { id: "r1".into(), repo: "acme/alpha".into(), number: "7".into(), sha: "a".repeat(40), method: "merge".into() };
         let c = PolicyCtx { home: home.clone(), state: home.join("state"), grants: vec![grant], ..ctx(1000) };
         let run = |cmd: &str, cwd: &Path| ToolCall::AnyShell { command: Some(cmd.into()), cwd: cwd.display().to_string() };
@@ -767,7 +768,7 @@ mod tests {
         for cmd in [
             format!("{mu} status"),
             format!("./{mu} agent list --json"),
-            format!("{own} respond r1 --text \"Yes, do (it): 100; #3 @x {{a}} [b] * ? ~\""),
+            format!("\"{own}\" respond r1 --text \"Yes, do (it): 100; #3 @x {{a}} [b] * ? ~\""),
             // like in the other shells; it asks the user
             "mu status".into(),
             "gh pr view 3 -R x/y".into(),
