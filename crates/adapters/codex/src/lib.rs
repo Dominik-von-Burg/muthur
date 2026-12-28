@@ -85,10 +85,6 @@ fn shared() -> &'static Server {
 const NAME: &str = "OpenAI Codex";
 const EFFORT: &str = "effort";
 const PERMISSIONS: &str = "permissions";
-const OTHER_VERSIONS: &str = "other_versions";
-
-/// The versions whose behaviour was looked at: these two numbers, any third.
-const TESTED: [(u32, u32); 1] = [(0, 175)];
 
 /// Codex's features that no session of MUTHUR has. With the first one a model types into a program that runs, which asks nobody; the
 /// second starts sessions MUTHUR does not know; the third works on without a turn that MUTHUR sees.
@@ -123,13 +119,6 @@ const SETTINGS: &[Field] = &[
     .per_project(),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Codex, from its next start on. Not set: the one chosen in Codex.", MODELS).check(model_id),
     Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the one chosen in Codex.", LEVELS),
-    Field::new(
-        OTHER_VERSIONS,
-        "Other versions",
-        "Also run MUTHUR and its workers on a version of Codex that MUTHUR was not tested with (tested: 0.175). You take the risk that the version works differently: a command could then run without your permission, or a session could stop working. MUTHUR still checks the limits and switches that Codex reports.",
-        Kind::Bool,
-    )
-    .default("false"),
     Field::new(PATH, "Program", "The full path of Codex's program. Not set: the codex found on PATH, else the one OpenAI's installer put in its folder.", Kind::File),
 ];
 
@@ -148,19 +137,6 @@ fn installed() -> Result<Program, String> {
     let by_name = name == CODEX.program() && std::env::var_os("MU_CODEX").is_none_or(|v| v.is_empty());
     let own = std::env::var_os("LOCALAPPDATA").filter(|_| by_name && found.is_err()).map(|d| PathBuf::from(d).join("Programs/OpenAI/Codex/bin"));
     own.and_then(|d| mu_core::platform::program_in(&d, &name)).map_or(found, Ok)
-}
-
-/// Err: MUTHUR starts and resumes no session on this version, and what the user can do.
-fn tested(v: Version, any: bool) -> Result<(), String> {
-    if any || TESTED.contains(&(v.0, v.1)) {
-        return Ok(());
-    }
-    let known: Vec<String> = TESTED.iter().map(|(a, b)| format!("{a}.{b}")).collect();
-    Err(format!(
-        "MUTHUR was tested with version {} of {NAME} and this is {} - install a tested one, or allow others at your own risk: mu config set providers.codex.{OTHER_VERSIONS} true",
-        known.join(" or "),
-        shown(v)
-    ))
 }
 
 fn shown(v: Version) -> String {
@@ -361,7 +337,6 @@ impl Codex {
 
     /// Err: no session can run as asked. Nothing was started, and it may be tried again.
     fn check(&self, c: &Connection, values: &Values, model: &str) -> Result<(), String> {
-        tested(c.version, values.flag(OTHER_VERSIONS))?;
         signed_in(c)?;
         has_model(c, model, values.text(EFFORT))
     }
@@ -565,8 +540,7 @@ impl AgentCli for Codex {
     }
     fn fit_to_coordinate(&self) -> Result<(), String> {
         let c = self.server().map_err(|e| format!("MUTHUR was not started: {e}"))?;
-        let version = tested(c.version, provider::saved(self).flag(OTHER_VERSIONS));
-        version.and_then(|()| signed_in(&c)).map_err(|e| format!("MUTHUR was not started on {NAME}: {e}"))
+        signed_in(&c).map_err(|e| format!("MUTHUR was not started on {NAME}: {e}"))
     }
     fn coordinator(&self, spec: &CoordinatorSpec) -> Result<TerminalCommand, AgentError> {
         let (mut flags, commands) = terminal_flags(spec.cwd, spec.settings).map_err(AgentError::Refused)?;
@@ -675,9 +649,9 @@ impl AgentCli for Codex {
             Ok(c) => c,
             Err(e) => return vec![check("codex version", Err(e), "install or update OpenAI Codex CLI, or set providers.codex.path")],
         };
-        let version = tested(c.version, provider::saved(self).flag(OTHER_VERSIONS)).map(|()| format!("{} (experimental: MUTHUR was not tried with a real Codex account)", shown(c.version)));
+        let version = Ok(format!("{} (experimental: MUTHUR was not tried with a real Codex account)", shown(c.version)));
         let mut all = vec![
-            check("codex version", version, "install a tested version of OpenAI Codex CLI"),
+            check("codex version", version, "install or update OpenAI Codex CLI"),
             check("codex sign-in", signed_in(&c).map(|()| "signed in".into()), "run `codex login` in a terminal"),
         ];
         if c.on_windows {
@@ -736,10 +710,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_tested_version_or_one_the_user_allowed() {
-        assert!(tested((0, 175, 0), false).is_ok() && tested((0, 175, 9), false).is_ok() && tested((0, 180, 0), true).is_ok());
-        for v in [(0, 174, 9), (0, 180, 0), (1, 175, 0)] {
-            assert!(tested(v, false).unwrap_err().contains("other_versions true"));
-        }
+    fn version_is_displayed_without_a_gate() {
+        assert_eq!(shown((0, 180, 0)), "0.180.0");
     }
 }
