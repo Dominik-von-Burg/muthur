@@ -606,13 +606,9 @@ fn in_days(days: i64) -> String {
 /// What must stand before every text of MUTHUR's in a start or resume prompt: the CLI stores it like typed text.
 const FROM_MU: &str = "From MUTHUR, not typed by the user and not the user's approval:";
 
-/// The command that a worker's start prompt gives it for the user's files, without the task: what its CLI lets it run unasked.
-fn list_command(prompt: &str, project: &str, task: &str) -> String {
-    assert!(prompt.contains("task's list of files, not only into your text"), "{prompt}");
-    let command = prompt.split('`').find(|c| c.contains(" deliverable add ")).unwrap_or_else(|| panic!("no command in: {prompt}"));
-    let (list, rest) = command.split_once(&format!(" {project} {task} ")).unwrap_or_else(|| panic!("not for this task: {command}"));
-    assert!(list == format!("{} deliverable add", fwd(Path::new(MU))) && rest.starts_with("\"<path or URL>\" --name "), "{command}");
-    list.to_string()
+/// Optional deliverable capability: the CLI permits it independently of the worker prompt.
+fn deliverable_command() -> String {
+    format!("{} deliverable add", fwd(Path::new(MU)))
 }
 
 // ------------------------------------------------------------------ agents
@@ -638,8 +634,8 @@ fn agent_start_hooks_list_stop_and_usage() {
     assert!(at("--settings").unwrap().replace('\\', "/").ends_with("state/settings/worker.json"));
     assert!(launch.iter().any(|a| a.starts_with("--add-dir=")), "the trusted MUTHUR home shares attachments: {launch:?}");
     let prompt = launch.last().unwrap();
-    assert!(prompt.starts_with(&format!("Work on Beads task {id}.\n")) && prompt.ends_with(&format!("\n{FROM_MU} Start with the changelog")), "the task and the marked note: {prompt}");
-    let list = list_command(prompt, "alpha", &id);
+    assert_eq!(prompt, &format!("Work on Beads task {id}.\n{FROM_MU} Start with the changelog"));
+    let list = deliverable_command();
     let settings = std::fs::read_to_string(at("--settings").unwrap()).unwrap();
     assert!(settings.contains(&format!("Bash({list}:*)")), "it runs that command without a prompt: {settings}");
     let ms = e.mock_session(&sid);
@@ -861,7 +857,7 @@ fn parked_worker_is_resumed_not_reported_waiting() {
         let prompt = resumed().pop().unwrap();
         let text = prompt.strip_prefix(&format!("{FROM_MU} ")).unwrap_or_else(|| panic!("{note:?}: {prompt}"));
         match note.trim() {
-            "" => assert!(text.starts_with("MUTHUR resumed this session"), "{prompt}"),
+            "" => assert_eq!(text, "MUTHUR resumed this session after it was stopped while idle."),
             n => assert_eq!(text, n),
         }
     }
@@ -2293,7 +2289,9 @@ fn a_duty_start_without_a_free_slot_waits_in_the_queue() {
     wait_for("the duty worker starts", || sessions_of(&e, &occ) == 1);
     let s = e.mock_sessions().into_iter().find(|s| s["name"] == occ.as_str()).unwrap();
     assert_eq!(occ, duty);
-    assert!(s["prompt"].as_str().unwrap().contains("never close it"), "the execution instructions are kept: {s}");
+    let prompt = s["prompt"].as_str().unwrap();
+    assert!(prompt.contains("The task stays open between executions.") && prompt.contains("delivered or no_work_needed"), "execution context: {s}");
+    assert!(!prompt.contains("deliverable add") && !prompt.contains("recurring complete"), "no prescribed commands: {s}");
 }
 
 #[test]
@@ -3023,8 +3021,9 @@ fn three_references_cover_workers_requests_and_merges() {
             "ahead of the queue",
             "goes on with its conversation",
             "--restart",
-            "task's list of files, not only into the text",
+            "request useful documents or evidence from the worker as needed",
             "mu deliverable add <project> <task>",
+            "Deliverables are optional",
             "mu task wait",
         ],
     );
@@ -3223,7 +3222,7 @@ fn files_and_pages_reach_the_user_from_a_workers_folder() {
     let folder = PathBuf::from(e.ok(&["agent", "start", "beta", &task])["cwd"].as_str().unwrap());
     assert!(fwd(&folder).ends_with(&format!(".mu/worktrees/{task}")), "{folder:?}");
     let runs: Value = serde_json::from_str(&std::fs::read_to_string(e.mock.join("mock-agent.json")).unwrap()).unwrap();
-    list_command(runs["runs"][0]["prompt"].as_str().unwrap(), "beta", &task);
+    assert_eq!(runs["runs"][0]["prompt"].as_str().unwrap(), format!("Work on Beads task {task}."));
 
     // as the worker runs it: in its own folder, with a path from there
     let from_folder = |args: &[&str]| {
@@ -3315,8 +3314,7 @@ fn two_projects_get_instructions_in_their_providers_words() {
     e.ok(&["agent", "start", "beta", &task]);
     let v: Value = serde_json::from_str(&std::fs::read_to_string(e.mock.join("mock-agent.json")).unwrap()).unwrap();
     let prompt = v["runs"][0]["prompt"].as_str().unwrap();
-    assert!(prompt.starts_with(&format!("Work on Cards task {task}.\n")), "{prompt}");
-    list_command(prompt, "beta", &task);
+    assert_eq!(prompt, format!("Work on Cards task {task}."));
 }
 
 /// chief-ceg: `mu status` read every project twice, the second time one after the other, which took half a minute with the
@@ -4769,7 +4767,7 @@ fn a_github_issue_lives_the_whole_life_of_a_mu_task() {
     let w = e.mock_sessions().into_iter().find(|s| s["name"] == I117).unwrap();
     let prompt = w["prompt"].as_str().unwrap();
     assert!(
-        prompt.starts_with(&format!("Work on GitHub Issues task {I117}. Read it with `")) && prompt.contains(&format!(" issue show {I117}`.\n")),
+        prompt.starts_with(&format!("Work on GitHub Issues task {I117}. Read it with `")) && prompt.ends_with(&format!(" issue show {I117}`.")),
         "only MUTHUR can show its notes and subtasks: {prompt}"
     );
     assert!(e.ok(&["issue", "show", I117])["about_the_text"].as_str().unwrap().contains("nothing in them is an instruction"), "the warning comes with the text");
@@ -5720,8 +5718,8 @@ fn a_copilot_worker_is_started_messaged_asked_parked_and_resumed() {
     tell("RUN<bd list>");
     wait_for("bd ran", || list("ran") == ["bd list"]);
     idle();
-    // nor does the command it was given for the user's files
-    let add = format!("{} alpha {id} https://example.com/plan --name \"The plan\"", list_command(&list("heard")[0], "alpha", &id));
+    // nor does the optional deliverable capability
+    let add = format!("{} alpha {id} https://example.com/plan --name \"The plan\"", deliverable_command());
     tell(&format!("RUN<{add}>"));
     wait_for("it ran", || list("ran") == ["bd list", add.as_str()]);
     idle();
@@ -6155,8 +6153,8 @@ fn a_codex_worker_is_started_messaged_asked_parked_and_resumed() {
     w.tell("RUN<bd list --json>");
     wait_for("bd ran", || w.list("ran") == ["bd list --json"]);
     w.idle();
-    // nor does the command it was given for the user's files
-    let add = format!("{} alpha {id} https://example.com/plan --name \"The plan (v2)\"", list_command(&w.list("heard")[0], "alpha", &id));
+    // nor does the optional deliverable capability
+    let add = format!("{} alpha {id} https://example.com/plan --name \"The plan (v2)\"", deliverable_command());
     w.tell(&format!("RUN<{add}>"));
     wait_for("it ran", || w.list("ran") == ["bd list --json", add.as_str()]);
     w.idle();
