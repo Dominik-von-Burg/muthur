@@ -1,0 +1,9 @@
+[package]
+name = "mu-codex"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mu-core = { path = "../../core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }

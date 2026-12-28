@@ -1,4 +1,3 @@
-mkdir: cannot create directory '/usr/share/pyenv/shims': Read-only file system
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/logo-white.svg">
   <img src="assets/logo-black.svg" width="96" height="96" alt="">

@@ -1,0 +1,16 @@
+[package]
+name = "mu-slack"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mu-core = { path = "../../core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier", "json"] }
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+
+[dev-dependencies]
+mu-mock-adapters = { path = "../mock" }
+mu-github = { path = "../github" }

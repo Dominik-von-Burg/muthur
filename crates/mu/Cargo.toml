@@ -1,0 +1,37 @@
+[package]
+name = "mu"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "mu"
+path = "src/main.rs"
+
+# Test-only stand-in for claude, gh and bd (crates/mu/tests/README.md); never packaged.
+[[bin]]
+name = "mu-mock"
+path = "mock/main.rs"
+
+# Test-only MUTHUR with a second agent CLI, code host and task system next to the real ones; never packaged.
+[[bin]]
+name = "mu-testbed"
+path = "mock/testbed.rs"
+
+# mu.exe uses mu-protocol and nothing else (tests/adapters.rs checks it); the others are for mu-testbed and the tests
+[dependencies]
+mu-protocol = { path = "../protocol" }
+mu-core = { path = "../core" }
+mu-claude = { path = "../adapters/claude" }
+mu-copilot = { path = "../adapters/copilot" }
+mu-codex = { path = "../adapters/codex" }
+mu-github = { path = "../adapters/github" }
+mu-beads = { path = "../adapters/beads" }
+mu-slack = { path = "../adapters/slack" }
+mu-mock-adapters = { path = "../adapters/mock" }
+serde_json = "1"
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }

@@ -1,0 +1,74 @@
+# Project registry for the coordinator. Change any setting with `mu config` (get, set, unset, add, remove; see mu config --help)
+# and remove a project with `mu project remove`. A change rewrites this file: comments are not kept. Keep it high level: what the coordinator
+# needs to route work. Project knowledge, architecture and tasks stay in the project.
+#
+# Fields:
+#   id            stable key used in briefings
+#   workspace     project root; its tasks are kept there. Where its tasks are is no setting: MUTHUR finds a task database in this
+#                 folder and the issues of its repository (by pr, else the origin), and shows all of them
+#   pr            how changes land: "github <owner/repo> <default-branch>", or "none"
+#   merge_method  squash | merge | rebase: how an approved PR of this project is merged (omit if not decided; MUTHUR
+#                 then uses the top-level merge_methods entry for the repo, else refuses to record an approval)
+#   attention_labels  optional; overrides the top-level attention_labels for this project
+#   worktree      start workers in a MUTHUR-made git worktree (branch mu/<task-id>)
+#   worktree_folder  optional: the folder inside the project for its worktrees; else mu.worktree_folder, else .mu/worktrees
+#   max_parallel  concurrent workers allowed in this project, 1 to 10 (new projects get 10)
+#   queue_parallel  optional, 1 to 10: how many workers may run while the queue starts the next task by itself (default 1: one task
+#                 after the other); never above max_parallel
+#   providers     optional: settings of a provider for this project alone, as in the providers: block below
+#   (recurring duties live among each project's tasks, labeled `duty`; see `mu recurring --help`)
+#   workflows     on-request procedures the coordinator may route to (paths are in the project)
+
+# This file is yours: MUTHUR writes it once, when it is missing, and no install or update touches it again.
+
+# Local time zone for the CLI (the TZ env var overrides it; UTC if unset). Must be an IANA name.
+# timezone: Europe/London
+
+# Open issues carrying any of these labels are listed under `attention` in `mu status`.
+attention_labels: []
+
+# GitHub repo of MUTHUR's own source: mu briefing lists its open PRs, and MUTHUR files workflow issues there.
+# Unset: the repo the release was built from.
+# mu_repo: owner/repo
+
+# Merge method per GitHub repo that is not a project here: how an approved PR of that repo is merged. Without one,
+# an approval of its PR is refused.
+# merge_methods:
+#   owner/repo: merge
+
+# Reminders live in state/reminders.yaml (local); use `mu remind add|done`.
+
+# The MUTHUR coordinator session and the workers it launches (read by mu hook / mu agent). Without these the defaults count:
+#   context_limit      context tokens at which the MUTHUR session is renewed at its next turn end: it writes state/handoff.md, then
+#                      restarts fresh; else 250000. Never more than 75% of its model's window
+#   context_hard_limit above this the MUTHUR session may only write state/handoff.md and run mu.exe until it ends its turn; else
+#                      300000. Never more than 90% of the window
+#   agent_provider     the agent CLI that runs the MUTHUR session and all workers: claude or copilot; else claude. Change it in the app
+#                      (Integrations)
+#   worktree_folder    where the worktrees of all projects are, as a folder inside each project; else .mu/worktrees. OpenAI Codex
+#                      protects the folders .git, .agents and .codex: its workers could not write in a worktree there
+# mu:
+#   context_limit: 200000
+
+# Settings of the providers (agent CLIs, task systems, code hosts), only those that differ from the default. Claude Code has:
+#   model              of a worker when MUTHUR did not choose one (it picks the smallest model that will do each task well); else sonnet
+#   permission_mode    what a new worker may do without asking (--permission-mode); else default, Claude Code's own prompts
+#   coordinator_model, coordinator_effort   model and thinking level of the MUTHUR session itself, from its next start on
+#                      (Integrations in the app); else Claude Code's own default
+#   path               full path of its program; else the one on PATH
+# model and permission_mode can also be set for one project: a `providers:` block in its entry.
+# providers:
+#   claude:
+#     model: sonnet
+#     permission_mode: auto
+
+# Add one with `mu project add` (new folder) or `mu project import` (existing folder). Example:
+#
+#   - id: example
+#     name: Example project
+#     workspace: C:/path/to/example
+#     pr: github owner/example main
+#     merge_method: squash
+#     worktree: true
+#     max_parallel: 2
+projects: []

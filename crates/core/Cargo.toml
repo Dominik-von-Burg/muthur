@@ -1,0 +1,24 @@
+[package]
+name = "mu-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "mu_core"
+path = "src/lib.rs"
+
+[dependencies]
+mu-protocol = { path = "../protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+serde_yaml = "0.9"
+jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
+opener = { version = "=0.9.0", features = ["reveal"] }
+sha2 = "=0.10.9"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
+[target.'cfg(not(windows))'.dependencies]
+secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
+rustix = { version = "1.1", features = ["process"] }

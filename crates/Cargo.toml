@@ -1,0 +1,7 @@
+[workspace]
+members = ["protocol", "core", "mu", "app", "adapters/claude", "adapters/copilot", "adapters/codex", "adapters/github", "adapters/beads", "adapters/slack", "adapters/mock"]
+resolver = "2"
+
+[profile.release]
+opt-level = "s"
+strip = true

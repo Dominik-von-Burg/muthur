@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=MUTHUR
+Comment=Coordinates agents across your projects
+Exec="@FOLDER@/mu-app"
+Path=@FOLDER@
+Icon=@FOLDER@/muthur.png
+StartupWMClass=muthur
+Terminal=false
+Categories=Development;

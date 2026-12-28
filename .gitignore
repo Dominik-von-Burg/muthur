@@ -1,0 +1,7 @@
+state/
+# your settings live in the installed workspace; the only one here is the empty template
+projects.yaml
+!runtime/projects.yaml
+crates/target/
+# local builds; MUTHUR runs from a deploy folder (AGENTS.md, Deploy)
+bin/
