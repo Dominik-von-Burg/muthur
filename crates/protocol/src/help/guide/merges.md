@@ -6,7 +6,7 @@ Approval  In the app or on the user's explicit word: mu respond <repo>#<n> --app
           Chat approvals are marked as recorded by MUTHUR. It covers that head for 7 days, even if {host} refuses; then it returns to the inbox.
           MUTHUR's own repo follows its project rule: a worker merges without a separate approval record.
 Merge     Send the worker the recommended merge_command (mu action show <rid>) and any required approval. It pins the reviewed head.
-          Approval is guidance, not native permission. Before retrying any merge, check its actual outcome at {host};
+          Approval is guidance, not a native permission grant. Before retrying any merge, check its actual outcome at {host};
           after interruption, obtain fresh approval if needed.
 Done      With the task, or mu action done <rid>.
 Refused   Native permission is the user's to decide, not to retry or reword.
