@@ -51,7 +51,6 @@ pub fn list_from(agents: &Agents, ctx: &Ctx, readings: &status::Readings, only: 
     // A prompt can arrive after the CLI's last listing. The open request is evidence of the wait.
     for p in permits.iter().filter(|p| p.prompt) {
         if let Some(l) = live.get_mut(&p.session_id).filter(|l| l.alive) {
-            l.state = "waiting".into();
             l.waiting_for = "permission prompt".into();
         }
     }

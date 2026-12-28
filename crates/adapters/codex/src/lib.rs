@@ -367,7 +367,7 @@ impl Codex {
     }
 
     /// What `start` and `resume` have in common once the session `v` is there: check it, then its first message.
-    fn begin(&self, c: &Connection, v: &Value, mut o: Opened, values: &Values, prompt: &str) -> Result<String, AgentError> {
+    fn begin(&self, c: &Connection, v: &Value, mut o: Opened, values: &Values, prompt: &str, register: Option<&dyn Fn(&str) -> Result<(), String>>) -> Result<String, AgentError> {
         let id = v["thread"]["id"].as_str().unwrap_or("").to_string();
         if id.is_empty() {
             return Err(AgentError::Failed(format!("{NAME} does not say which session it opened")));
@@ -383,9 +383,15 @@ impl Codex {
         }
         let name = c.opened(&id).map(|o| o.name).unwrap_or_default();
         let named = if v["thread"]["name"] == name.as_str() { Ok(Value::Null) } else { c.call("thread/name/set", json!({"threadId": id, "name": name})) };
-        named.and_then(|_| message(c, &id, writes, values.text(EFFORT), prompt)).map_err(|e| {
+        let ready = named.map_err(|e| e.text()).and_then(|_| {
+            if let Some(register) = register {
+                register(&id)?;
+            }
+            Ok(())
+        });
+        ready.and_then(|_| message(c, &id, writes, values.text(EFFORT), prompt).map_err(|e| e.text())).map_err(|e| {
             c.close(&id).ok();
-            AgentError::Failed(e.text())
+            AgentError::Failed(e)
         })?;
         Ok(id)
     }
@@ -514,7 +520,7 @@ impl AgentCli for Codex {
             CallError::Said(e) => AgentError::NothingChanged(e),
             CallError::Lost(e) => AgentError::Failed(e),
         })?;
-        let session_id = self.begin(&c, &v, Opened { name: spec.name.into(), cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, spec.prompt)?;
+        let session_id = self.begin(&c, &v, Opened { name: spec.name.into(), cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, spec.prompt, Some(spec.register))?;
         Ok(Started { session_id, short_id: String::new() })
     }
 
@@ -544,7 +550,7 @@ impl AgentCli for Codex {
             CallError::Lost(e) => AgentError::Failed(e),
         })?;
         let name = v["thread"]["name"].as_str().unwrap_or("").to_string();
-        self.begin(&c, &v, Opened { name, cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, spec.prompt).map(drop)
+        self.begin(&c, &v, Opened { name, cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, spec.prompt, None).map(drop)
     }
 
     fn hook_wakes(&self) -> bool {

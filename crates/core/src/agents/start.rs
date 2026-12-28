@@ -243,7 +243,17 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
             let _one = hold_for(&ctx.home, cli)?;
             sessions::upsert(&ctx.home, s.clone())?;
         }
-        let spec = StartSpec { name: id, prompt: &prompt, cwd: &cwd, workspace: &ws, model: &model, values: &values, settings: &settings, shared: &attach };
+        let register = |uuid: &str| {
+            sessions::update(&ctx.home, |list| {
+                if list.iter().any(|x| x.session_id == uuid) {
+                    return Err("the session ID is already registered".into());
+                }
+                let entry = list.iter_mut().find(|x| x.session_id == pending).ok_or("the pending worker vanished")?;
+                entry.session_id = uuid.into();
+                Ok(())
+            })
+        };
+        let spec = StartSpec { register: &register, name: id, prompt: &prompt, cwd: &cwd, workspace: &ws, model: &model, values: &values, settings: &settings, shared: &attach };
         let started = cli.start(&spec).map_err(|e| {
             sessions::update(&ctx.home, |l| {
                 l.retain(|x| x.session_id != pending);

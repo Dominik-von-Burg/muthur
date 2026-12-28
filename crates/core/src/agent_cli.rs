@@ -258,6 +258,8 @@ pub struct SessionRef<'a> {
 }
 
 pub struct StartSpec<'a> {
+    /// Register an ID known before the first turn, so even immediate events reach this worker.
+    pub register: &'a dyn Fn(&str) -> Result<(), String>,
     /// The task id: the session is listed, and messaged, under this name.
     pub name: &'a str,
     pub prompt: &'a str,
