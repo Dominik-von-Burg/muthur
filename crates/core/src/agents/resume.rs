@@ -3,12 +3,13 @@
 use super::*;
 use crate::agent_cli::AgentError;
 
-/// The prompt a resumed worker wakes up with.
-fn resume_prompt(cli: &dyn AgentCli, s: &Session) -> String {
+/// Give the worker the reason for a resume, not instructions for how to continue.
+fn resume_prompt(s: &Session) -> String {
     if !s.closed_at.is_empty() {
-        return "MUTHUR resumed this session: it had been stopped because MUTHUR was closed. If you were waiting for an answer from MUTHUR, end your turn and wait for MUTHUR's message; otherwise look at what your last steps did, then continue your task.".into();
+        "MUTHUR resumed this session after MUTHUR was closed.".into()
+    } else {
+        "MUTHUR resumed this session after it was stopped while idle.".into()
     }
-    format!("MUTHUR resumed this session: {} had stopped it while it was idle. If you were waiting for an answer from MUTHUR, end your turn and wait for MUTHUR's message; otherwise continue your task from its notes.", cli.name())
 }
 
 /// How long a resume waits for the resumed session's process.
@@ -68,7 +69,7 @@ pub(super) fn wake(agents: &Agents, ctx: &Ctx, db: &TaskDb, s: &Session, live: &
     let short = if s.short_id.is_empty() { get_live(live, &s.session_id).map(|l| l.short_id.clone()).unwrap_or_default() } else { s.short_id.clone() };
     let cwd = PathBuf::from(if s.cwd.is_empty() { db.ws.as_str() } else { s.cwd.as_str() });
     // marked here, for every text and every caller
-    let mut text = note.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| resume_prompt(cli, s), String::from);
+    let mut text = note.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| resume_prompt(s), String::from);
     if !s.closed_at.is_empty() {
         text += "\nA permission you had asked for and not used is over: if you still need it, ask again. Check the actual outcome of any interrupted approved action before retrying; ask MUTHUR for a new approval when needed.";
         text += &closing::unknown_result(s).map(|u| format!(" Of what you were doing the {u}: do not run it again unless MUTHUR tells you to.")).unwrap_or_default();
