@@ -763,12 +763,11 @@ mod tests {
         let c = PolicyCtx { home: home.clone(), state: home.join("state"), grants: vec![grant], ..ctx(1000) };
         let run = |cmd: &str, cwd: &Path| ToolCall::AnyShell { command: Some(cmd.into()), cwd: cwd.display().to_string() };
         let said = |cmd: &str| super::mu_tool_policy(&run(cmd, &home), &c);
-        let own = format!("{}/skills/mu/{}", paths::slashes(&home.to_string_lossy()), crate::cmd::platform::MU);
         let mu = format!("skills/mu/{}", crate::cmd::platform::MU);
         for cmd in [
             format!("{mu} status"),
             format!("./{mu} agent list --json"),
-            format!("\"{own}\" respond r1 --text \"Yes, do (it): 100; #3 @x {{a}} [b] * ? ~\""),
+            format!("{mu} respond r1 --text \"Yes, do (it): 100; #3 @x {{a}} [b] * ? ~\""),
             // like in the other shells; it asks the user
             "mu status".into(),
             "gh pr view 3 -R x/y".into(),
