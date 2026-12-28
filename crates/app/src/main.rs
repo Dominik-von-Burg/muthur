@@ -747,6 +747,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         chrome::resize_edges(&ctx);
+        platform::round_corners(&ctx);
         ctx.request_repaint_after(Duration::from_secs(1));
     }
 
@@ -837,7 +838,7 @@ fn main() -> eframe::Result {
     }
     // MU_APP_SIZE=1100x800 (screenshots and checks) sets the first size
     let size = std::env::var("MU_APP_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([1440.0, 900.0]);
-    let viewport = platform::viewport(egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([1080.0, 560.0]).with_title("MUTHUR").with_decorations(false));
+    let viewport = platform::main_viewport(egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([1080.0, 560.0]).with_title("MUTHUR").with_decorations(false));
     let opts = eframe::NativeOptions { viewport, ..Default::default() };
     let closed = eframe::run_native("mu", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))));
     client::stop();

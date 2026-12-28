@@ -128,3 +128,10 @@ fn keep_window_icon(hwnd: isize) {
         std::thread::sleep(std::time::Duration::from_millis(250));
     });
 }
+
+/// Native window corners are managed by the system.
+pub fn main_viewport(v: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    viewport(v)
+}
+
+pub fn round_corners(_: &egui::Context) {}
