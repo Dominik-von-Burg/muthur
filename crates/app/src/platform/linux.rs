@@ -100,3 +100,43 @@ pub fn say(text: &str) {
         eprintln!("No window could be opened: {e}");
     }
 }
+
+/// The frameless main window needs an alpha channel for its rounded corners.
+pub fn main_viewport(v: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    viewport(v.with_transparent(true))
+}
+
+/// Clear only the pixels outside the corner arcs, after the UI has painted.
+pub fn round_corners(ctx: &egui::Context) {
+    if ctx.input(|i| i.viewport().maximized == Some(true) || i.viewport().fullscreen == Some(true)) {
+        return;
+    }
+    let rect = ctx.viewport_rect();
+    let callback = eframe::egui_glow::CallbackFn::new(|info, painter| {
+        use eframe::glow::{self, HasContext};
+        let [w, h] = info.screen_size_px.map(|n| n as i32);
+        let r = (8.0 * info.pixels_per_point).round() as i32;
+        let r = r.min(w / 2).min(h / 2);
+        let gl = painter.gl();
+        // SAFETY: the renderer's context is current during this callback.
+        // The renderer restores its drawing state afterwards.
+        unsafe {
+            gl.enable(glow::SCISSOR_TEST);
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            for y in 0..r {
+                let dy = r as f32 - y as f32 - 0.5;
+                let cut = (r as f32 - ((r * r) as f32 - dy * dy).sqrt()).round() as i32;
+                if cut > 0 {
+                    for x in [0, w - cut] {
+                        for row in [y, h - 1 - y] {
+                            gl.scissor(x, row, cut, 1);
+                            gl.clear(glow::COLOR_BUFFER_BIT);
+                        }
+                    }
+                }
+            }
+        }
+    });
+    ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::new("window-corners")))
+        .add(egui::PaintCallback { rect, callback: std::sync::Arc::new(callback) });
+}
