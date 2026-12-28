@@ -165,8 +165,6 @@ pub struct Wording {
     pub idle_notice: &'static str,
     /// The user: how to open a worker's session in a terminal.
     pub attach: &'static str,
-    /// Worker: how to run a merge command so that MUTHUR's hook can read it.
-    pub alone: &'static str,
 }
 
 /// How full a session's context is, in tokens.

@@ -9,7 +9,6 @@ use mu_core::code_host::{CodeHost, HostCommand, MergeOrder, Revision};
 use mu_core::provider::{Icon, Provider};
 use mu_core::review::Review;
 
-pub use command::MERGE_RULE;
 // the core's own tests compile this file in and need only the last one
 #[allow(unused_imports)]
 pub use issues::{Cli, Issues, ISSUES};
@@ -85,9 +84,6 @@ impl CodeHost for GitHub {
     fn merge_command(&self, o: &MergeOrder) -> String {
         format!("gh pr merge {} -R {} --{} --match-head-commit {}", o.number, o.repo, o.method, o.sha)
     }
-    fn merge_rule(&self) -> &'static str {
-        command::MERGE_RULE
-    }
     fn issue_rule(&self) -> &'static str {
         "with -R <owner/repo>; search for a duplicate first (gh issue list --state all --search)"
     }
@@ -97,7 +93,6 @@ impl CodeHost for GitHub {
             "gh pr list",
             "gh pr diff",
             "gh pr checks",
-            "gh pr merge",
             "gh issue list",
             "gh issue create",
             "gh issue comment",

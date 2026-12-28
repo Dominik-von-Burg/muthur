@@ -449,7 +449,6 @@ impl AgentCli for Codex {
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
             idle_notice: "`mu agent list` shows it as idle",
             attach: "a worker of OpenAI Codex has none: only the app",
-            alone: "alone, as its own shell call (no `cd`, `&&`, `;`, pipe, redirect or `echo`)",
         }
     }
 

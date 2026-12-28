@@ -861,7 +861,7 @@ mod tests {
         assert_eq!(Phase::parse("Reworded"), Phase::Failed);
         assert!(Request::from_json(&json!({"phase": "Reworded", "kind": "approval", "binding": {"operation": "merge", "approved": true, "method": "merge"}, "ref": "o/r#1", "sha": "a",
             "recorded_at": now()}))
-        .merge_grant()
+        .merge_command()
         .is_none());
     }
 

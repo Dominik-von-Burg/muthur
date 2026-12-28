@@ -70,7 +70,7 @@ pub(super) fn wake(agents: &Agents, ctx: &Ctx, db: &TaskDb, s: &Session, live: &
     // marked here, for every text and every caller
     let mut text = note.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| resume_prompt(cli, s), String::from);
     if !s.closed_at.is_empty() {
-        text += "\nA permission you had asked for and not used is over: if you still need it, ask again.";
+        text += "\nA permission you had asked for and not used is over: if you still need it, ask again. Check the actual outcome of any interrupted approved action before retrying; ask MUTHUR for a new approval when needed.";
         text += &closing::unknown_result(s).map(|u| format!(" Of what you were doing the {u}: do not run it again unless MUTHUR tells you to.")).unwrap_or_default();
     }
     let prompt = format!("{FROM_MU} {text}");

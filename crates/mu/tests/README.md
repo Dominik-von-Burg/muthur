@@ -119,7 +119,7 @@ call that does not go that way is the app's own read-only `gh` (below).
   in a ConPTY. Claude Code then calls `mu.exe hook <event>` / `statusline`.
 - **gh**: `crates/adapters/github` only. The core runs `issue list|view|create|edit|close|reopen` and `api user` for a project with the setting `issues`
   (`issues.rs`) and `repo view <repo> --json nameWithOwner` in `mu doctor`; never anything about a PR. For PRs the tests play the
-  worker or the MUTHUR session: they send `gh pr merge` through `mu hook pretool` (the guard) before running it. The app reads PRs with a `gh` of its own (`read.rs`):
+  worker or the MUTHUR session: the hook leaves merge permission to the native CLI, while tests exercise the reviewed head and action outcome. The app reads PRs with a `gh` of its own (`read.rs`):
   the first `gh.exe` on PATH, not `MU_GH`, so the mock does not stand in for it.
 - **bd**: `crates/adapters/beads` only (`list`, `show`, `comments`, `create`, `update`, `close`, `reopen`, `comments add`,
   `config get issue_prefix`, `init`).

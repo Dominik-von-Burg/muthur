@@ -204,7 +204,7 @@ fn settings_json(spec: &HookSpec, mu: bool) -> Value {
         }
         allow.extend([format!("Bash({exe}:*)"), format!("Bash(\"{exe}\":*)")]);
         v["statusLine"] = json!({"type": "command", "command": format!("\"{exe}\" statusline")});
-        // MUTHUR reads the code hosts and may merge unassigned approvals; assigned merges are reserved for the worker.
+        // Coordination commands are pre-approved, but merges retain native permissions.
         allow.extend(["", "./"].map(|here| format!("Bash({here}skills/mu/{}:*)", mu_core::cmd::platform::MU)));
         allow.extend(spec.coordinator_commands.iter().map(|c| format!("Bash({c}:*)")));
     }
@@ -303,7 +303,7 @@ mod tests {
             exe: "C:/x/mu.exe",
             hook_args: "",
             agent_commands: vec!["bd".into()],
-            coordinator_commands: vec!["gh pr merge", "gh pr checks", "gh issue create", "gh issue comment", "gh pr view"],
+            coordinator_commands: vec!["gh pr checks", "gh issue create", "gh issue comment", "gh pr view"],
         }
     }
 
@@ -336,13 +336,12 @@ mod tests {
         assert_eq!(c["hooks"]["PreToolUse"][0]["hooks"][0], json!({"type": "command", "command": "\"C:/x/mu.exe\" hook pretool --mu", "onFailure": "block", "timeout": 30}));
         assert_eq!(w["hooks"]["PreToolUse"][0]["hooks"][0], json!({"type": "command", "command": "\"C:/x/mu.exe\" hook pretool"}));
         assert_eq!(c["hooks"]["Stop"][0]["hooks"][0]["command"], "\"C:/x/mu.exe\" hook stop");
-        // the MUTHUR session runs gh itself: an approved merge and workflow issues must not stop at a permission prompt or
-        // auto mode (the pretool guard narrows them to a recorded approval and MUTHUR's repo)
+        // Reading and workflow issues remain coordination permissions; workflow approval never grants merge permission.
         let allow: Vec<&str> = c["permissions"]["allow"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
-        for rule in ["Bash(gh pr merge:*)", "Bash(gh pr checks:*)", "Bash(gh issue create:*)", "Bash(gh issue comment:*)", "Bash(gh pr view:*)"] {
+        for rule in ["Bash(gh pr checks:*)", "Bash(gh issue create:*)", "Bash(gh issue comment:*)", "Bash(gh pr view:*)"] {
             assert!(allow.contains(&rule), "{rule}: {allow:?}");
         }
-        assert!(!allow.iter().any(|r| r.contains("--admin") || *r == "Bash(gh:*)"), "never a blanket gh rule");
+        assert!(!allow.iter().any(|r| r.contains("--admin") || *r == "Bash(gh:*)" || *r == "Bash(gh pr merge:*)"), "never a blanket gh or merge rule");
     }
 
     #[test]

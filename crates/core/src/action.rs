@@ -59,7 +59,7 @@ fn ask_merge(st: &mut ledger::Store, reference: &str, project: &str, task: Optio
     let item = crate::inbox::pr_item_in(project, task, None, reference, reference, &url, "", "");
     ledger::ask_for_merge(st, &item, reference, json!({"operation": "merge", "approved": false, "requested": true}))
 }
-/// An approval that lapsed allows no merge (`merge_grant`): its pull request goes back before the user.
+/// An approval that lapsed allows no merge (`merge_command`): its pull request goes back before the user.
 pub(crate) fn expire(st: &mut ledger::Store) {
     let old: Vec<Request> = st.requests.iter().filter(|r| r.is_merge() && r.phase == Phase::Open && r.lapsed()).cloned().collect();
     for r in old {
@@ -308,15 +308,16 @@ pub fn recover(home: &Path) -> Result<(), String> {
     })
 }
 
-/// The worker that was carrying out the approval `id` was stopped: whether it happened is not known, and the approval allows
-/// nothing any more. Any other request is over already.
-pub(crate) fn result_unknown(home: &Path, id: &str) -> Result<(), String> {
+/// An interrupted worker may have acted on any outstanding merge decision for its task.
+/// We no longer inspect its shell: do not guess which one ran or automatically repeat it.
+pub(crate) fn interrupted_approvals(home: &Path, session: &crate::sessions::Session, busy: bool) -> Result<(), String> {
+    let legacy = session.acting.split_once(' ').map(|(id, _)| id);
     ledger::update(home, |st| {
-        if let Some(r) = st.requests.iter_mut().find(|r| r.id == id && r.is_merge() && r.phase == Phase::Open) {
-            fail(
-                r,
-                "Result not known: MUTHUR was closed and stopped the worker that was carrying it out. Look whether it happened. It is not repeated by itself: if it did not, ask for a new approval.",
-            );
+        for r in st.requests.iter_mut().filter(|r| {
+            r.is_merge() && r.phase == Phase::Open && (legacy == Some(r.id.as_str())
+                || busy && r.project == session.project && r.task.as_deref() == Some(session.task.as_str()))
+        }) {
+            fail(r, "Result not known: MUTHUR stopped the worker before its outcome was confirmed. Check the host before retrying; if the merge did not happen, ask for a new approval.");
         }
         Ok(())
     })
@@ -456,21 +457,16 @@ impl Request {
     fn lapsed(&self) -> bool {
         !self.recorded_at.parse::<jiff::Timestamp>().is_ok_and(|t| jiff::Timestamp::now().as_second() - t.as_second() <= APPROVAL_DAYS * 86400)
     }
-    /// The merge this approval allows: this pull request at the head the user reviewed, until the request is done, for
-    /// `APPROVAL_DAYS` at most.
-    pub fn merge_grant(&self) -> Option<crate::guard::Grant> {
+    /// The recommended head-pinned native command for an outstanding decision.
+    /// It is guidance for the agent, not a tool-permission grant.
+    pub fn merge_command(&self) -> Option<String> {
         if !self.is_merge() || self.phase != Phase::Open || self.lapsed() {
             return None;
         }
-        let (repo, number) = crate::pr::split_spec(&self.reference).ok()?;
+        let (spec, number) = crate::pr::split_spec(&self.reference).ok()?;
+        let (host, repo) = crate::pr::host_of(&spec).ok()?;
         let method = self.binding["method"].as_str().filter(|m| !m.is_empty())?.to_string();
-        Some(crate::guard::Grant { id: self.id.clone(), repo, number, sha: self.sha.clone()?.to_lowercase(), method })
-    }
-    /// The one merge command the guard allows for this approval.
-    pub fn merge_command(&self) -> Option<String> {
-        let g = self.merge_grant()?;
-        let (host, repo) = crate::pr::host_of(&g.repo).ok()?;
-        Some(host.merge_command(&MergeOrder { repo: repo.into(), number: g.number, method: g.method, sha: g.sha }))
+        Some(host.merge_command(&MergeOrder { repo: repo.into(), number, method, sha: self.sha.clone()?.to_lowercase() }))
     }
 }
 
@@ -495,6 +491,30 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn interrupted_approvals_preserve_history_and_only_affect_the_busy_task() {
+        let c = ctx();
+        ledger::update(&c.home, |st| {
+            for (i, task, phase) in [(1, "p-1", Phase::Open), (2, "p-1", Phase::Done), (3, "p-2", Phase::Open)] {
+                st.requests.push(Request { id: format!("r{i}"), task: Some(task.into()), phase, recorded_at: ledger::now(), ..draft() });
+            }
+            st.counter = 3;
+            Ok(())
+        }).unwrap();
+        let session = crate::sessions::Session { project: "p".into(), task: "p-1".into(), ..Default::default() };
+        interrupted_approvals(&c.home, &session, false).unwrap();
+        assert_eq!(phase(&c, "r1"), Phase::Open);
+        interrupted_approvals(&c.home, &session, true).unwrap();
+        let interrupted = get(&c, "r1");
+        assert_eq!(interrupted.phase, Phase::Failed);
+        assert!(interrupted.merge_command().is_none());
+        assert_eq!(interrupted.response, "User: approved");
+        assert_eq!(interrupted.sha.as_deref(), Some(A));
+        assert_eq!(phase(&c, "r2"), Phase::Done);
+        assert_eq!(phase(&c, "r3"), Phase::Open);
+        std::fs::remove_dir_all(&c.home).ok();
+    }
+
     /// A question that waits for the user.
     fn question(c: &Ctx) -> String {
         ledger::update(&c.home, |st| {
@@ -677,7 +697,7 @@ mod tests {
         // an approval that was not used can no longer be used, and its PR comes back for review
         let id = sent(&c, draft());
         let r = clear_now(&c, &id);
-        assert!(r.phase == Phase::Done && r.merge_grant().is_none());
+        assert!(r.phase == Phase::Done && r.merge_command().is_none());
         assert!(inbox(&c, SPEC).is_some());
         // a card they have not answered is no entry of theirs
         let req = ask(&c, "org/repo#2");
@@ -708,16 +728,16 @@ mod tests {
         assert!(r.merge_command().is_none() && r.is_approval(), "what the user said stays");
         assert!(handled(&c.home, &ask(&c, "org/repo#2").id, None).unwrap_err().contains("only an answer"));
         let no_method = Request { phase: Phase::Open, recorded_at: ledger::now(), binding: json!({"operation": "merge", "approved": true}), ..draft() };
-        assert!(no_method.merge_grant().is_none());
+        assert!(no_method.merge_command().is_none());
     }
 
     #[test]
     fn an_approval_whose_record_failed_grants_nothing_and_can_be_given_again() {
         let c = ctx();
         assert!(submit(&c, draft(), false, || Err("connection lost".into())).is_err());
-        assert!(phase(&c, "r1") == Phase::Failed && get(&c, "r1").merge_grant().is_none());
+        assert!(phase(&c, "r1") == Phase::Failed && get(&c, "r1").merge_command().is_none());
         assert_eq!(sent(&c, draft()), "r2");
-        assert!(get(&c, "r1").cleared() && get(&c, "r2").merge_grant().is_some());
+        assert!(get(&c, "r1").cleared() && get(&c, "r2").merge_command().is_some());
     }
 
     /// The pull request changed after the approval (chief#91): it is asked for again, as a new request.
@@ -729,7 +749,7 @@ mod tests {
         assert_eq!((req.replaces.as_deref(), req.phase), (Some(old.as_str()), Phase::Awaiting));
         assert_eq!(ask(&c, SPEC).id, req.id, "asking again returns the same request");
         let was = get(&c, &old);
-        assert!(was.phase == Phase::Done && was.merge_grant().is_none() && was.sha.as_deref() == Some(A));
+        assert!(was.phase == Phase::Done && was.merge_command().is_none() && was.sha.as_deref() == Some(A));
         assert_eq!(inbox(&c, SPEC).expect("back for approval").replaces, Some((old.clone(), A.into())));
         let new = sent(&c, Request { sha: Some(B.into()), ..draft() });
         assert_eq!(new, req.id, "the approval answers the request");
@@ -753,7 +773,7 @@ mod tests {
                 let aged = std::fs::read_to_string(f).unwrap().replace(&was, &at);
                 std::fs::write(f, aged).unwrap();
             }
-            assert_eq!(get(&c, &id).merge_grant().is_none(), over, "{days}");
+            assert_eq!(get(&c, &id).merge_command().is_none(), over, "{days}");
             assert_eq!(inbox(&c, SPEC).is_some(), over, "{days}: asked again in the same refresh");
             let card = inbox(&c, SPEC);
             assert_eq!(card.and_then(|i| i.replaces).map(|r| r.0), over.then(|| id.clone()), "{days}");

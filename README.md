@@ -7,6 +7,8 @@
 
 MUTHUR runs the work of AI agents across your projects. You talk to one coordinator, MUTHUR. It turns what you ask for into tasks, gives each task to a worker (an AI agent session of its own) and checks the result. How the work is done is up to the worker and the project's own instructions. What only you can decide waits for you in the app.
 
+**Coordination, not control.** MUTHUR coordinates autonomous, trusted workers rather than micromanaging or policing how they work. It delegates, communicates, tracks progress and verifies results. Workers follow project instructions and user decisions; native permissions and security boundaries remain independent.
+
 **In the diagrams:** yellow is you, green is MUTHUR, blue is a worker, grey is an outside program or service.
 
 [The parts](#the-parts) · [Tasks](#tasks) · [Workers](#workers) · [Requests to you](#requests-to-you) · [Pull requests](#pull-requests) · [Permissions](#permissions) · [MUTHUR's session](#muthurs-session) · [While the app is closed](#while-the-app-is-closed) · [Providers](#providers) · [Set up](#set-up) · [Use](#use)
@@ -141,7 +143,7 @@ flowchart TD
     classDef out fill:#E4E4E7,stroke:#71717A,color:#1B1F24
 ```
 
-The task's worker merges; MUTHUR itself merges only an approved pull request that belongs to no task. It does not stop a worker that merges without your approval. Write the rule you want into the project's own instructions, for example its `AGENTS.md`.
+MUTHUR coordinates trusted agents; it does not police their commands for workflow approval. The task's worker merges according to the project's instructions; MUTHUR itself handles approved pull requests that belong to no task. An approval records the reviewed version and supplies a recommended head-pinned native command, but neither grants nor denies native tool permission. The provider may still prompt; GitHub branch protection and required checks remain independent. If a worker is interrupted before its outcome is confirmed, check the host before retrying. Write your approval rules in the project's own instructions, for example its `AGENTS.md`.
 
 ## Permissions
 
