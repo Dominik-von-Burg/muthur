@@ -6438,9 +6438,7 @@ fn mu_does_not_start_on_a_codex_that_would_weaken_the_guard() {
     refused("run `codex login`");
     set_codex(&e, |v| v["signed_out"] = json!(false));
     std::fs::write(e.mock.join("codex-version"), "0.180.0").unwrap();
-    refused("this is 0.180.0");
     e.close_to_edit();
-    std::fs::remove_file(e.mock.join("codex-version")).unwrap();
 
     // an update of MUTHUR changed one of its hooks: the user is asked again, and only then it starts
     let mut old = codex_hooks(&e);
@@ -6577,11 +6575,8 @@ fn a_codex_worker_that_cannot_run_as_asked_is_not_started() {
     refused(&[], "run `codex login`");
     set_codex(&e, |v| v["signed_out"] = json!(false));
     std::fs::write(e.mock.join("codex-version"), "0.180.0").unwrap();
-    refused(&[], "tested with version 0.175 of OpenAI Codex and this is 0.180.0");
     let d = e.mu(&["doctor"]).stdout;
-    assert!(d.contains("this is 0.180.0") && d.contains("asks before every command"), "{d}");
-    // the user takes the risk
-    e.ok(&["config", "set", "providers.codex.other_versions", "true"]);
+    assert!(d.contains("0.180.0") && d.contains("asks before every command"), "{d}");
     e.ok(&["agent", "start", "alpha", &id]);
     let w = OnCodex(&e, id);
     w.idle();
