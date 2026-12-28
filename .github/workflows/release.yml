@@ -2,7 +2,7 @@
 # Pull requests: build and test only; the packages are kept as workflow artifacts.
 # Push to master (every merged PR): also publish the zip as GitHub release muthur-<commit>, marked latest. The Linux archive is
 # added to that release afterwards, so trouble on Linux never holds up the release for Windows.
-name: build
+name: Build and test
 
 on:
   push:
@@ -24,6 +24,7 @@ concurrency:
 
 jobs:
   build:
+    name: Build Windows
     runs-on: windows-latest
     outputs:
       name: ${{ steps.pkg.outputs.name }}
@@ -79,6 +80,7 @@ jobs:
           path: ${{ steps.pkg.outputs.zip }}
 
   publish:
+    name: Publish Windows release
     needs: build
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
@@ -103,6 +105,7 @@ jobs:
           fi
 
   linux:
+    name: Build Linux
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -143,6 +146,7 @@ jobs:
           path: ${{ steps.pkg.outputs.archive }}
 
   publish-linux:
+    name: Publish Linux release
     needs: [publish, linux]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04

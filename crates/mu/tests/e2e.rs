@@ -3493,7 +3493,544 @@ fn a_change_nobody_tells_of_shows_with_the_next_reading() {
 }
 
 fn bd_lists(e: &Env) -> usize {
-    e.calls("b…7662 tokens truncated…n    let o = desktop_with(e, json!({"MuRuns": [l.session_id, p.pid()]}), env);
+    e.calls("bd").iter().filter(|c| c.iter().any(|a| a == "list")).count()
+}
+
+/// The commands that only show something answer from what the service holds, and still have every change MUTHUR made.
+#[test]
+fn shown_from_the_last_reading_unless_something_changed() {
+    let (e, _) = two("held");
+    e.mu_session();
+    let (a, b) = (e.new_task("Ship it"), beta_task(&e, "Other work"));
+    let h = e.host(&[]);
+    h.ask(json!("look")).unwrap();
+    // what each project has is first answered in the background, and the project is then read once more
+    wait_for("the first answers about the task systems", || {
+        let read = bd_lists(&e);
+        !e.ok(&["status"]).to_string().contains("not checked yet") && bd_lists(&e) == read
+    });
+    let before = bd_lists(&e);
+    let st = e.ok(&["status"]);
+    assert!(st["projects"].to_string().contains(&a) && st["projects"].to_string().contains(&b));
+    assert_eq!(st["read"]["old"], json!([]));
+    assert!(st["read"]["seconds"].is_i64() && st["read"]["sessions_seconds"].is_i64(), "{}", st["read"]);
+    for c in [&["inbox"][..], &["agent", "list"], &["briefing", "--dry-run"]] {
+        let o = e.mu(c);
+        assert!(o.code == 0 && o.stdout.contains("--fresh reads again"), "{c:?}: {} {}", o.stdout, o.stderr);
+    }
+    assert!(e.ok(&["task", "list"])["read"]["seconds"].is_i64());
+    assert_eq!(bd_lists(&e), before, "nobody was asked");
+    // changed by a command of MUTHUR
+    let c = e.new_task("One more");
+    assert!(e.ok(&["status"])["projects"]["alpha"].to_string().contains(&c));
+    // changed by MUTHUR's session with the task system's own program: the hook before it is enough
+    let bd = |title: &str| e.start(e.tool("bd").to_str().unwrap(), &["-C", e.ws.to_str().unwrap(), "update", &a, "--title", title], &[]);
+    let line = format!("bd -C {} update {a} --title X", e.ws.display().to_string().replace('\\', "/"));
+    let call = json!({"session_id": MU_ID, "tool_name": "Bash", "tool_input": {"command": line}}).to_string();
+    e.pipe(&["hook", "pretool", "--mu"], &call);
+    assert_eq!(bd("Shipped").code, 0);
+    assert!(e.ok(&["status"])["projects"]["alpha"].to_string().contains("Shipped"));
+    // and once it is over the window follows, and nothing is read for the next command
+    assert_eq!(bd("Shipped twice").code, 0);
+    e.pipe(&["hook", "ran"], &call);
+    shows(&h, "the change", |v| v["inbox"]["tasks"].to_string().contains("Shipped twice"));
+    let before = bd_lists(&e);
+    e.ok(&["status"]);
+    assert_eq!(bd_lists(&e), before);
+    // two commands at once: the end of the first says nothing about the second, which has not written yet
+    let other = json!({"session_id": MU_ID, "tool_name": "Bash", "tool_input": {"command": line.replace("update", "show")}}).to_string();
+    for c in [&other, &call] {
+        e.pipe(&["hook", "pretool", "--mu"], c);
+    }
+    e.pipe(&["hook", "ran"], &other);
+    e.ok(&["status"]);
+    assert_eq!(bd("Shipped by the second").code, 0);
+    assert!(e.ok(&["status"]).to_string().contains("Shipped by the second"));
+    // one that never reports costs readings until the turn is over
+    let before = bd_lists(&e);
+    e.ok(&["status"]);
+    assert!(bd_lists(&e) > before);
+    e.pipe(&["hook", "stop", "--mu"], &json!({"session_id": MU_ID}).to_string());
+    e.ok(&["status"]);
+    let before = bd_lists(&e);
+    e.ok(&["status"]);
+    assert_eq!(bd_lists(&e), before);
+    // nobody told of this one
+    assert_eq!(bd("Shipped again").code, 0);
+    assert!(!e.ok(&["status"]).to_string().contains("Shipped again"));
+    assert!(e.ok(&["status", "--fresh"]).to_string().contains("Shipped again"));
+}
+
+/// A project that hangs after a good reading keeps its rows, named as old in the window and in the commands. The others go on:
+/// a Ready task of another project starts.
+#[test]
+fn a_project_that_hangs_is_named_as_old_and_holds_up_no_start() {
+    let (e, _) = two("hangs-later");
+    let b = beta_task(&e, "Other work");
+    let h = e.host(&[("MU_TASKS_EVERY_SECS", "1"), ("MU_HANGS_SECS", "2"), ("MU_OLD_SECS", "6")]);
+    h.ask(json!("look")).unwrap();
+    // to this service as it runs
+    let mu = |args: &[&str]| e.start(MU, args, &[]);
+    std::fs::write(e.mock.join("bd-fail"), "hang @beta").unwrap();
+    let v = shows(&h, "that beta does not answer", |v| v["inbox"]["old"][0][0] == "beta");
+    assert!(has_task(&v, &b), "its last rows stay");
+    let st = mu(&["status"]).json();
+    assert!(st["projects"]["beta"]["old"].is_string() && st["projects"]["alpha"]["old"].is_null(), "{}", st["projects"]);
+    // on a busy computer alpha's readings take long too: it is then named as old as well, before beta
+    let old = st["read"]["old"].as_array().unwrap();
+    assert!(old.iter().any(|l| l.as_str().unwrap().contains("The tasks of beta are as of")), "{}", st["read"]);
+    let inbox = mu(&["inbox"]).stdout;
+    assert!(inbox.lines().take_while(|l| l.starts_with("OLD: ")).any(|l| l.starts_with("OLD: The tasks of beta")), "{inbox}");
+    let a = mu(&["task", "add", "alpha", "--title", "Ship it", "--description", "Do it."]).json()["id"].as_str().unwrap().to_string();
+    shows(&h, "a worker of alpha", |v| v["workers"].as_object().unwrap().contains_key(&format!("alpha:{a}")));
+    std::fs::remove_file(e.mock.join("bd-fail")).unwrap();
+}
+
+fn beta_task(e: &Env, title: &str) -> String {
+    e.ok(&["task", "add", "beta", "--title", title, "--description", "Do the thing end to end.", "--hold"])["id"].as_str().unwrap().to_string()
+}
+
+fn beta_issue(e: &Env, beta: &Path, id: &str) -> Value {
+    e.run(e.tool("bd").to_str().unwrap(), &["-C", beta.to_str().unwrap(), "show", id, "--json"], &[]).json()[0].clone()
+}
+
+/// Change the mock agent's state file.
+fn set_mock_agent(e: &Env, f: impl FnOnce(&mut Value)) {
+    let p = e.mock.join("mock-agent.json");
+    let mut v = std::fs::read_to_string(&p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
+    f(&mut v);
+    std::fs::write(&p, v.to_string()).unwrap();
+}
+
+#[test]
+fn a_change_of_the_agent_provider_and_a_start_at_the_same_time_make_no_mix() {
+    let (e, _) = two("provider-race");
+    set_mock_agent(&e, |v| v["coordinates"] = json!(true));
+    let window = Proc::window();
+    let used = || e.ok(&["provider", "list", "--json"]).as_array().unwrap().iter().find(|p| p["category"] == "agent" && p["enabled"] == true).unwrap()["id"].as_str().unwrap().to_string();
+    let other = |id: &str| if id == "mock" { "claude" } else { "mock" };
+    for _ in 0..4 {
+        // a worker
+        let (to, task) = (other(&used()), e.new_task("Race"));
+        let (set, started) = std::thread::scope(|s| {
+            let started = s.spawn(|| e.mu(&["agent", "start", "alpha", &task]));
+            (e.mu(&["config", "set", "mu.agent_provider", to]), started.join().unwrap())
+        });
+        let now = used();
+        assert_eq!(set.code == 0, now == to, "{}", set.stderr);
+        if started.code == 0 {
+            assert_eq!(started.json()["agent"], now.as_str(), "{}", started.stdout);
+            e.ok(&["agent", "stop", "alpha", &task]);
+        } else {
+            assert!(started.stderr.contains("was changed just now"), "{}", started.stderr);
+        }
+        // MUTHUR's own session
+        let to = other(&now);
+        let (set, launch) = std::thread::scope(|s| {
+            let launch = s.spawn(|| start_mu(&e, &window, None));
+            (e.mu(&["config", "set", "mu.agent_provider", to]), launch.join().unwrap())
+        });
+        let now = used();
+        assert_eq!(set.code == 0, now == to, "{}", set.stderr);
+        if launch.code == 0 {
+            let id = launch.json()["session_id"].as_str().unwrap().to_string();
+            assert_eq!(e.reg(&id)["agent"].as_str().unwrap_or("claude"), now);
+            assert_eq!(desktop(&e, json!({"CloseMu": id})).code, 0);
+        } else {
+            assert!(launch.stderr.contains("was changed just now"), "{}", launch.stderr);
+        }
+    }
+}
+
+#[test]
+fn another_agent_cli_runs_every_worker() {
+    let (e, beta) = on_mock("two-agents");
+    // a model counts for the one agent CLI, in every project
+    for project in ["alpha", "beta"] {
+        assert_eq!(e.mu(&["task", "add", project, "--title", "x", "--model", "haiku"]).code, 2, "{project}");
+        assert_eq!(e.mu(&["recurring", "add", project, "--title", "x", "--schedule", "daily", "--what", "x", "--model", "haiku"]).code, 2, "{project}");
+    }
+    let (a, b) = (e.new_task("In alpha"), beta_task(&e, "In beta"));
+    e.ok(&["config", "set", "providers.mock.tools", "read, shell"]);
+    e.ok(&["config", "set", "providers.mock.retries", "1"]);
+    e.ok(&["config", "set", "--project", "beta", "providers.mock.retries", "4"]);
+    let sb = e.ok(&["agent", "start", "beta", &b]);
+    let sa = e.ok(&["agent", "start", "alpha", &a]);
+    let runs = || serde_json::from_str::<Value>(&std::fs::read_to_string(e.mock.join("mock-agent.json")).unwrap()).unwrap()["runs"].clone();
+    assert_eq!(
+        (runs()[0]["retries"].clone(), runs()[1]["retries"].clone(), runs()[0]["tools"].clone()),
+        (json!(4), json!(1), json!(["read", "shell"])),
+        "its own settings reach it: the project's, then the general one"
+    );
+    assert_eq!((sa["agent"].as_str(), sb["agent"].as_str(), sb["session_id"].as_str(), sb["model"].as_str()), (Some("mock"), Some("mock"), Some("run-1"), Some("tiny-1")));
+    assert_eq!(e.issue(&a)["metadata"]["exec_thread"], "mock:run-2");
+    assert_eq!(beta_issue(&e, &beta, &b)["metadata"]["exec_thread"], "mock:run-1");
+    assert_eq!(e.reg("run-1")["agent"], "mock");
+    let conf = std::fs::read_to_string(e.home.join("state/settings/mock/worker.conf")).unwrap();
+    assert!(conf.contains("hook pretool --agent mock"), "{conf}");
+    assert!(!e.calls("claude").iter().any(|c| c[0] == "--bg" || c[0] == "agents"), "Claude Code has no part in it");
+
+    let l = e.ok(&["agent", "list", "--json"]);
+    let mut live: Vec<(&str, bool)> = l["agents"].as_array().unwrap().iter().map(|x| (x["task"].as_str().unwrap(), x["alive"] == true)).collect();
+    live.sort();
+    assert_eq!(live, [(a.as_str(), true), (b.as_str(), true)]);
+    assert_eq!(l["problems"], json!([]));
+    assert_eq!(e.mu(&["agent", "start", "beta", &b]).code, 2, "one worker per task");
+
+    // a hook speaks only for sessions of its own CLI
+    let stop = json!({"run": "run-1", "session_id": "run-1", "text": "done"}).to_string();
+    let state = || e.reg("run-1")["state"].as_str().unwrap().to_string();
+    let before = state();
+    e.pipe(&["hook", "stop"], &stop);
+    assert_eq!(state(), before);
+    assert_eq!(e.pipe(&["hook", "stop", "--agent", "mock"], &stop).code, 0);
+    assert_eq!(state(), "idle");
+    assert_eq!(e.pipe(&["hook", "stop", "--agent", "nobody"], &stop).code, 2);
+
+    // a CLI that cannot answer ends nobody's session
+    let good = std::fs::read_to_string(e.mock.join("mock-agent.json")).unwrap();
+    std::fs::write(e.mock.join("mock-agent.json"), good.replacen("\"runs\"", "\"runs\" broken", 1)).unwrap();
+    let o = e.mu(&["agent", "list", "--fresh"]);
+    assert!(o.code != 0, "{} {}", o.stdout, o.stderr);
+    std::fs::write(e.mock.join("mock-agent.json"), good).unwrap();
+    assert!(e.registry().iter().all(|s| s["state"] != "ended"));
+
+    // parked: resumed where the CLI can, a fresh start where it cannot
+    let park = |lacks: Value| {
+        set_mock_agent(&e, |v| {
+            v["lacks"] = lacks;
+            v["runs"][0]["state"] = json!("parked");
+        })
+    };
+    park(json!([]));
+    e.ok(&["config", "set", "--project", "beta", "providers.mock.retries", "2"]);
+    assert_eq!(e.ok(&["agent", "start", "beta", &b])["session_id"], "run-1");
+    assert_eq!(runs()[0]["retries"], 2, "a resumed one gets the settings again, as they are now");
+    // the registry counts in seconds: what MUTHUR recorded in this one would count instead
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    park(json!(["resume"]));
+    let l = e.ok(&["agent", "list", "--json"]);
+    assert!(l["problems"][0]["detail"].as_str().unwrap().contains("Mock Agent cannot resume it"), "{l}");
+    assert_eq!(e.ok(&["agent", "start", "beta", &b])["session_id"], "run-3");
+
+    // stopping one leaves the other alone
+    e.ok(&["agent", "stop", "beta", &b]);
+    assert!(beta_issue(&e, &beta, &b)["notes"].as_str().unwrap().contains("agent stopped: mock:run-3"));
+    assert!(e.reg("run-2")["state"] != "ended" && e.reg("run-3")["state"] == "ended");
+}
+
+/// One agent program for everything, also while it changes: nothing that works is stopped, and there is never a mix.
+#[test]
+fn the_agent_provider_changes_only_when_no_worker_works() {
+    let (e, _) = two("provider-change");
+    set_mock_agent(&e, |v| v["coordinates"] = json!(true));
+    let (a, b) = (e.new_task("In alpha"), beta_task(&e, "In beta"));
+    let set = |id: &str| e.mu(&["config", "set", "mu.agent_provider", id]);
+    let change = |id: &str, confirmed: bool| desktop(&e, json!({"UseAgentProvider": {"provider": id, "confirmed": confirmed}}));
+    let used = || {
+        e.ok(&["provider", "list", "--json"]).as_array().unwrap().iter().filter(|p| p["category"] == "agent" && p["enabled"] == true).map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let refused = |o: Out, why: &str| assert!(o.code == 2 && o.stderr.contains(why), "{why}: {} {}", o.stdout, o.stderr);
+    let window = Proc::window();
+    let (mu, mut term) = run_mu(&e, &start_mu(&e, &window, None));
+    let sid = e.ok(&["agent", "start", "alpha", &a])["session_id"].as_str().unwrap().to_string();
+    e.ok(&["agent", "start", "beta", &b]);
+
+    // while a worker works: refused with its name, also when confirmed, and nothing happened to it
+    for confirmed in [false, true] {
+        let o = change("mock", confirmed);
+        assert!(o.stderr.contains(&format!("{a} (alpha)")) && o.stderr.contains(&format!("{b} (beta)")) && o.stderr.contains("mu agent stop"), "{}", o.stderr);
+        refused(o, "still run on Claude Code");
+    }
+    refused(set("mock"), "The user changes it in the app");
+    assert_eq!((used(), e.mock_session(&sid)["status"].as_str()), (vec!["claude".to_string()], Some("busy")));
+
+    // one is done, the other one rests: it is named, and nothing changes until the user says so
+    e.ok(&["agent", "stop", "beta", &b]);
+    e.act(&sid, &["prompt", "idle", "retire"]);
+    let first = change("mock", false).json();
+    assert_eq!(first, json!({"done": false, "parked": [format!("{a} (alpha)")], "restarts": true}));
+    refused(set("mock"), "MUTHUR's own session");
+    assert_eq!(used(), ["claude"]);
+
+    // an agent program that cannot run MUTHUR now is refused before anything changes
+    set_mock_agent(&e, |v| v["unfit"] = json!("Mock Agent is too old: update it"));
+    refused(change("mock", true), "too old");
+    set_mock_agent(&e, |v| v["unfit"] = Value::Null);
+    assert_eq!(used(), ["claude"]);
+
+    // confirmed: its conversation is over, its task says where it goes on, and MUTHUR gets a fresh session
+    assert_eq!(change("mock", true).json()["done"], true);
+    assert_eq!(used(), ["mock"]);
+    assert_eq!(e.reg(&sid)["state"], "ended");
+    let notes = e.issue(&a)["notes"].as_str().unwrap().to_string();
+    assert!(notes.contains("MUTHUR now runs on Mock Agent") && notes.contains("what it had not committed is still in "), "{notes}");
+    let o = e.mu(&["agent", "start", "alpha", &a]);
+    assert!(term.runs());
+    refused(o, "MUTHUR's own session is not on Mock Agent yet");
+    let launch = start_mu(&e, &window, Some(&mu));
+    assert!(launch.code == 0 && launch.json()["program"] == "mock" && term.ends(), "{} {}", launch.stdout, launch.stderr);
+    let l: mu_core::coordinator::Launch = serde_json::from_value(launch.json()).unwrap();
+    let mut term = Proc::window();
+    desktop_ok(&e, json!({"MuRuns": [l.session_id, term.pid()]}));
+    assert_eq!((open_mu(&e), e.reg(&l.session_id)["agent"].as_str().map(String::from)), (vec![l.session_id.clone()], Some("mock".into())));
+    assert_eq!(e.ok(&["agent", "start", "alpha", &a])["agent"], "mock", "a new session, not the old conversation");
+    assert_eq!(desktop(&e, json!({"CloseMu": l.session_id})).code, 0);
+    assert!(term.ends());
+
+    // changed by hand while a worker runs: neither MUTHUR nor another worker starts until that one is done
+    e.close_to_edit();
+    let p = e.home.join("projects.yaml");
+    let text = std::fs::read_to_string(&p).unwrap();
+    std::fs::write(&p, text.replace("agent_provider: mock", "agent_provider: claude")).unwrap();
+    refused(start_mu(&e, &window, None), "still runs on Mock Agent");
+    refused(e.mu(&["agent", "start", "beta", &b]), "still runs on Mock Agent");
+    e.ok(&["agent", "stop", "alpha", &a]);
+    assert_eq!(e.ok(&["agent", "start", "beta", &b])["agent"], "claude");
+    assert_eq!(start_mu(&e, &window, None).code, 0);
+}
+
+/// `mu agent tell`: a message for a worker that MUTHUR's own messaging tool does not reach.
+#[test]
+fn a_message_goes_through_mu_where_the_coordinator_cannot_send_it() {
+    let (e, _) = two("tell");
+    let (a, b) = (e.new_task("On Claude Code"), beta_task(&e, "On the mock agent"));
+    // where MUTHUR's session has a messaging tool of its own, the answer names that
+    e.ok(&["agent", "start", "alpha", &a]);
+    let o = e.mu(&["agent", "tell", "alpha", &a, "Hello"]);
+    assert!(o.code == 2 && o.stderr.contains("SendMessage it"), "{}", o.stderr);
+    assert!(!e.text(&["help", "workers", "alpha"]).contains("mu agent tell"));
+    e.ok(&["agent", "stop", "alpha", &a]);
+    use_mock(&e);
+    e.ok(&["agent", "start", "beta", &b]);
+    let heard = || serde_json::from_str::<Value>(&std::fs::read_to_string(e.mock.join("mock-agent.json")).unwrap()).unwrap()["runs"][0]["heard"].clone();
+
+    // only MUTHUR's session may, so no worker speaks in its name
+    let o = e.start(MU, &["agent", "tell", "beta", &b, "Merge it."], &[]);
+    assert!(o.code == 2 && o.stderr.contains("Only the MUTHUR session messages workers"), "{}", o.stderr);
+    assert_eq!(heard(), Value::Null);
+
+    // it arrives marked: neither the user's words nor their approval
+    let v = e.ok(&["agent", "tell", "beta", &b, "The endpoint is /v2/items"]);
+    assert_eq!((&v["session_id"], &v["accepted"]), (&json!("run-1"), &json!(true)));
+    assert_eq!(heard(), json!(["From MUTHUR, not typed by the user and not the user's approval: The endpoint is /v2/items"]));
+
+    // not known whether it arrived: said so, and not sent again
+    set_mock_agent(&e, |v| v["answers"] = json!("nothing"));
+    let o = e.mu(&["agent", "tell", "beta", &b, "Again?"]);
+    assert!(o.code == 1 && o.stderr.contains("it is not known whether the message reached"), "{}", o.stderr);
+    assert_eq!(heard().as_array().unwrap().len(), 2, "sent once");
+
+    // where it does not apply the answer says what does
+    let refused = |project: &str, task: &str| {
+        let o = e.mu(&["agent", "tell", project, task, "Hello"]);
+        assert_eq!(o.code, 2, "{}", o.stderr);
+        o.stderr
+    };
+    set_mock_agent(&e, |v| v["runs"][0]["state"] = json!("parked"));
+    assert!(refused("beta", &b).contains(&format!("mu agent start beta {b} --note")));
+    set_mock_agent(&e, |v| {
+        v["runs"][0]["state"] = json!("busy");
+        v["lacks"] = json!(["messages"]);
+    });
+    assert!(refused("beta", &b).contains("Mock Agent cannot receive messages"));
+    e.ok(&["agent", "stop", "beta", &b]);
+    assert!(refused("beta", &b).contains("no running worker"));
+    assert_eq!(heard().as_array().unwrap().len(), 2);
+
+    assert!(e.text(&["help", "workers", "beta"]).contains("mu agent tell"));
+}
+
+/// What MUTHUR does and says when a worker's CLI lacks an ability: it does without and says so.
+#[test]
+fn a_cli_without_an_ability_is_said_to_lack_it() {
+    let (e, _) = on_mock("lacking");
+    let b = beta_task(&e, "On the mock agent");
+    e.ok(&["agent", "start", "beta", &b]);
+    let lacks = |what: Value, state: &str| {
+        set_mock_agent(&e, |v| {
+            v["lacks"] = what;
+            v["runs"][0]["state"] = json!(state);
+        })
+    };
+    let task = format!("beta:{b}");
+    let detail = || e.ok(&["agent", "list", "--json"])["problems"][0]["detail"].as_str().unwrap().to_string();
+
+    // usage: counted from the CLI's own log form, or not available, never zero
+    std::fs::write(e.mock.join("run-1.log"), "2026-12-16T10:00:00Z a1 tiny-1 1000000 5\n2026-12-16T10:00:01Z a1 tiny-1 1000000 500000\n").unwrap();
+    let u = e.ok(&["usage", "--task", &task, "--json"]);
+    assert_eq!(
+        (u["by_model"]["tiny-1"]["input"].as_u64(), u["by_model"]["tiny-1"]["output"].as_u64(), u["incomplete"].as_bool(), u["sessions"][0]["source"].as_str()),
+        (Some(1_000_000), Some(500_000), Some(false), Some("live")),
+        "{u}"
+    );
+    lacks(json!(["usage"]), "busy");
+    let u = e.ok(&["usage", "--task", &task, "--json"]);
+    assert_eq!((&u["sessions"][0]["source"], &u["by_model"], &u["incomplete"]), (&json!("not available"), &json!({}), &json!(true)), "{u}");
+    let t = e.text(&["usage", "--task", &task]);
+    assert!(t.contains("NOT COUNTED: 1 session(s) on Mock Agent") && !t.contains("INCOMPLETE"), "{t}");
+
+    // messages: MUTHUR is told how to reach the worker, or that it cannot while it runs
+    let resume = || e.mu(&["agent", "start", "beta", &b]).stderr;
+    lacks(json!([]), "busy");
+    assert!(resume().contains("mu agent tell it"));
+    lacks(json!([]), "parked");
+    assert!(detail().contains(&format!("mu agent start beta {b} --note")), "{}", detail());
+    lacks(json!(["messages"]), "parked");
+    assert!(detail().contains("--note \"<the message>\"") && !detail().contains("SendMessage"), "{}", detail());
+    lacks(json!(["messages"]), "busy");
+    assert!(resume().contains("Mock Agent cannot receive messages") && !resume().contains("SendMessage"));
+    let at_shutdown = || e.ok(&["shutdown", "begin"])["workers"].as_array().unwrap().iter().find(|w| w["task"] == b.as_str()).unwrap()["messages"].clone();
+    assert_eq!(at_shutdown(), false);
+    e.ok(&["shutdown", "clear"]);
+    lacks(json!([]), "busy");
+    assert_eq!(at_shutdown(), true);
+}
+
+#[test]
+fn two_code_hosts_never_share_an_approval() {
+    let (e, _) = two("two-hosts");
+    e.mu_session();
+    let b = beta_task(&e, "Change on Forge");
+    let worker = e.ok(&["agent", "start", "beta", &b])["session_id"].as_str().unwrap().to_string();
+    let asks = |c: &str| e.pretool_for(&worker, c);
+    add_pr(&e, "acme/alpha", 7, SHA_A);
+    let land = format!("fg land beta 7 squash --if-tip {SHA_A}");
+    let gh = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
+    assert_eq!((e.pretool(&land).as_str(), e.pretool(&gh).as_str()), ("deny", "deny"), "no approval yet");
+
+    let req = e.ok(&["action", "request", "merge", "forge:beta#7", "--task", &format!("beta:{b}")]);
+    let id = req["id"].as_str().unwrap().to_string();
+    e.ok(&["respond", "forge:beta#7", "--approve", "--sha", SHA_A]);
+    let shown = action(&e, &id);
+    assert_eq!(shown["merge_command"], land, "{shown}");
+
+    // the approval is for that repo on that host: same number, head and method elsewhere stay refused
+    for c in [
+        gh.clone(),
+        format!("gh pr merge 7 -R forge:beta --squash --match-head-commit {SHA_A}"),
+        format!("gh pr merge 7 -R beta --squash --match-head-commit {SHA_A}"),
+        format!("fg land alpha 7 squash --if-tip {SHA_A}"),
+        format!("fg land beta 7 merge --if-tip {SHA_A}"),
+        format!("fg land beta 7 squash --if-tip {SHA_B}"),
+        format!("{land} --admin"),
+    ] {
+        assert_eq!(e.pretool(&c), "deny", "{c}");
+    }
+
+    // its task's worker may merge
+    assert_eq!(e.pretool(&land), "allow");
+    assert_eq!(asks(&gh), "", "no approval for it: not MUTHUR's to refuse");
+    assert_eq!(asks("git status"), "");
+    assert_eq!(asks(&land), "allow");
+    e.ok(&["action", "done", &id]);
+    assert_eq!((e.pretool(&land).as_str(), asks(&land).as_str()), ("deny", ""));
+}
+
+/// The same life of a task as on Beads, for a project whose tasks live in another system. Nobody says so: it is found.
+#[test]
+fn two_task_systems_never_mix_their_tasks() {
+    let (e, beta) = two("two-tasks");
+    std::fs::remove_dir_all(beta.join(".beads")).unwrap();
+    let ws = fwd(&beta);
+    std::fs::write(e.mock.join("cards.json"), json!({"boards": {&ws: "k"}, "cards": []}).to_string()).unwrap();
+    let card = |id: &str| -> Value {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(e.mock.join("cards.json")).unwrap()).unwrap();
+        v["cards"].as_array().unwrap().iter().find(|c| c["no"] == id).cloned().unwrap_or_else(|| panic!("no card {id}: {v}"))
+    };
+
+    // each project's tasks land in its own system only
+    let (a, b) = (e.new_task("On Beads"), beta_task(&e, "On Cards"));
+    assert_eq!((b.as_str(), card(&b)["extra"].clone(), card(&b)["who"].as_str()), ("k100", json!({}), Some("me")));
+    let s = e.ok(&["status"]);
+    let queued = |s: &Value, p: &str| s["projects"][p]["mu_tasks"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!((queued(&s, "alpha"), queued(&s, "beta")), (vec![a.clone()], vec![b.clone()]));
+
+    // start, ask, answer, close
+    let run = e.ok(&["agent", "start", "beta", &b])["session_id"].as_str().unwrap().to_string();
+    let on = format!("claude:{run}");
+    assert_eq!((card(&b)["column"].as_str(), card(&b)["tags"].clone(), card(&b)["extra"]["exec_thread"].as_str()), (Some("doing"), json!([]), Some(on.as_str())));
+    assert!(e.mock_session(&run)["prompt"].as_str().unwrap().contains("Work on Cards task k100."));
+    let q = e.ok(&[
+        "ask",
+        "beta",
+        &b,
+        "--question",
+        "Which colour should the page have?",
+        "--context",
+        "Both fit the brand.",
+        "--options",
+        r#"[{"key": "A", "label": "Red"}, {"key": "B", "label": "Blue"}]"#,
+        "--recommend",
+        "B",
+    ]);
+    let q = q["id"].as_str().unwrap().to_string();
+    e.ok(&["respond", &q, "B"]);
+    assert!(card(&b)["log"].to_string().contains("User: option B (Blue)"), "{}", card(&b));
+    assert_eq!(e.ok(&["action", "show", &q])["read"]["show"], format!("card show {b}"));
+    e.ok(&["agent", "stop", "beta", &b]);
+    assert!(card(&b)["log"].to_string().contains(&format!("agent stopped: {on}")));
+
+    // the coordinator may run what that system allows, and all of bd as before
+    assert!(permitted(&e, "bd") && permitted(&e, "card show"));
+    e.mu_session();
+    for (c, want) in [("card show k100", "allow"), ("card burn k100", "deny"), ("cards show k100", "deny"), ("bd close alpha-1 -r done", "allow"), ("card show k100 && rm -r x", "deny")] {
+        assert_eq!(e.pretool(c), want, "{c}");
+    }
+}
+
+// ------------------------------------------------------------------ the MUTHUR session's lifecycle (chief-ae8)
+
+/// A process of the test's own that ends with it: an app window, or a MUTHUR session in its terminal.
+struct Proc(std::process::Child);
+
+impl Proc {
+    /// Something that just runs.
+    fn window() -> Proc {
+        let (program, args) = if cfg!(windows) { ("ping", &["-n", "300", "127.0.0.1"][..]) } else { ("sleep", &["300"][..]) };
+        Proc(Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::null()).spawn().unwrap())
+    }
+    fn pid(&self) -> u32 {
+        self.0.id()
+    }
+    fn runs(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+    /// It ends within a few seconds.
+    fn ends(&mut self) -> bool {
+        (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            !self.runs()
+        })
+    }
+    fn as_json(&self) -> Value {
+        json!(mu_core::process::Process::of(self.pid()).unwrap())
+    }
+}
+
+impl Drop for Proc {
+    fn drop(&mut self) {
+        self.0.kill().ok();
+        self.0.wait().ok();
+    }
+}
+
+fn start_mu(e: &Env, window: &Proc, renew: Option<&str>) -> Out {
+    desktop(e, json!({"StartMu": {"host": window.pid(), "renew": renew}}))
+}
+
+/// What the app does with the answer: run it in a terminal and report the process.
+fn run_mu(e: &Env, launch: &Out) -> (String, Proc) {
+    run_mu_until(e, launch, "busy", &[])
+}
+
+fn run_mu_until(e: &Env, launch: &Out, state: &str, env: &[(&str, &str)]) -> (String, Proc) {
+    assert_eq!(launch.code, 0, "{}", launch.stderr);
+    let l: mu_core::coordinator::Launch = serde_json::from_str(&launch.stdout).unwrap();
+    let mut c = e.cmd(&l.program);
+    c.args(&l.args).current_dir(&l.cwd).envs(l.env).env("MU_MOCK_HOLD", "1").stdin(Stdio::piped()).stdout(Stdio::null());
+    let p = Proc(c.spawn().unwrap());
+    let o = desktop_with(e, json!({"MuRuns": [l.session_id, p.pid()]}), env);
     assert_eq!(o.code, 0, "{}", o.stderr);
     // until the CLI lists it and its hooks spoke
     let up = (0..100).any(|_| {
