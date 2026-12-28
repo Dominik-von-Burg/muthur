@@ -2490,7 +2490,7 @@ fn project_rules_are_independent_of_native_merge_permissions() {
     assert_eq!(e.pretool(&cmd), "deny");
     assert_eq!(e.pretool_for(&sid, &cmd), "");
     let help = e.text(&["help", "merges"]);
-    for part in ["follows its project rule", "the user's to decide, not to retry or reword", "mu action request merge"] {
+    for part in ["follows its project rule", "the user's to decide, not to retry or reword", "mu action request merge", "Create a task if none exists"] {
         assert!(help.contains(part), "{part}: {help}");
     }
 }
@@ -5945,12 +5945,15 @@ fn copilot_runs_the_mu_session() {
     wait_for("idle again", || e.reg(&first)["state"] == "idle");
     assert_eq!((heard("covers exactly: Ship it?"), heard("covers exactly: Tell them?")), (1, 1), "{}", own());
 
-    // the guard says no to what it refuses on Claude Code
-    for (n, line) in ["git push", "cargo build", "cat state/mu.json", "bd list; git push"].into_iter().enumerate() {
+    // the same coordinator guard applies on Copilot, including merges.
+    let merge = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
+    for (n, line) in ["git push", "cargo build", "cat state/mu.json", "bd list; git push", &merge].into_iter().enumerate() {
         type_to_mu(&e, &first, &format!("RUN<{line}>"));
         wait_for(line, || own()["refused"].as_array().unwrap().len() == n + 1);
         assert_eq!(times(&own(), "ran", line), 0, "{line}");
     }
+    assert_eq!(refused("Delegate the merge"), 1);
+    assert!(own()["asked"].as_array().unwrap().is_empty());
 
     // its context is full: it hands over, and a fresh one takes its place. The worker goes on, and the new one hears of it
     std::fs::write(e.mock.join("copilot-tokens"), "100000").unwrap();
@@ -5966,7 +5969,7 @@ fn copilot_runs_the_mu_session() {
     for (n, other) in [format!("{state}/mu.json"), format!("{state}/x/../handoff.md"), format!("{}/handoff.md", fwd(&e.ws))].iter().enumerate() {
         type_to_mu(&e, &first, &format!("WRITE<{other}>"));
         let left = || own()["refused"].as_array().unwrap().len() + own()["asked"].as_array().map_or(0, Vec::len);
-        wait_for(other, || left() == 4 + n + 1);
+        wait_for(other, || left() == 5 + n + 1);
     }
     assert_eq!(own()["wrote"], json!([handoff]));
     let launch = start_mu(&e, &window, Some(&first));
@@ -6381,7 +6384,7 @@ fn codex_runs_the_mu_session() {
         wait_for(line, || left() == n + 1);
         assert_eq!(times(&own(), "ran", line), 0, "{line}");
     }
-    // the workflow decision arrives, but does not answer the native prompt
+    // the workflow decision arrives, but even an approved merge belongs to a worker
     add_pr(&e, "acme/alpha", 7, SHA_A);
     let rid = e.ok(&["action", "request", "merge", "acme/alpha#7", "--task", &format!("alpha:{id}")])["id"].as_str().unwrap().to_string();
     let shown = view(&e);
@@ -6390,13 +6393,14 @@ fn codex_runs_the_mu_session() {
     let merge = action(&e, &rid)["merge_command"].as_str().unwrap().to_string();
     wait_for("it hears of the approval", || heard(SHA_A) + heard("acme/alpha#7") > 0);
     type_to_codex(&e, &first, &format!("RUN<{merge}>"));
-    wait_for("native permission for the reviewed merge", || own()["asked"] == json!([merge.clone()]));
+    wait_for("the reviewed merge is refused", || refused("Delegate the merge") == 1);
     assert_eq!(times(&own(), "ran", &merge), 0);
-    assert_eq!(left(), 6);
+    assert_eq!(left(), 7);
+    assert!(own()["asked"].as_array().unwrap().is_empty());
 
     // what the guard lets pass but nobody allowed: the user is asked in the terminal, and the app shows it
     type_to_codex(&e, &first, "RUN<git log -n5>");
-    wait_for("the user is asked", || own()["asked"] == json!([merge.clone(), "git log -n5".to_string()]));
+    wait_for("the user is asked", || own()["asked"] == json!(["git log -n5"]));
 
     // its context is full: it hands over, and a fresh one takes its place. The worker goes on, and the new one hears of it
     std::fs::write(e.mock.join("codex-tokens"), "190000").unwrap();
