@@ -1,5 +1,4 @@
-//! Due recurring duties: they show in the titlebar's Scheduled. Start creates the occurrence and starts a worker, Skip closes
-//! today's (and the missed days') occurrence; both run off the UI thread, like the Queue.
+//! Scheduled tasks: Start authorizes an execution on the existing task; Skip records skipped dates.
 use crate::client;
 use crate::sync::{clean, Msg};
 use crate::App;
@@ -21,13 +20,9 @@ pub fn belongs_to(r: &mu_core::ledger::Request, d: &DueItem) -> bool {
     matches!(r.kind.as_str(), "duty-start" | "duty-skip") && r.project == d.project && r.subject["duty_id"] == d.duty_id && r.subject["due"] == d.due
 }
 
-/// `t` is the occurrence the duty start `r` creates (`rec::create_occurrence`: the duty's title and the day).
+/// The scheduled start refers directly to the ordinary task.
 pub fn creates(r: &mu_core::ledger::Request, t: &mu_core::tasks::MuTask) -> bool {
-    let title = r.subject["title"].as_str().unwrap_or("");
-    r.kind == "duty-start"
-        && r.project == t.project
-        && !title.is_empty()
-        && r.subject["due"].as_str().and_then(|d| d.get(..10)).is_some_and(|day| t.title.strip_prefix(title).and_then(|x| x.strip_prefix(' ')) == Some(day))
+    r.kind == "duty-start" && r.project == t.project && r.subject["duty_id"] == t.id
 }
 
 /// "HH:MM" of an ISO datetime ("2026-12-17T08:00:00-06:00" or "2026-12-17 08:00"); "" when there is none.

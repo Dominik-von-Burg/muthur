@@ -289,7 +289,20 @@ pub fn stop_task(agents: &Agents, ctx: &Ctx, project: &str, task: &str, reason: 
 /// Stop the workers that have nothing left to do: their task was read and is closed, and they are at rest. Not one of two
 /// workers of a task: `mu startup` sorts those out. Returns their tasks; one that could not be stopped is tried again next time.
 pub(crate) fn stop_finished(agents: &Agents, ctx: &Ctx) -> Result<Vec<String>, String> {
-    stop_resting(agents, ctx, |s| !crate::observe::hangs(&s.project) && crate::exec::tasks(ctx, &s.project).is_ok_and(|db| db.is_closed(&s.task)))
+    stop_resting(agents, ctx, |s| {
+        if crate::observe::hangs(&s.project) {
+            return false;
+        }
+        let Ok(db) = crate::exec::tasks(ctx, &s.project) else { return false };
+        let Ok(Some(t)) = db.exactly(&s.task) else { return false };
+        if t.closed() {
+            return true;
+        }
+        t.status == "open"
+            && crate::rec::latest(&ctx.home, &s.project, &s.task).is_ok_and(|r| {
+                r.is_some_and(|r| r.finished_at.as_deref().and_then(|a| crate::ledger::ts(a, &ctx.local)).zip(crate::ledger::ts(&s.started_at, &ctx.local)).is_some_and(|(a, b)| a >= b))
+            })
+    })
 }
 
 fn stop_resting(agents: &Agents, ctx: &Ctx, closed: impl Fn(&Session) -> bool) -> Result<Vec<String>, String> {
@@ -304,7 +317,7 @@ fn stop_resting(agents: &Agents, ctx: &Ctx, closed: impl Fn(&Session) -> bool) -
         // reading the task and stopping the one before took a while: somebody may have given it work since
         let live = live_map(agents)?;
         let Some(s) = running()?.into_iter().find(|x| x.session_id == s.session_id && at_rest(&live, x)) else { continue };
-        match stop_one(agents, ctx, &live, &s, "its task is closed", true) {
+        match stop_one(agents, ctx, &live, &s, "its work is finished", true) {
             Ok(_) => stopped.push(s.task),
             Err(e) => crate::hook::log(&ctx.home, &format!("worker of the closed task {} not stopped: {}", s.task, e.trim_start_matches("SAFE_START:").trim_start_matches('\u{2}'))),
         }

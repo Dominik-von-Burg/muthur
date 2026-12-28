@@ -93,10 +93,9 @@ pub fn window_end(now: &Timestamp, days: i64, local: &TimeZone) -> Result<Timest
     d.to_zoned(local.clone()).map(|z| z.timestamp()).map_err(|e| e.to_string())
 }
 
-/// The open duties among `issues` that are MUTHUR's `own`: labelled `duty`. Issues labelled `recurring` are occurrences, never duties, even when they
-/// also carry `duty` (a task system may copy a parent's labels onto its children: `NewTask::inherit_labels`).
+/// Open adopted tasks with schedules. Historical child occurrences never become schedules themselves.
 pub fn duties<'a>(issues: &'a [Task], own: &crate::queue::Own) -> Vec<&'a Task> {
-    issues.iter().filter(|i| own.contains(&i.id) && !i.closed() && i.has("duty") && !i.has("recurring")).collect()
+    issues.iter().filter(|i| own.contains(&i.id) && !i.closed() && crate::rec::is_scheduled(i)).collect()
 }
 
 /// Is `i` an occurrence of `duty`: its child, by its ID (`<duty>.<n>`) or its parent.
@@ -118,11 +117,11 @@ pub fn occurrences(duty: &Task, issues: &[Task], since: &Timestamp, now: &Timest
     };
     // prep window: weekly duties with prepare_from open on that weekday; everything else on the due day itself
     let prep = if sched.weekly { duty.meta("prepare_from").and_then(day_index) } else { None };
-    let born = duty.created_at.as_deref().and_then(|c| parse_ts(c, local).ok());
+    let born = duty.meta("recurring_since").or(duty.created_at.as_deref()).and_then(|c| parse_ts(c, local).ok());
     let mut out = vec![];
     for due in dues.into_iter().filter(|d| born.is_none_or(|b| d.timestamp() >= b)) {
-        let suffix = format!(" {}", due.date());
-        let hits: Vec<&Task> = issues.iter().filter(|i| is_occurrence(i, id) && i.title.ends_with(&suffix)).collect();
+        let day = due.date().to_string();
+        let hits: Vec<&Task> = issues.iter().filter(|i| i.has("recurring") && is_occurrence(i, id) && i.due.as_deref().and_then(|d| d.get(..10)) == Some(day.as_str())).collect();
         let hit = hits.iter().find(|i| i.closed()).or(hits.first()).copied();
         let closed = hit.is_some_and(|i| i.closed());
         let today = now.to_zoned(due.time_zone().clone()).date();
@@ -294,7 +293,7 @@ mod tests {
 
     #[test]
     fn existing_child_counts() {
-        let kid = json!({"id": "x-1.3", "title": "Duty 2026-12-16", "status": "open"});
+        let kid = json!({"id": "x-1.3", "title": "Renamed historical child", "status": "open", "labels": ["recurring"], "due": "2026-12-16"});
         let o = occ(&duty("daily 07:00", None), &[kid], "2026-12-16T12:00:00Z", 0);
         let t = o.iter().find(|r| r["due"].as_str().unwrap().starts_with("2026-12-16")).unwrap();
         assert_eq!(t["state"], "open");

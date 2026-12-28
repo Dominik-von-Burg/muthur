@@ -178,6 +178,7 @@ fn read_state(home: &Path) {
     let _ = (ledger::load(home), sessions::load(home), queue::load(home));
     let _ = (ledger::mu_state(home), deliverable::all(home), limits::load(home, 0), usage::snapshot_tokens(home));
     let _ = (learn::counts(home), checkin::last_briefing(home));
+    let _ = crate::rec::runs(home);
     done::read_saved(home);
     edit::read_saved(home);
 }

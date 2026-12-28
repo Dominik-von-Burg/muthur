@@ -313,7 +313,7 @@ pub(crate) fn never_by_itself(t: &Task, issues: &[Task], own: &Own) -> Option<&'
 }
 
 pub(crate) fn is_duty(t: &Task) -> bool {
-    t.has("recurring") || t.has("duty")
+    t.has("recurring") || t.has("duty") || crate::rec::is_scheduled(t)
 }
 
 /// Why nothing may start by itself right now, for any task. None: go ahead.

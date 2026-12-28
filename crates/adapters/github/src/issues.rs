@@ -195,6 +195,7 @@ impl Entry {
             // what is no issue itself is only here
             assignee: if self.number.is_none() { Assignee::User } else { Assignee::of(&self.assignees, user) },
             parent: self.parent.clone(),
+            due: self.due.clone(),
             blocked_by: self.blocked_by.clone(),
             created_at: some(&self.created_at),
             updated_at: some(&self.updated_at),

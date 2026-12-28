@@ -139,3 +139,5 @@ Then, under **Basic Information**, create an app-level token with the scope `con
 | Socket Mode is switched off | Switch it on in the settings of the Slack app |
 
 To stop, switch Slack off in MUTHUR. To take the access away for good, also remove the two tokens there and delete the Slack app. Sent messages stay in the channel until you delete them.
+
+**Recurring tasks:** No new child tasks are created. Existing schedule metadata is retained; historical child tasks and their notes remain untouched. Closed legacy children with structured due dates count as historical dates. Resolve open historical children before starting the parent again. Old unclassified child completions may appear in To verify; the program no longer guesses their outcome from wording. New execution records live in a new `state/recurring-runs.json` file; back up state (including dismissed deliveries and registered files). This addition does not change the format of existing state files. No fresh state is needed for this change alone.

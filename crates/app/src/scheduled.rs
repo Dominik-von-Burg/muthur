@@ -72,7 +72,7 @@ impl App {
                         if busy {
                             spinner(ui, p, 0.0);
                         } else if asking {
-                            if danger_text(ui, p, "Skip all").on_hover_text("Closes today's and the missed days' occurrences without running them").clicked() {
+                            if danger_text(ui, p, "Skip all").on_hover_text("Records today's and the missed days as skipped without closing the task").clicked() {
                                 run = Some((d.clone(), DueOp::Skip));
                             }
                             if text_button(ui, p, "Keep", true).clicked() {

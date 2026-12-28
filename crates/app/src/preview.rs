@@ -296,7 +296,7 @@ impl App {
                     chips.push((m, Tone::Warn));
                 }
                 head(ui, p, "Recurring duty", &format!("Run \u{201c}{}\u{201d} now?", d.title), &chips);
-                para(ui, p, "What happens", "Start creates today's occurrence and starts a worker on it. Skip closes it (and the missed days) without running it.");
+                para(ui, p, "What happens", "Start authorizes today's execution on the existing task. Skip records the date (and missed days) without running it.");
                 if let Some(err) = self.due_errors.get(&crate::due::key_of(d)) {
                     error(ui, p, err);
                 }
@@ -378,7 +378,7 @@ impl App {
                     para(ui, p, "What the worker did", d.message.trim());
                 }
                 self.files(ui, p, &d.project, &d.id, act);
-                para(ui, p, "What to check", "Look over the result. If it is right, close it. If not, reopen it with a note: MUTHUR sends it back to work.");
+                para(ui, p, "What to check", "Look over this result. Accept it or send it back with a note. Recurring tasks stay open.");
                 let progress: Vec<Request> = self.snap.iter().flat_map(|s| s.inbox.done_actions(d)).cloned().collect();
                 for r in &progress {
                     para(ui, p, &format!("{} · {}", r.id, r.phase.label()), &board::answer_text(&r.response));
@@ -386,7 +386,7 @@ impl App {
                 let can_send = !self.read_only() && !self.queue_busy.contains(&d.key) && !self.dismissed.contains(&d.key);
                 if let Some(text) = self.sendback.get_mut(&d.id) {
                     let (_, enter) =
-                        text_box(ui, Id::unique(("pv-text", &d.key)), text, 3, "What should change? MUTHUR reopens the task with this note. Enter sends it, Shift+Enter starts a new line.");
+                        text_box(ui, Id::unique(("pv-text", &d.key)), text, 3, "What should change? MUTHUR sends this result back with the note. Enter sends it, Shift+Enter starts a new line.");
                     let text = text.trim().to_string();
                     if enter && can_send && !text.is_empty() {
                         *act = Some(Act::Rework(d.clone(), text));
@@ -709,10 +709,10 @@ impl App {
                         }
                     }
                     None => {
-                        if big_button(ui, p, "Looks good, close it", true, ok).on_hover_text("It is right: take it off this list").clicked() {
+                        if big_button(ui, p, "Accept delivery", true, ok).on_hover_text("It is right: take it off this list").clicked() {
                             *act = Some(Act::CloseDone(d.clone()));
                         }
-                        if big_button(ui, p, "Reopen with a note", false, ok).on_hover_text("MUTHUR reopens the task and sends it back to work").clicked() {
+                        if big_button(ui, p, "Send back with a note", false, ok).on_hover_text("MUTHUR sends the result back to work").clicked() {
                             *act = Some(Act::ToggleNote(format!("verify:{}", d.id)));
                         }
                         if n > 1 && text_button(ui, p, &format!("Close all {n}"), ok).on_hover_text("Accept every delivery in To verify. Asks first.").clicked() {

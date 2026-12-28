@@ -57,7 +57,7 @@ fn is_control_file(p: &Path, c: &PolicyCtx) -> bool {
         return true;
     }
     let name = p.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
-    name.starts_with("actions.") || ["sessions.json", "mu.json", "limits.json", "hook.log", "dismissed.json", "queue.json"].contains(&name.as_str()) || name.ends_with(".lock")
+    name.starts_with("actions.") || ["sessions.json", "mu.json", "limits.json", "hook.log", "dismissed.json", "queue.json", "recurring-runs.json"].contains(&name.as_str()) || name.ends_with(".lock")
 }
 
 fn is_state_write(p: &str, c: &PolicyCtx) -> bool {

@@ -803,20 +803,20 @@ mod tests {
         // a duty: its occurrence exists, the worker's own start is not recorded yet
         let mut outer = start("r1", "duty-start", "p-8@2026-12-22", Phase::Sending);
         outer.subject = json!({"duty_id": "p-8", "due": "2026-12-22T07:00:00-06:00", "title": "Morning check"});
-        let mut occ = task("p-8.4", "");
-        occ.title = "Morning check 2026-12-22".into();
-        let due = [duty(Some("p-8.4"))];
+        let mut occ = task("p-8", "");
+        occ.title = "Morning check".into();
+        let due = [duty(Some("p-8"))];
         let b = build(&snap(Inbox { tasks: vec![occ.clone()], actions: vec![outer], ..Default::default() }), &input(&due, None));
-        assert!(b.need.is_empty() && going(&b.running) == [("task:p/p-8.4", "Worker starting")], "{:?}", rows(&b.need));
+        assert!(b.need.is_empty() && going(&b.running) == [("task:p/p-8", "Worker starting")], "{:?}", rows(&b.need));
         // waiting for a slot: only in the Queue
         occ.queued = true;
-        let mut waiting = start("r2", "start", "p-8.4", Phase::Open);
+        let mut waiting = start("r2", "start", "p-8", Phase::Open);
         waiting.binding = json!({"queued": {}});
         let b = build(&snap(Inbox { tasks: vec![occ], actions: vec![waiting], ..Default::default() }), &input(&due, None));
         assert!(b.need.is_empty() && b.running.is_empty() && b.answered.is_empty(), "{:?}", rows(&b.need));
-        assert_eq!(queued(&b), ["p-8.4"]);
+        assert_eq!(queued(&b), ["p-8"]);
         // a duty that is due has one row, in Scheduled
-        let b = build(&snap(Inbox { tasks: vec![task("p-8.4", "")], ..Default::default() }), &input(&due, None));
+        let b = build(&snap(Inbox { tasks: vec![task("p-8", "")], ..Default::default() }), &input(&due, None));
         assert_eq!((b.need.len(), b.queue.len(), b.due.len()), (0, 0, 1));
     }
 

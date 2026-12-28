@@ -68,14 +68,6 @@ pub fn message(reason: &str, last_note: &str) -> String {
     cut(&msg)
 }
 
-/// A recurring occurrence closed without delivering anything ("no sprint end this week", "skipped: holiday").
-fn delivered_nothing(reason: &str) -> bool {
-    let r = reason.trim().to_lowercase();
-    let starts = ["no ", "no-op", "nothing", "skip", "not due", "not needed", "not applicable", "n/a", "none"];
-    let has = ["nothing to", "nothing due", "nothing delivered", "not due this", "no-op"];
-    is_thin(&r) || starts.iter().any(|s| r.starts_with(s)) || has.iter().any(|s| r.contains(s))
-}
-
 /// How the close reason of a task starts that the user dropped from the Backlog.
 pub const DROP_REASON: &str = "Dropped at the user's request";
 
@@ -84,24 +76,20 @@ pub fn closed_by_the_user(reason: &str) -> bool {
     reason == crate::task::REMOVE_REASON || reason.starts_with(DROP_REASON)
 }
 
-/// Which closed issues count as done work: MUTHUR's finished tasks (`mu` true in the status data) (and features, bugs ...) the user reviews before dismissing
-/// them, plus recurring occurrences with a real deliverable. Not: decisions (issue type `decision`), duties, or occurrences that delivered nothing ("done", "no sprint end this week").
+/// Only ordinary closed tasks (including historical, unclassified occurrences); new recurring deliveries come from explicit execution records.
 fn counts(t: &Value) -> bool {
     // MUTHUR's own deliveries only (#22): those it created, adopted or started, and what belongs to them (`status::is_mu`)
     if t["mu"] != true {
         return false;
     }
     let labels: Vec<&str> = t["labels"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if labels.contains(&"duty") || t["issue_type"] == "decision" {
+    if t["scheduled"] == true || labels.contains(&"duty") || t["issue_type"] == "decision" {
         return false;
     }
     // closed on the user's own word (removed from the queue, dropped): nothing was delivered, nothing to verify
     let reason = text(&t["close_reason"]);
     if closed_by_the_user(reason) {
         return false;
-    }
-    if labels.contains(&"recurring") {
-        return !delivered_nothing(text(&t["close_reason"]));
     }
     true
 }
@@ -110,6 +98,18 @@ fn counts(t: &Value) -> bool {
 pub fn list(data: &Value) -> Vec<DoneItem> {
     let mut out = vec![];
     for (project, p) in data["projects"].as_object().into_iter().flatten() {
+        let runs: Vec<crate::rec::Run> = serde_json::from_value(p["recurring_runs"].clone()).unwrap_or_default();
+        for r in runs.iter().filter(|r| r.outcome == Some(crate::rec::Outcome::Delivered) && r.finished_at.is_some() && !runs.iter().any(|new| new.replaces.as_deref() == Some(&r.id))) {
+            let at = r.finished_at.clone().unwrap();
+            out.push(DoneItem {
+                id: r.reference(),
+                project: project.clone(),
+                title: format!("{} ({})", r.title, r.date),
+                message: r.message.clone(),
+                closed_at: at.clone(),
+                key: format!("{project}/{}", r.reference()),
+            });
+        }
         for t in p["delivered_tasks"].as_array().into_iter().flatten().filter(|t| counts(t) && t["status"].as_str().map_or(true, |s| s == "closed")) {
             let (id, closed_at) = (text(&t["id"]), text(&t["closed_at"]));
             // without closed_at the key is the ID alone (updated_at would change with every later note and undo a dismissal)
@@ -117,7 +117,11 @@ pub fn list(data: &Value) -> Vec<DoneItem> {
                 id: id.into(),
                 project: project.clone(),
                 title: text(&t["title"]).into(),
-                message: message(text(&t["close_reason"]), text(&t["last_note"])),
+                message: if t["labels"].as_array().is_some_and(|l| l.iter().any(|l| l == "recurring")) {
+                    format!("Historical occurrence (outcome unclassified): {}", message(text(&t["close_reason"]), text(&t["last_note"])))
+                } else {
+                    message(text(&t["close_reason"]), text(&t["last_note"]))
+                },
                 closed_at: closed_at.into(),
                 key: format!("{project}/{id}@{closed_at}"),
             });
@@ -225,8 +229,8 @@ mod tests {
             {"id": "p-11", "title": "Someone else's task", "close_reason": "Shipped something MUTHUR never started", "closed_at": "2026-12-16T15:00:00Z", "labels": [], "mu": false},
             {"id": "p-10", "title": "Bug", "close_reason": "Fixed the login crash, PR repo#12 merged", "closed_at": "2026-12-14T09:00:00Z", "labels": [], "issue_type": "bug", "mu": true}]}}});
         let l = list(&data);
-        assert_eq!(l.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["p-4", "p-1", "p-10"]);
-        assert_eq!(l[1].key, "p/p-1@2026-12-15T10:00:00Z");
+        assert_eq!(l.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["p-8", "p-9", "p-4", "p-3", "p-1", "p-10"]);
+        assert_eq!(l[4].key, "p/p-1@2026-12-15T10:00:00Z");
     }
 
     #[test]

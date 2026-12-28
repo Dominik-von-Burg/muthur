@@ -18,7 +18,10 @@ Done      Every document, report, pull request or web page the user should look 
           The worker adds its own; look before you close: mu deliverable list --task <project>:<id>. Add what is missing:
           mu deliverable add <project> <task> "<path or URL>" --name "<descriptive name>"
           A report for the user is a file or page, not only a note. The pull request that the task names is listed by itself. Nothing to show is fine.
-          Close the task with a reason the user can read: {task_close}
+          For an ordinary one-off task, close it with a reason the user can read: {task_close}
+          For a recurring execution, never close the task; use the execution ID supplied in the worker prompt and
+          mu recurring complete <project> <task> --run ID --outcome delivered|no_work_needed --message "result".
+          Register each recurring file with --run ID. Acceptance is for that execution, not the task.
           The worker ends by itself once it is idle. The user accepts the task in the app or sends it back.
 Waiting   You are told of a started task that nobody works on, unless it is recorded what it waits for. The user: mu ask. Another task:
           {task_depends}. A date or somebody else: mu task wait <project> <task-id> --until YYYY-MM-DD --for "what"
