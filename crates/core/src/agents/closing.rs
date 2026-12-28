@@ -173,7 +173,7 @@ pub fn stop_all(agents: &Agents<'static>, home: &Path) -> Result<Stopped, String
         let Some(s) = open.remove(&id) else { continue };
         match word {
             Ok(busy) => {
-                over(home, &s);
+                over(home, &s, busy);
                 out.stopped.push(Running { project: s.project, task: s.task, busy });
             }
             Err(why) if why.is_empty() => {}
@@ -257,15 +257,12 @@ fn stop_on(cli: &'static dyn AgentCli, home: &Path, list: Vec<Session>, until: I
     }
 }
 
-/// The session `s` was stopped: nothing of it can be allowed any more, and an approval it was just using is used up.
-fn over(home: &Path, s: &Session) {
+/// The session was stopped. A busy worker might have acted on a recorded decision, even without a shell hook.
+fn over(home: &Path, s: &Session, busy: bool) {
     crate::permit::closed(home, &s.session_id);
-    // what it was doing at the very end counts, not what was known before it was asked to stop
-    let acting = sessions::find(home, &s.session_id).ok().flatten().map(|s| s.acting).unwrap_or_default();
-    if let Some((id, _)) = acting.split_once(' ') {
-        if let Err(e) = crate::action::result_unknown(home, id) {
-            crate::hook::log(home, &format!("closing: {id}, which was being carried out, is not recorded as unknown: {e}"));
-        }
+    let current = sessions::find(home, &s.session_id).ok().flatten().unwrap_or_else(|| s.clone());
+    if let Err(e) = crate::action::interrupted_approvals(home, &current, busy) {
+        crate::hook::log(home, &format!("closing: interrupted approvals for {} could not be recorded: {e}", s.task));
     }
 }
 

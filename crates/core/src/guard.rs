@@ -27,21 +27,8 @@ pub struct PolicyCtx<'a> {
     /// Current context size in tokens (0 = unknown).
     pub tokens: u64,
     pub hard_limit: u64,
-    /// The merges the user approved (`Request::merge_grant`): the only merges allowed.
-    pub grants: Vec<Grant>,
     /// MUTHUR's own repo (`mu_repo`): the only repo MUTHUR files or comments workflow issues on.
     pub mu_repo: Option<String>,
-}
-
-/// One approved merge. `repo` is MUTHUR's name for it (`pr::qualify`), which also says on which code host.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Grant {
-    /// The approval (action id).
-    pub id: String,
-    pub repo: String,
-    pub number: String,
-    pub sha: String,
-    pub method: String,
 }
 
 fn norm(p: &str, base: &Path) -> PathBuf {
@@ -218,10 +205,9 @@ fn no_any_shell() -> String {
 }
 
 fn no_bash() -> String {
-    format!("Use MUTHUR coordinator commands, {}, read-only {} or read-only git; editing, building and committing go to a worker (`mu agent start`). Merge a PR only with the merge_command of its recorded approval (mu action show <rid>).", task_programs(), host_programs())
+    format!("Use MUTHUR coordinator commands, {}, read-only {} or read-only git; editing, building and committing go to a worker (`mu agent start`). Follow project rules for merges; use the reviewed merge_command when approval is required.", task_programs(), host_programs())
 }
 
-pub const MERGE_ALONE: &str = "This merge is approved, but it must be the only thing in the call: run exactly the merge_command alone, as its own shell call (no cd, &&, ;, pipes, redirects, echo).";
 fn no_issue(host: &dyn CodeHost) -> String {
     format!("MUTHUR files and comments workflow issues only on its own repo (mu_repo in projects.yaml): {}.", host.issue_rule())
 }
@@ -230,22 +216,6 @@ fn no_issue(host: &dyn CodeHost) -> String {
 fn host_command(t: &[String]) -> Option<(&'static dyn CodeHost, HostCommand)> {
     let host = adapters::host_of_program(&base_name(t.first()?))?;
     Some((host, host.command(&t[1..])))
-}
-
-/// The host of a command line that merges a pull request, in any form.
-fn merge_host(t: &[String]) -> Option<&'static dyn CodeHost> {
-    host_command(t).and_then(|(h, c)| matches!(c, HostCommand::Merge(_)).then_some(h))
-}
-
-/// The approval a merge command line redeems, if it has the allowed form and matches one exactly: same host, repo,
-/// number, head and method.
-fn merge_grant<'a>(t: &[String], grants: &'a [Grant]) -> Option<&'a Grant> {
-    let (host, HostCommand::Merge(Some(o))) = host_command(t)? else { return None };
-    if !host.valid_repo(&o.repo) {
-        return None;
-    }
-    let repo = pr::qualify(host, &o.repo);
-    grants.iter().find(|g| g.number == o.number && g.sha == o.sha && g.method == o.method && g.repo.eq_ignore_ascii_case(&repo))
 }
 
 const GIT_READS: [&str; 11] = ["status", "log", "diff", "show", "rev-parse", "remote", "ls-remote", "describe", "shortlog", "blame", "for-each-ref"];
@@ -284,7 +254,7 @@ fn bash_cmd_policy(t: &[String], c: &PolicyCtx) -> Option<String> {
     if let Some((host, command)) = host_command(t) {
         return match command {
             HostCommand::Read => None,
-            HostCommand::Merge(_) => merge_grant(t, &c.grants).is_none().then(|| host.merge_rule().into()),
+            HostCommand::Merge => None, // project instructions and native permissions decide
             HostCommand::Issue(repo) => {
                 let ok = repo.zip(c.mu_repo.as_deref()).is_some_and(|(r, mine)| pr::qualify(host, &r).eq_ignore_ascii_case(mine));
                 (!ok).then(|| no_issue(host))
@@ -317,7 +287,7 @@ fn bash_cmd_policy(t: &[String], c: &PolicyCtx) -> Option<String> {
     }
 }
 
-/// Bash allowlist: every segment must be mu.exe (any path form), read-only code host commands (plus an approved merge and workflow
+/// Bash allowlist: every segment must be mu.exe (any path form), read-only code host commands (plus a native merge and workflow
 /// issues on MUTHUR's repo), read-only git, what the task system lets the coordinator run (`TaskSystem::coordinator_may`), cat/head/tail of files under state/, or a plain echo.
 fn bash_policy(cmd: &str, c: &PolicyCtx) -> Option<String> {
     segments(cmd).iter().find_map(|seg| bash_cmd_policy(&tokens(seg), c))
@@ -402,19 +372,6 @@ fn only_mu_cmds(cmd: &str) -> bool {
     !segs.is_empty() && segs.iter().all(|s| tokens(s).first().is_some_and(|f| is_mu_cmd(f)))
 }
 
-/// The words of every segment of a shell call's command line, whichever tool runs it.
-fn shell_commands(call: &ToolCall) -> Vec<Vec<String>> {
-    let (ToolCall::Shell(Some(cmd)) | ToolCall::Watch(Some(cmd)) | ToolCall::PowerShell(Some(cmd)) | ToolCall::OtherShell(Some(cmd)) | ToolCall::AnyShell { command: Some(cmd), .. }) = call else {
-        return vec![];
-    };
-    segments(cmd).iter().map(|s| tokens(s)).collect()
-}
-
-/// Direct native merge attempts in shell calls. Other project commands retain their ordinary permissions.
-pub fn merge_attempt(call: &ToolCall) -> bool {
-    shell_commands(call).iter().any(|t| merge_host(t).is_some())
-}
-
 /// Why this shell call of the MUTHUR session is refused: it would save a text only in part and still report success (chief#109).
 pub fn text_loss(call: &ToolCall) -> Option<&'static str> {
     let (ToolCall::Shell(Some(cmd)) | ToolCall::Watch(Some(cmd))) = call else { return None };
@@ -422,30 +379,6 @@ pub fn text_loss(call: &ToolCall) -> Option<&'static str> {
         let name = base_name(&c.program.replace('\\', "/"));
         adapters::task_system_of_program(name.strip_suffix(".cmd").unwrap_or(&name))?.loses_text(c)
     })
-}
-
-/// The approval a Bash call (or a plain PowerShell call) of a registered session redeems when it is exactly one approved merge (one segment):
-/// the hook then answers allow, so the agent CLI's own permission prompt or auto-mode classifier never blocks a merge the user
-/// approved. Everything else keeps the normal permission flow. An `AnyShell` call must have passed `mu_tool_policy` before, which
-/// looks at how each shell reads it.
-pub fn approved_merge<'a>(call: &ToolCall, grants: &'a [Grant]) -> Option<&'a Grant> {
-    if let ToolCall::PowerShell(Some(cmd)) | ToolCall::AnyShell { command: Some(cmd), .. } = call {
-        return merge_grant(&powershell::command(cmd)?, grants);
-    }
-    let ToolCall::Shell(Some(cmd)) = call else { return None };
-    let segs = segments(cmd);
-    let [seg] = segs.as_slice() else { return None };
-    merge_grant(&tokens(seg), grants)
-}
-
-/// Why a merge in this shell call is refused: an approved merge that is not the whole call gets told to run it
-/// alone (accepting it there would auto-allow the rest of the call).
-pub fn merge_refusal(call: &ToolCall, grants: &[Grant]) -> &'static str {
-    let calls = shell_commands(call);
-    if calls.iter().any(|t| merge_grant(t, grants).is_some()) {
-        return MERGE_ALONE;
-    }
-    calls.iter().find_map(|t| merge_host(t)).unwrap_or_else(adapters::default_host).merge_rule()
 }
 
 // ---- policy ----
@@ -502,7 +435,6 @@ pub fn mu_tool_policy(call: &ToolCall, c: &PolicyCtx) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const NO_MERGE: &str = crate::github_adapter::MERGE_RULE;
     use crate::platform::local;
     use serde_json::{json, Value};
     // the calls below are written as Claude Code sends them
@@ -516,13 +448,6 @@ mod tests {
     fn mu_tool_policy(tool: &str, input: &Value, c: &PolicyCtx) -> Option<String> {
         super::mu_tool_policy(&call(tool, input), c)
     }
-    fn approved_merge<'a>(tool: &str, input: &Value, c: &'a PolicyCtx) -> Option<&'a Grant> {
-        super::approved_merge(&call(tool, input), &c.grants)
-    }
-    fn merge_refusal(input: &Value, c: &PolicyCtx) -> &'static str {
-        super::merge_refusal(&call("Bash", input), &c.grants)
-    }
-
     fn ctx(tokens: u64) -> PolicyCtx<'static> {
         PolicyCtx {
             cli: adapters::default_agent(),
@@ -531,68 +456,17 @@ mod tests {
             workspaces: vec![local("C:/work/demo_app").into(), local("C:/work/plan").into()],
             tokens,
             hard_limit: 200_000,
-            grants: vec![Grant { id: "r7".into(), repo: "acme/alpha".into(), number: "7".into(), sha: SHA.into(), method: "squash".into() }],
             mu_repo: Some("acme/muthur".into()),
         }
     }
-    const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1";
-
     #[test]
-    fn merges_only_against_a_recorded_approval() {
-        let ok = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA}");
-        for c in [
-            ok.clone(),
-            format!("gh pr merge 7 --repo ACME/alpha --squash --match-head-commit {}", SHA.to_uppercase()),
-            format!("gh pr merge --squash --match-head-commit={SHA} 7 --repo=acme/alpha"),
-            format!("gh pr merge 7 -R acme/alpha -s --match-head-commit {SHA}"),
-            format!("\"C:/Program Files/GitHub CLI/gh.exe\" pr merge 7 -R acme/alpha --squash --match-head-commit {SHA}"),
-            format!("{ok} && skills/mu/mu.exe status"),
-        ] {
-            assert!(!denied("Bash", json!({"command": c})), "{c}");
+    fn merge_does_not_depend_on_an_approval_record() {
+        for tool in ["Bash", "PowerShell"] {
+            let c = call(tool, &json!({"command": "gh pr merge 7 -R acme/alpha --merge"}));
+            assert_eq!(super::mu_tool_policy(&c, &ctx(1000)), None);
+            assert!(!unasked(&c, Path::new("skills/mu"), &["gh pr view"]));
+            assert!(super::mu_tool_policy(&c, &ctx(250_000)).is_some());
         }
-        assert_eq!(approved_merge("Bash", &json!({"command": ok}), &ctx(1000)).map(|g| g.id.as_str()), Some("r7"));
-        assert!(approved_merge("Bash", &json!({"command": format!("{ok} && mu status")}), &ctx(1000)).is_none(), "allow only a lone merge");
-        assert_eq!(approved_merge("PowerShell", &json!({"command": ok}), &ctx(1000)).map(|g| g.id.as_str()), Some("r7"));
-        assert!(mu_tool_policy("Bash", &json!({"command": ok}), &ctx(250_000)).is_some_and(|why| why.contains("hard limit")), "the hard limit denies it");
-        for c in [format!("cd /c/x && {ok}"), format!("git rev-parse HEAD; {ok}; echo done"), format!("{ok} | cat")] {
-            assert_eq!(merge_refusal(&json!({"command": c}), &ctx(1000)), MERGE_ALONE, "{c}");
-        }
-        assert_eq!(merge_refusal(&json!({"command": "cd x && gh pr merge 8 --merge"}), &ctx(1000)), NO_MERGE);
-        let other = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2";
-        for c in [
-            "gh pr merge 7 --merge".to_string(),
-            format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {other}"),
-            format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {SHA}"),
-            format!("gh pr merge 8 -R acme/alpha --squash --match-head-commit {SHA}"),
-            format!("gh pr merge 7 -R acme/beta --squash --match-head-commit {SHA}"),
-            format!("gh pr merge 7 -R acme/alpha --squash"),
-            format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {}", &SHA[..7]),
-            format!("{ok} --admin"),
-            format!("{ok} --auto"),
-            format!("{ok} --delete-branch"),
-            format!("gh pr merge 7 -R acme/alpha --squash --merge --match-head-commit {SHA}"),
-            format!("gh pr merge https://github.com/acme/alpha/pull/7 --squash --match-head-commit {SHA}"),
-            format!("gh pr merge 7 7 -R acme/alpha --squash --match-head-commit {SHA}"),
-        ] {
-            assert_eq!(pol("Bash", json!({"command": c})).as_deref(), Some(NO_MERGE), "{c}");
-            assert!(approved_merge("Bash", &json!({"command": c}), &ctx(1000)).is_none(), "{c}");
-        }
-        let mut none = ctx(1000);
-        none.grants.clear();
-        assert_eq!(mu_tool_policy("Bash", &json!({"command": ok}), &none).as_deref(), Some(NO_MERGE), "no approval, no merge");
-        assert_eq!(pol("PowerShell", json!({"command": ok})), None, "the same in PowerShell");
-        assert_eq!(mu_tool_policy("PowerShell", &json!({"command": ok}), &none).as_deref(), Some(NO_MERGE));
-    }
-
-    #[test]
-    fn a_merge_is_seen_in_every_shell() {
-        let ok = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA}");
-        for tool in ["Bash", "Monitor", "PowerShell"] {
-            assert!(merge_attempt(&call(tool, &json!({"command": ok}))), "{tool}");
-        }
-        // Monitor passes the allowlist like Bash, but an approved merge runs only as a Bash call: the hook refuses it
-        assert!(approved_merge("Monitor", &json!({"command": ok}), &ctx(1000)).is_none());
-        assert_eq!(super::merge_refusal(&call("Monitor", &json!({"command": ok})), &ctx(1000).grants), MERGE_ALONE);
     }
 
     #[test]
@@ -651,7 +525,7 @@ mod tests {
     #[test]
     fn a_shell_that_is_not_known_is_denied() {
         assert_eq!(pol("PowerShell", json!({"command": "skills/mu/mu.exe status"})), None);
-        for c in ["gh pr merge 3 --merge", "git -C C:/work/demo_app push", "Remove-Item C:/work/demo_app -Recurse", "skills/mu/mu.exe status; ls"] {
+        for c in ["git -C C:/work/demo_app push", "Remove-Item C:/work/demo_app -Recurse", "skills/mu/mu.exe status; ls"] {
             assert!(denied("PowerShell", json!({"command": c})), "{c}");
         }
         assert!(denied("SomeFutureShell", json!({"command": "skills/mu/mu.exe status"})));
@@ -759,8 +633,7 @@ mod tests {
         let home = std::env::temp_dir().join(format!("mu-guard-any-{}", std::process::id()));
         std::fs::create_dir_all(home.join("sub")).unwrap();
         let home = paths::canonical(&home).unwrap();
-        let grant = Grant { id: "r1".into(), repo: "acme/alpha".into(), number: "7".into(), sha: "a".repeat(40), method: "merge".into() };
-        let c = PolicyCtx { home: home.clone(), state: home.join("state"), grants: vec![grant], ..ctx(1000) };
+        let c = PolicyCtx { home: home.clone(), state: home.join("state"), ..ctx(1000) };
         let run = |cmd: &str, cwd: &Path| ToolCall::AnyShell { command: Some(cmd.into()), cwd: cwd.display().to_string() };
         let said = |cmd: &str| super::mu_tool_policy(&run(cmd, &home), &c);
         let mu = format!("skills/mu/{}", crate::cmd::platform::MU);
@@ -827,7 +700,7 @@ mod tests {
             assert_eq!(said(cmd).as_deref(), Some(&*no_any_shell()), "{cmd}");
         }
         // read, but the programs' rules refuse it
-        for cmd in ["git push", "gh api user", "gh pr merge 7 --merge"] {
+        for cmd in ["git push", "gh api user"] {
             assert!(said(cmd).is_some_and(|why| why != no_any_shell()), "{cmd}");
         }
         assert_eq!(super::mu_tool_policy(&ToolCall::AnyShell { command: None, cwd: home.display().to_string() }, &c), Some(no_any_shell()));
@@ -851,11 +724,11 @@ mod tests {
         }
         std::fs::create_dir_all(home.join("skills/mu")).unwrap();
         assert_eq!(said(&format!("{mu} status")), None, "the folder itself is no program");
-        // a yes without the user only for what they are never asked about, and the approved merge counts only as it was approved
+        // a yes without the user only for ordinary coordination commands, never for a merge
         let dir = home.join("skills/mu");
         assert!(unasked(&run(&format!("{mu} status"), &home), &dir, &[]) && unasked(&run("bd list", &home), &dir, &["bd"]) && !unasked(&run("gh pr view 3", &home), &dir, &["bd"]));
         let merge = format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {}", "a".repeat(40));
-        assert!(super::approved_merge(&run(&merge, &home), &c.grants).is_some() && super::approved_merge(&run(&merge.replace("merge 7", "merge 8"), &home), &c.grants).is_none());
+        assert!(!unasked(&run(&merge, &home), &dir, &["bd", "gh pr view"]));
         // the hard limit leaves mu.exe only
         let full = PolicyCtx { tokens: 210_000, ..c };
         assert_eq!(super::mu_tool_policy(&run(&format!("{mu} status"), &home), &full), None);
@@ -885,7 +758,7 @@ mod tests {
             assert_eq!(powershell(c, &ctx(1000)), None, "{c}");
         }
         // read, but the programs' rules refuse it
-        for c in ["git push", "git commit -m x", "gh api user", "gh issue create -R acme/alpha --title x", "gh pr merge 7 --merge"] {
+        for c in ["git push", "git commit -m x", "gh api user", "gh issue create -R acme/alpha --title x"] {
             assert!(powershell(c, &ctx(1000)).is_some_and(|why| why != no_powershell()), "{c}");
         }
         // PowerShell's own commands, other programs, and what a .cmd file would read
@@ -943,18 +816,6 @@ mod tests {
             [ToolCall::Write("state/handoff.md".into()), ToolCall::ReadFile("x".into()), ToolCall::Other(vec![]), ToolCall::OtherShell(Some("bd list".into())), ToolCall::Watch(Some("bd list".into()))]
         {
             assert!(!may(&call), "{call:?}");
-        }
-    }
-
-    #[test]
-    fn powershell_merges_only_with_the_exact_approval() {
-        let ok = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA}");
-        let ps = |c: &str| ToolCall::PowerShell(Some(c.into()));
-        assert_eq!(super::approved_merge(&ps(&ok), &ctx(1000).grants).map(|g| g.id.as_str()), Some("r7"));
-        assert_eq!(powershell(&ok, &ctx(1000)), None);
-        for c in [format!("{ok}; mu status"), format!("{ok}\ncargo build"), format!("{ok} && mu status"), format!("{ok} --admin"), format!("& {ok}"), format!("{ok} $x"), ok.replace("7 -R", "8 -R")] {
-            assert!(super::approved_merge(&ps(&c), &ctx(1000).grants).is_none(), "{c}");
-            assert!(powershell(&c, &ctx(1000)).is_some() && merge_attempt(&ps(&c)), "{c}");
         }
     }
 

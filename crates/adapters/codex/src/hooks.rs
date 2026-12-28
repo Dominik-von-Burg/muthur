@@ -448,7 +448,7 @@ mod tests {
     fn settings_round_trip() {
         let d = std::env::temp_dir().join(format!("mu-codex-settings-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        let spec = HookSpec { dir: &d, exe: "C:/my x/mu.exe", hook_args: " --agent codex", agent_commands: vec!["bd".into()], coordinator_commands: vec!["gh pr merge"] };
+        let spec = HookSpec { dir: &d, exe: "C:/my x/mu.exe", hook_args: " --agent codex", agent_commands: vec!["bd".into()], coordinator_commands: vec!["gh pr view"] };
         let s = write_settings(&spec).unwrap();
         let hook = |event: &str| ["hook", event, "--agent", "codex"].map(String::from).to_vec();
         assert_eq!(own(&s.worker).unwrap(), Own { exe: "C:/my x/mu.exe".into(), prompt: hook("prompt"), stop: hook("stop"), permission: hook("permission"), allow: vec!["bd".into()] });

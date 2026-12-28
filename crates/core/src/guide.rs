@@ -31,7 +31,6 @@ impl Fill<'_> {
             ("send", a.send.into()),
             ("idle_notice", if self.told { "nothing to do, MUTHUR tells you each time a worker's turn ends".into() } else { a.idle_notice.into() }),
             ("attach", a.attach.into()),
-            ("alone", a.alone.into()),
             ("trust", self.agent.trust_help(ws)),
             ("host", h.name().into()),
             ("task_search", t.search_commands(ws, "<keyword>").into_iter().map(code).collect::<Vec<_>>().join(" and ")),

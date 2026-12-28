@@ -18,6 +18,8 @@ tar -xzf muthur-*-linux-x86_64.tar.gz -C ~/muthur
   ```
 - **Command line:** `skills/mu/mu` in the folder `workspace`, for example `skills/mu/mu doctor` while the app is open.
 
+**Trust-based approvals:** Workflow approvals no longer grant or deny native merge commands. The CLI's own permission prompts, explicit user answers and branch protection still apply. The reviewed head, recorded decisions and action outcomes are retained; inspect interrupted work before retrying. Restart existing sessions to load updated provider settings.
+
 **This update: MUTHUR's tasks have to be adopted again, once.** Which tasks are MUTHUR's is now in its own `state` folder, and no longer a mark on the task. After the update all open tasks show in the Backlog, recurring duties too. Nothing is lost on them, and nothing starts by itself.
 
 1. Before the update, accept or send back what is under To verify: closed tasks do not show there afterwards. Let the workers finish, and pause the queue ("Pause all", or `mu task pause`).

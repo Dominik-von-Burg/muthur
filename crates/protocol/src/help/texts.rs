@@ -505,10 +505,9 @@ which also writes the usage snapshot). Stop rules:
   ran (MUTHUR; runs in the background after a shell command, well or not): the projects whose task system the command called are read again.
   prompt (MUTHUR): context size read from the transcript tail; at mu.context_limit (default 250000, at most 75% of the model's window) and rotate empty -> rotate=requested.
   pretool (workers: never denied. A shell command the user allowed once in the app, exactly as it was refused, same session, within 30 minutes, is answered with
-    allow and the allowance is used up. A lone gh pr merge that matches the user's own approval of their task is answered with allow. Everything else is left to the
+    allow and the allowance is used up. Workflow approvals (including merge approvals) never grant tool permission. Everything else is left to the
     agent CLI's permission rules; MUTHUR:) denies project work, and says why and what to do instead: MUTHUR writes only under state/ (never mu.exe's own files there), reads in a project
-    only existing files that hold no secrets, and runs only mu.exe, its task system, read-only git and gh, workflow issues on mu_repo, and a gh pr merge that matches an
-    approval in state/actions.json (open, at most 7 days old, same repo, PR, head and method, alone in its call). At mu.context_hard_limit (default 300000, at most 90% of the model's window) it denies
+    only existing files that hold no secrets, and runs only mu.exe, its task system, read-only git and gh, workflow issues on mu_repo, and native merge commands subject to the CLI's permissions. At mu.context_hard_limit (default 300000, at most 90% of the model's window) it denies
     everything except writing state/handoff.md and mu.exe commands, and requests the renewal (a failed request is logged; the deny stands).
 WRITES state/sessions.json, state/mu.json, state/actions.json (+ actions.jsonl), state/hook.log (errors only, capped at 64 KiB).
 output: nothing, {decision: block, reason}, or for pretool {hookSpecificOutput: {permissionDecision: deny|allow, ...}}. Always exit 0 for a known event, except after-turn when it wakes the session and pretool --mu while MUTHUR does not answer (exit 2).

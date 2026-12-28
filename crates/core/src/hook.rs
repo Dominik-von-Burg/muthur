@@ -197,20 +197,12 @@ fn request_renewal(m: &mut Map<String, Value>) {
     }
 }
 
-/// A worker's call is never denied: MUTHUR only answers its permission check with what the user said, for the merge of an
-/// approved pull request of its task, or for a command allowed once in the app. Everything else is the agent CLI's own.
+/// A worker's call is never denied: MUTHUR only relays a specific native permission decision the user made.
+/// A workflow approval is not a native permission grant.
 fn on_worker_call(home: &Path, s: &Session, call: &ToolCall) -> Option<Answer> {
     // what an unnamed shell makes of it is not certain: the user is asked, with what the CLI says then
     if matches!(call, ToolCall::AnyShell { .. }) {
         return None;
-    }
-    if guard::merge_attempt(call) {
-        // only the worker of the approval's task, while it runs
-        let grants = grants(home, |r| r.project == s.project && r.task.as_deref() == Some(s.task.as_str()) && !s.ended());
-        if let Some(g) = guard::approved_merge(call, &grants) {
-            acting(home, s, &g.id, call);
-            return Some(approved(g));
-        }
     }
     // the one call the user allowed once in the app, after the agent CLI's own check had refused it
     let allowed = permit::attempt(home, s, call).unwrap_or_else(|e| {
@@ -242,19 +234,6 @@ fn set_acting(home: &Path, s: &Session, id: &str, what: &str) {
     }
 }
 
-/// The merges of the requests that `which` picks. An unreadable action store grants none.
-fn grants(home: &Path, which: impl Fn(&ledger::Request) -> bool) -> Vec<guard::Grant> {
-    let all = ledger::load(home).unwrap_or_else(|e| {
-        log(home, &format!("pretool: action store unreadable, no merge allowed: {e}"));
-        vec![]
-    });
-    all.iter().filter(|r| which(r)).filter_map(ledger::Request::merge_grant).collect()
-}
-
-fn approved(g: &guard::Grant) -> Answer {
-    Answer::Allow(format!("merge approved by the user ({}, head {})", g.id, &g.sha[..7]))
-}
-
 fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, call: &ToolCall, cfg: &Value) -> Result<Option<Answer>, String> {
     if s.role == "worker" {
         return Ok(on_worker_call(home, s, call));
@@ -271,10 +250,8 @@ fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, c
     let hard = limits_now(home, cfg).1;
     let tokens = mu_context(cli, home, s, input);
     let workspaces = cfg["projects"].as_array().map(|a| a.iter().filter_map(|p| p["workspace"].as_str()).map(PathBuf::from).collect()).unwrap_or_default();
-    // an unreadable action store grants no merge (every merge is denied); the rest of the guard still decides
-    let grants = grants(home, |_| true);
     let mu_repo = crate::checkin::mu_repo(cfg);
-    let c = guard::PolicyCtx { cli, home: home.to_path_buf(), state: state_dir(home), workspaces, tokens, hard_limit: hard, grants, mu_repo };
+    let c = guard::PolicyCtx { cli, home: home.to_path_buf(), state: state_dir(home), workspaces, tokens, hard_limit: hard, mu_repo };
     let reason = guard::mu_tool_policy(call, &c);
     if tokens >= hard {
         // best effort: a failed renewal request must never drop the decision (the Stop hook and the status line ask again)
@@ -285,14 +262,8 @@ fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, c
     if let Some(r) = reason {
         return Ok(Some(Answer::Deny(r)));
     }
-    let Some(g) = guard::approved_merge(call, &c.grants) else {
-        if guard::merge_attempt(call) {
-            return Ok(Some(Answer::Deny(guard::merge_refusal(call, &c.grants).into())));
-        }
-        let permitted = guard::unasked(call, &status::mu_skill_dir(home), &coordinator_commands()) || guard::writes_handoff(call, home);
-        return Ok(permitted.then(|| Answer::Allow("MUTHUR's guard allows this".into())));
-    };
-    Ok(Some(approved(g)))
+    let permitted = guard::unasked(call, &status::mu_skill_dir(home), &coordinator_commands()) || guard::writes_handoff(call, home);
+    Ok(permitted.then(|| Answer::Allow("MUTHUR's guard allows this".into())))
 }
 
 /// The guard's answer for a session that runs with MUTHUR's settings but is not a registered MUTHUR: a second session named
@@ -818,31 +789,27 @@ mod tests {
         std::fs::remove_dir_all(&h).ok();
     }
 
-    /// The merge the user approved, for the worker of its task, in both shells: this repo, number and head, and nothing else.
     #[test]
-    fn a_worker_merges_in_both_shells_only_what_was_approved() {
+    fn workflow_approval_never_answers_native_tool_permission() {
+        let Some(h) = temp_home("trust-approval") else { return };
+        let worker = Session { session_id: "worker".into(), role: "worker".into(), project: "p".into(), task: "p-1".into(), ..Default::default() };
         let sha = "a".repeat(40);
-        let grant = guard::Grant { id: "r7".into(), repo: "acme/alpha".into(), number: "7".into(), sha: sha.clone(), method: "squash".into() };
-        let ok = adapters::default_host().merge_command(&crate::code_host::MergeOrder { repo: grant.repo.clone(), number: grant.number.clone(), sha: sha.clone(), method: grant.method.clone() });
-        let may = |cmd: &str| {
-            [ToolCall::Shell(Some(cmd.into())), ToolCall::PowerShell(Some(cmd.into()))].map(|c| guard::merge_attempt(&c) && guard::approved_merge(&c, std::slice::from_ref(&grant)).is_some())
-        };
-        assert_eq!(may(&ok), [true; 2], "{ok}");
-        for other in [
-            ok.replace("acme/alpha", "acme/beta"),
-            ok.replace(" 7 ", " 8 "),
-            ok.replace(&sha, &"b".repeat(40)),
-            ok.replace("squash", "merge"),
-            format!("{ok}; ls"),
-            format!("{ok} && ls"),
-            format!("{ok} | ls"),
-            format!("{ok}\nls"),
-            format!("{ok} > x"),
-            format!("{ok} --admin"),
-            format!("cd x; {ok}"),
-        ] {
-            assert_eq!(may(&other), [false; 2], "{other}");
+        ledger::update(&h, |st| {
+            st.counter += 1;
+            st.requests.push(ledger::Request {
+                id: "r1".into(), kind: "approval".into(), project: "p".into(), task: Some("p-1".into()),
+                reference: "acme/alpha#7".into(), sha: Some(sha.clone()), phase: ledger::Phase::Open,
+                recorded_at: now(), binding: json!({"operation": "merge", "approved": true, "method": "merge"}),
+                ..Default::default()
+            });
+            Ok(())
+        }).unwrap();
+        let cmd = ledger::get(&h, "r1").unwrap().merge_command().unwrap();
+        for call in [ToolCall::Shell(Some(cmd.clone())), ToolCall::PowerShell(Some(cmd.clone())), ToolCall::OtherShell(Some(cmd.clone()))] {
+            assert_eq!(on_worker_call(&h, &worker, &call), None);
         }
+        assert_eq!(ledger::get(&h, "r1").unwrap().phase, ledger::Phase::Open);
+        std::fs::remove_dir_all(&h).ok();
     }
 
     /// If MUTHUR closes meanwhile, the result of an allowed command is unknown (`agents/closing.rs`), whichever shell runs it.

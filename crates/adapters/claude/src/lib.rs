@@ -101,7 +101,6 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
             send: "`SendMessage` to the session named after the task ID; `ListAgents` shows it",
             idle_notice: "`SendMessage` with `notify_when_idle` for its session",
             attach: "`claude attach <short-id>`",
-            alone: "alone, as its own Bash call (no `cd`, `&&`, `;`, pipe, redirect or `echo`)",
         }
     }
     fn list(&self) -> Result<Vec<Live>, String> {

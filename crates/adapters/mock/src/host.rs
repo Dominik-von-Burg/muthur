@@ -84,10 +84,7 @@ impl CodeHost for MockHost {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
         match a.as_slice() {
             ["show", ..] => HostCommand::Read,
-            ["land", repo, number, method, "--if-tip", sha] if ["squash", "merge", "rebase"].contains(method) && sha.len() == 40 => {
-                HostCommand::Merge(Some(MergeOrder { repo: repo.to_string(), number: number.to_string(), method: method.to_string(), sha: sha.to_lowercase() }))
-            }
-            ["land", ..] => HostCommand::Merge(None),
+            ["land", ..] => HostCommand::Merge,
             ["ticket", "new", repo, ..] => HostCommand::Issue(Some(repo.to_string())),
             _ => HostCommand::Other,
         }
@@ -98,10 +95,7 @@ impl CodeHost for MockHost {
     fn issue_rule(&self) -> &'static str {
         "with its repo"
     }
-    fn merge_rule(&self) -> &'static str {
-        "fg land is allowed only as `fg land <repo> <n> <method> --if-tip <sha40>` matching an approval."
-    }
     fn coordinator_commands(&self) -> &'static [&'static str] {
-        &["fg show", "fg land"]
+        &["fg show"]
     }
 }

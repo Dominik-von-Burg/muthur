@@ -37,12 +37,10 @@ pub trait CodeHost: Provider + Sync {
     // ---- command lines ----
 
     /// What a command line of `program` does; `args` are the words after the program. Anything not recognised as safe is
-    /// `Other`. A merge in any other form than the one `merge_command` gives must be `Merge(None)`, never `Other`.
+    /// `Other`. Native merges are classified only by operation; their permissions belong to the CLI.
     fn command(&self, args: &[String]) -> HostCommand;
     /// The one command that merges exactly `order` and fails when the head moved.
     fn merge_command(&self, order: &MergeOrder) -> String;
-    /// Told to an agent whose merge command is refused: the only form that is allowed, and what it needs.
-    fn merge_rule(&self) -> &'static str;
     /// How the coordinator names the repo of an issue it files, and how it looks for a duplicate first: `with -R ..; ..`.
     fn issue_rule(&self) -> &'static str;
     /// Command prefixes the coordinator uses without a permission prompt (the guard still checks each call).
@@ -54,8 +52,8 @@ pub trait CodeHost: Provider + Sync {
 pub enum HostCommand {
     /// Only reads.
     Read,
-    /// Merges a pull request: the exact order, or None when it is not in the one allowed form.
-    Merge(Option<MergeOrder>),
+    /// Merges a pull request (not an automatic permission grant).
+    Merge,
     /// Files or comments an issue on this repo (None: not named).
     Issue(Option<String>),
     Other,

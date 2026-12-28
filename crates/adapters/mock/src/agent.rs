@@ -94,7 +94,6 @@ impl AgentCli for MockAgent {
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
             idle_notice: "`mu agent list` shows it",
             attach: "`mock open <task-id>`",
-            alone: "as a step of its own",
         }
     }
     fn list(&self) -> Result<Vec<Live>, String> {

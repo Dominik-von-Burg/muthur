@@ -1,4 +1,5 @@
-//! Permissions a worker needs from the user, as requests of the ledger (kind `permission`). Two things ask for one:
+//! Native permissions a worker needs from the user, as requests of the ledger (kind `permission`).
+//! Workflow approvals never enter this path; only the user may answer a provider permission. Two things ask for one:
 //! - **prompt**: the agent CLI shows a permission prompt and calls MUTHUR's hook (`ask`), which waits with the prompt and
 //!   hands it the user's answer. The request is bound to that hook process: only it can use the answer, as long as it waits
 //!   (`waits`). It outlives a restart of MUTHUR: the hook connects again and finds its request. The prompt in the worker's terminal stays; whichever comes first counts.

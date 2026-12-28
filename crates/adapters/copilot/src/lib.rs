@@ -295,7 +295,6 @@ impl AgentCli for Copilot {
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
             idle_notice: "`mu agent list` shows it as idle",
             attach: "a worker of GitHub Copilot has none: only the app",
-            alone: "alone, as its own shell call (no `cd`, `&&`, `;`, pipe, redirect or `echo`)",
         }
     }
 

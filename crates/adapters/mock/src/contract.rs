@@ -54,7 +54,7 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
     assert!(check_model(cli, "no such model; rm").is_err(), "{who}");
 
     let w = cli.wording();
-    assert!([w.models, w.message, w.send, w.idle_notice, w.attach, w.alone].iter().all(|t| !t.is_empty()), "{who}: MUTHUR's instructions need every wording");
+    assert!([w.models, w.message, w.send, w.idle_notice, w.attach].iter().all(|t| !t.is_empty()), "{who}: MUTHUR's instructions need every wording");
     assert!(w.models.split('|').all(|m| check_model(cli, m).is_ok()), "{who}: {}", w.models);
 
     // settings say how to call MUTHUR back, and which files they are
@@ -151,24 +151,18 @@ pub fn code_host(host: &dyn CodeHost, repo: &str, sha: &str) {
     assert_eq!(host.pr_in_url(&host.pr_url(repo, "7")), Some((repo.to_string(), "7".to_string())), "{who}");
     assert_eq!((host.pr_in_url("https://example.com/a/b/pull/7"), host.repo_of_remote("https://example.com/a/b.git")), (None, None), "{who}: only its own addresses");
 
-    // the merge command round-trips exactly, and nothing else that merges passes as harmless
+    // the recommended merge command pins the reviewed head without granting native permission
     for method in ["squash", "merge", "rebase"] {
         let order = MergeOrder { repo: repo.into(), number: "7".into(), method: method.into(), sha: sha.into() };
         let line = words(&host.merge_command(&order));
         assert_eq!(line[0], host.program(), "{who}");
-        assert_eq!(host.command(&line[1..]), HostCommand::Merge(Some(order)), "{who}");
-        let mut more = line[1..].to_vec();
-        more.push("--admin".into());
-        assert_eq!(host.command(&more), HostCommand::Merge(None), "{who}: an extra flag");
-        let short: Vec<String> = line[1..].iter().map(|w| if w == sha { sha[..7].to_string() } else { w.clone() }).collect();
-        assert_eq!(host.command(&short), HostCommand::Merge(None), "{who}: a short head");
-        let open: Vec<String> = line[1..].iter().filter(|w| *w != sha).cloned().collect();
-        assert_eq!(host.command(&open), HostCommand::Merge(None), "{who}: no head");
+        assert_eq!(host.command(&line[1..]), HostCommand::Merge, "{who}");
+        assert!(line.iter().any(|w| w == sha), "{who}: the recommended command pins the head");
+        assert!(!host.coordinator_commands().iter().any(|prefix| host.command(&words(prefix)[1..]) == HostCommand::Merge), "{who}: merge permission is native");
     }
     assert_eq!(host.command(&words("frobnicate --all")), HostCommand::Other, "{who}");
     assert_eq!(host.command(&[]), HostCommand::Other, "{who}");
     assert!(host.coordinator_commands().iter().all(|c| c.starts_with(&format!("{} ", host.program()))), "{who}: never a blanket permission");
-    assert!(!host.merge_rule().is_empty(), "{who}");
 }
 
 /// `ws`: an empty folder. `prefix`: a valid ID prefix there.
