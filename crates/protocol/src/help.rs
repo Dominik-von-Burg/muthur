@@ -99,7 +99,7 @@ Broken tooling or a wrong instruction is no learning: mu help workflow-issues.",
     (
         "recurring",
         "Nothing starts a duty by itself. When one is due the app shows it in Scheduled, in its titlebar, and the user starts or skips it; do either only on their word.
-How to do it is in the duty's description and its method file in the project. An occurrence is closed when it is delivered.",
+How to do it is in the duty's description and its method file in the project. The ordinary task remains open between executions. Workers report an explicit outcome with mu recurring complete.",
     ),
     (
         "issue",

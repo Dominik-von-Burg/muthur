@@ -112,6 +112,9 @@ fn task_of(r: &Request, seen: &Observed) -> Option<String> {
     if r.kind == "start" {
         return Some(r.reference.clone());
     }
+    if let Some(task) = &r.task {
+        return Some(task.clone());
+    }
     let day = r.subject["due"].as_str()?.get(..10)?;
     seen.occurrences.iter().find(|(p, duty, due, _)| *p == r.project && r.subject["duty_id"] == duty.as_str() && due.starts_with(day)).map(|o| o.3.clone()).or_else(|| r.task.clone())
 }

@@ -98,6 +98,33 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
     if db.on(id).system.publishes() && !crate::status::is_mu(&t, &db.list_for(id)?, &crate::queue::own(&ctx.home, a.project)?) {
         return Err(refuse(format!("{id} is not MUTHUR's yet - when the user wants it done, take it over first: mu respond {}/{id} --adopt", a.project)));
     }
+    let execution = if crate::rec::is_scheduled(&t) {
+        let r = crate::rec::active(&ctx.home, a.project, id)?.filter(|r| r.outcome.is_none()).ok_or_else(|| refuse("Start this scheduled task using mu recurring start"))?;
+        if by == By::Queue {
+            return Err(refuse("Only the user starts a scheduled task"));
+        }
+        Some(r)
+    } else {
+        None
+    };
+    if let Some(waited) = waited.as_ref() {
+        if let Some(run) = execution.as_ref() {
+            if waited.subject["run_id"] != run.id {
+                return Err(refuse("The queued start belongs to another execution; cancel it first"));
+            }
+        }
+    }
+    let instruction = execution.as_ref().map(|r| {
+        let mut n = r.prompt();
+        if let Some(method) = t.meta("method") {
+            n.push_str(&format!(" Follow the method in {method}."));
+        }
+        if let Some(note) = note {
+            n.push_str(&format!(" {note}"));
+        }
+        n
+    });
+    let note = instruction.as_deref().or(note);
     let bound = t.meta("exec_thread").unwrap_or("");
     let agents = &agents.and_named(std::iter::once(bound));
     let cli = agents.chosen(ctx)?;
@@ -151,7 +178,11 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
     let parked = reg
         .iter()
         .filter(|s| s.role == "worker" && s.project == a.project && s.task == id && !s.ended() && live_state(&live, s) == "parked")
-        .filter(|s| s.agent_id() == cli.id() && cli.abilities().resume)
+        .filter(|s| {
+            s.agent_id() == cli.id()
+                && cli.abilities().resume
+                && execution.as_ref().is_none_or(|r| ledger::ts(&s.started_at, &ctx.local).zip(ledger::ts(&r.started_at, &ctx.local)).is_some_and(|(s, r)| s >= r))
+        })
         .max_by(|x, y| x.started_at.cmp(&y.started_at))
         .cloned();
     if parked.is_some() && a.model.is_some() {
@@ -170,7 +201,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         project: a.project.into(),
         reference: id.into(),
         task: Some(id.into()),
-        subject: json!({"title":t.title,"model":model}),
+        subject: json!({"title":t.title,"model":model,"run_id":execution.as_ref().map(|r| &r.id)}),
         response: "Start worker".into(),
         ..Default::default()
     };
@@ -180,7 +211,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         return later();
     }
     if running >= max {
-        let v = crate::starts::queue(ctx, draft, json!({"note": note, "model": asked, "replace": replace}), running, max)?;
+        let v = crate::starts::queue(ctx, draft, json!({"note": a.note.or(how["note"].as_str()), "model": asked, "replace": replace}), running, max)?;
         // it goes before the Ready tasks now, and only once
         crate::queue::forget(&ctx.home, a.project, id)?;
         return Ok(v);

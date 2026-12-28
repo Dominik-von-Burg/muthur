@@ -66,6 +66,7 @@ fn task(v: &Value, user: &str) -> Task {
         metadata: v["metadata"].clone(),
         assignee: Assignee::of(&[text("assignee")], user),
         parent: some("parent"),
+        due: some("due_at").or_else(|| some("due")),
         blocked_by: blocked_by(v),
         created_at: some("created_at"),
         updated_at: some("updated_at"),

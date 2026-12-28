@@ -175,6 +175,7 @@ fn run(request: &Request, call: &Call) -> Result<Value, String> {
         RecurringDue(c) => rec::run_due(c),
         RecurringStart(c) => rec::run_start(c),
         RecurringSkip(c) => rec::run_skip(c),
+        RecurringComplete(c) => rec::run_complete(c),
         Usage(c) => usage::run(c),
         DeliverableAdd(c) => deliverable::run_add(c, call),
         DeliverableList(c) => deliverable::run_list(c),

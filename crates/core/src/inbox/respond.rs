@@ -345,6 +345,13 @@ fn stop_workers(ctx: &Ctx, project: &str, task: &str) -> Result<(), String> {
 /// (`request_error`), the task is reopened anyway.
 pub fn rework(r: &dyn Runner, ctx: &Ctx, item: &crate::done::DoneItem, text: &str) -> Result<Value, String> {
     let text = check_text(text)?;
+    if r.persistent() && item.id.contains('@') {
+        let run = crate::rec::rework(ctx, &item.project, &item.id, &text)?;
+        let mut out = json!({"ref": item.id, "project": item.project, "result": "sent-back", "run_id": run.id,
+            "next": format!("MUTHUR starts a worker on {} with your feedback", run.task)});
+        add_request(r, ctx, &mut out, "rework", &item.id, &item.project, Some(&run.task), &text, None);
+        return Ok(out);
+    }
     let db = exec::tasks(ctx, &item.project)?;
     if r.persistent() {
         let current = reread(r, &db, &item.id, &item.project)?;

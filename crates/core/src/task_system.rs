@@ -161,6 +161,8 @@ pub struct Task {
     pub metadata: Value,
     pub assignee: Assignee,
     pub parent: Option<String>,
+    /// Structured due date, if the task system has one (legacy recurring history).
+    pub due: Option<String>,
     /// IDs of the tasks that must be closed before this one can start, whatever their status. Complete in `list`.
     pub blocked_by: Vec<String>,
     /// ISO times.

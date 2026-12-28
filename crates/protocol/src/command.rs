@@ -200,13 +200,16 @@ commands! {
         method: Option<String> = ["--method"],
         model: Option<String> = ["--model"],
         project: Option<String> = [],
+        task: Option<String> = [],
     }
     RecurringList("recurring" "list") { project: Option<String> = ["--project"] }
     RecurringDue("recurring" "due") { json: bool = ["--json"] }
     RecurringStart("recurring" "start") { date: Option<String> = ["--date"], project: Option<String> = [], duty: Option<String> = [] }
     RecurringSkip("recurring" "skip") { date: Option<String> = ["--date"], reason: Option<String> = ["--reason"], project: Option<String> = [], duty: Option<String> = [] }
+    RecurringComplete("recurring" "complete") { project: Option<String> = [], task: Option<String> = [], run: Option<String> = [ "--run" ], outcome: Option<String> = ["--outcome"], message: Option<String> = ["--message"] }
     Usage("usage") { task: Option<String> = ["--task"], mu: bool = ["--mu"], json: bool = ["--json"], limits: bool = ["--limits"] }
     DeliverableAdd("deliverable" "add") {
+        run: Option<String> = ["--run"],
         name: Option<String> = ["--name"],
         cwd: Option<String> = ["--cwd"],
         project: Option<String> = [],

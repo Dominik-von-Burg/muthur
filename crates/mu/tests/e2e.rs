@@ -1986,7 +1986,7 @@ fn a_worker_ends_by_itself_once_it_is_idle_on_a_closed_task() {
     e.ok(&["shutdown", "clear"]);
     let run = run_queue(&e);
     assert_eq!((&run["stopped"], &run["started"]), (&json!([a]), &json!([b])), "its slot is free at once: {run}");
-    assert!(e.problems().is_empty() && e.issue(&a)["notes"].as_str().unwrap().contains("(its task is closed)"), "{:?}", e.problems());
+    assert!(e.problems().is_empty() && e.issue(&a)["notes"].as_str().unwrap().contains("(its work is finished)"), "{:?}", e.problems());
     // one that is idle on an open task stays, also while the queue is paused; so does one that closes its task meanwhile
     let sid = e.ok(&["agent", "list", "--json"])["agents"][0]["session_id"].as_str().unwrap().to_string();
     e.act(&sid, &["idle"]);
@@ -2292,7 +2292,8 @@ fn a_duty_start_without_a_free_slot_waits_in_the_queue() {
     e.start_waiting();
     wait_for("the duty worker starts", || sessions_of(&e, &occ) == 1);
     let s = e.mock_sessions().into_iter().find(|s| s["name"] == occ.as_str()).unwrap();
-    assert!(s["prompt"].as_str().unwrap().contains(&format!("see parent {duty}")), "the duty's note is kept: {s}");
+    assert_eq!(occ, duty);
+    assert!(s["prompt"].as_str().unwrap().contains("never close it"), "the execution instructions are kept: {s}");
 }
 
 #[test]
@@ -5079,6 +5080,70 @@ fn a_server_that_hangs_holds_up_no_command() {
     });
     quick("status again", &|| assert_eq!(ids_in(&e.ok(&["status"]), "mu_tasks").len(), 1));
     std::fs::remove_file(e.mock.join("gh-hang")).unwrap();
+}
+
+/// Both real task adapters behind mu-mock share the same recurring execution contract.
+#[test]
+fn recurring_same_task_beads_and_github() {
+    for public in [false, true] {
+        let e = Env::new(if public { "rec-issue" } else { "rec-beads" });
+        e.ok(&["task", "pause"]);
+        let task = if public {
+            with_issues(&e, &[(117, "Morning check", "Check the board")]);
+            e.ok(&["respond", I117, "--adopt"]);
+            I117.to_string()
+        } else {
+            e.new_task("Morning check")
+        };
+        let project = "alpha";
+        let today: jiff::civil::Date = in_days(0).parse().unwrap();
+        let prep = today.strftime("%a").to_string();
+        e.ok(&["recurring", "add", project, &task, "--schedule", "weekly Mon,Tue,Wed,Thu,Fri,Sat,Sun 23:59 UTC", "--prepare-from", &prep]);
+        assert_eq!(e.mu(&["task", "ready", project, &task]).code, 2);
+        assert_eq!(e.mu(&["agent", "start", project, &task]).code, 2);
+        let date = in_days(0);
+        let start = e.ok(&["recurring", "start", project, &task, "--date", &date]);
+        let run = start["run_id"].as_str().unwrap();
+        assert_eq!(start["occurrence_id"], task);
+        assert_eq!(sessions_of(&e, &task), 1);
+        let report = e.ws.join("report.txt");
+        std::fs::write(&report, "first").unwrap();
+        e.ok(&["deliverable", "add", project, &task, report.to_str().unwrap(), "--name", "Report", "--run", run]);
+        e.ok(&["recurring", "complete", project, &task, "--run", run, "--outcome", "delivered", "--message", "No errors"]);
+        let status = e.ok(&["status", "--fresh"]);
+        let history = status["projects"][project]["recurring_runs"].as_array().unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["outcome"], "delivered");
+        assert!(view(&e).inbox.done.iter().any(|d| d.id == format!("{task}@{run}") && d.message == "No errors"));
+        assert_eq!(e.mu(&["recurring", "start", project, &task, "--date", &date]).code, 2);
+        // Finish the first worker normally; the next authorized date reuses the task, not the execution.
+        if e.mock_sessions().iter().any(|s| s["name"] == task && s["status"] != "stopped") {
+            let _ = e.mu(&["agent", "stop", project, &task]);
+        }
+        let tomorrow = in_days(1);
+        let second = e.ok(&["recurring", "start", project, &task, "--date", &tomorrow]);
+        let next = second["run_id"].as_str().unwrap();
+        assert_ne!(next, run);
+        assert_eq!(e.mu(&["recurring", "start", project, &task, "--date", &in_days(2)]).code, 2);
+        assert_eq!(e.mu(&["recurring", "complete", project, &task, "--run", run, "--outcome", "no_work_needed", "--message", "different"]).code, 2);
+        e.ok(&["recurring", "complete", project, &task, "--run", next, "--outcome", "no_work_needed", "--message", "Delivered nothing today"]);
+        e.ok(&["recurring", "skip", project, &task, "--date", &in_days(2)]);
+        let status = e.ok(&["status", "--fresh"]);
+        let history = status["projects"][project]["recurring_runs"].as_array().unwrap();
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[1]["outcome"], "no_work_needed");
+        assert_eq!(history[2]["outcome"], "skipped");
+        assert_eq!(view(&e).inbox.done.iter().filter(|d| d.id.starts_with(&format!("{task}@"))).count(), 1);
+        assert_eq!(e.ok(&["deliverable", "list", "--task", &format!("{project}:{task}@{run}")]).as_array().unwrap().len(), 1);
+        if public {
+            assert_eq!(gh_issue(&e, 117)["state"], "OPEN");
+            assert!(!gh_writes(&e).iter().any(|s| s.contains("close") || s.contains("create")));
+            assert_eq!(e.ok(&["issue", "show", &task])["status"], "open");
+        } else {
+            assert_eq!(e.issue(&task)["status"], "open");
+            assert!(!e.ok(&["status", "--fresh"])["projects"][project]["created_since"].as_array().unwrap().iter().any(|t| t["id"].as_str().is_some_and(|id| id.starts_with(&format!("{task}.")))));
+        }
+    }
 }
 
 /// A task or duty that cannot be seen is not gone: it is said, keeps its place, and its task system stays on.

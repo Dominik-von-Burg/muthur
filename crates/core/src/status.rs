@@ -96,7 +96,7 @@ fn project_status(p: &Value, read: &Reading, attention: &[String], since: &Times
         let note = || last_line(i);
         let pr = find_pr(i);
         let waits = if i.closed() { None } else { recorded.waits(pid, i, issues) };
-        if status != "closed" && !is_decision(i) && !(mu && i.has("duty")) {
+        if status != "closed" && !is_decision(i) && !(mu && crate::rec::is_scheduled(i) && status == "open" && crate::rec::active(&ctx.home, pid, &i.id)?.is_none()) {
             if mu {
                 let since = i.updated_at.as_deref().and_then(|u| parse_ts(u, local).ok()).map(|u| u.to_zoned(local.clone()).date().to_string());
                 add(
@@ -154,6 +154,7 @@ fn project_status(p: &Value, read: &Reading, attention: &[String], since: &Times
                     ("issue_type", json!(i.kind)),
                     ("last_note", note()),
                     ("mu", json!(mu)),
+                    ("scheduled", json!(crate::rec::is_scheduled(i))),
                     ("pr", pr.clone()),
                     ("updated_at", upd.clone()),
                 ],
@@ -183,13 +184,22 @@ fn project_status(p: &Value, read: &Reading, attention: &[String], since: &Times
         res.insert("sources".into(), json!({"name": db.system.name(), "tasks": of}));
     }
     let ds = duties(issues, &own);
-    let rec: Vec<Value> = ds.iter().flat_map(|d| occurrences(d, issues, since, now, days, local)).collect();
+    let history = crate::rec::runs(&ctx.home)?;
+    let rec: Vec<Value> = ds
+        .iter()
+        .flat_map(|d| {
+            let mut o = occurrences(d, issues, since, now, days, local);
+            crate::rec::overlay(&mut o, &history, pid, &d.id);
+            o
+        })
+        .collect();
+    res.insert("recurring_runs".into(), json!(history.iter().filter(|r| r.project == pid).collect::<Vec<_>>()));
     res.insert("recurring".into(), json!(rec));
     let list: Vec<Value> = ds
         .iter()
         .map(|d| {
             let mut v = json!({"id": d.id, "title": d.title, "schedule": d.metadata["schedule"]});
-            match crate::rec::next_in(now, local, d, issues) {
+            match crate::rec::next_in(&ctx.home, pid, now, local, d, issues) {
                 Ok(next) => v["next"] = json!(next),
                 Err(e) => v["error"] = json!(e),
             }
@@ -198,7 +208,7 @@ fn project_status(p: &Value, read: &Reading, attention: &[String], since: &Times
         .collect();
     res.insert("duties".into(), json!(list));
     // what `mu recurring due` shows for this project: one item per duty that needs the user now
-    let due = crate::rec::due_in(now, local, pid, issues, &own).map_or_else(|e| json!({"error": e}), |v| json!(v.iter().map(crate::rec::DueItem::to_json).collect::<Vec<_>>()));
+    let due = crate::rec::due_in(&ctx.home, now, local, pid, issues, &own).map_or_else(|e| json!({"error": e}), |v| json!(v.iter().map(crate::rec::DueItem::to_json).collect::<Vec<_>>()));
     res.insert("due".into(), due);
     Ok(Value::Object(res))
 }

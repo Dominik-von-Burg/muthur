@@ -18,14 +18,14 @@ read: {tasks_at, seconds (age of the oldest project's reading), sessions_seconds
   it is over). Use --fresh when somebody else has just changed a task, or a worker in the middle of its turn. old: a source that does not answer now, and of when its shown answer is
   (that project also has old: HH:MM:SS). Decide nothing from it.
 attention: open issues carrying any label in attention_labels (top-level list in projects.yaml; a project's own attention_labels overrides it).
-recurring state: done (closed), open (issue exists), missing (no issue yet), missed (due date before today, not closed);
+recurring state: done (recorded outcome), running (unfinished execution), missing (no execution yet), missed (due date before today); open indicates a historical child;
   an occurrence due today stays open/missing until the day ends.
 output: {generated_at, since, projects: {<id>: {review_ready, in_progress, blocked, stalled, closed_since, created_since: [task...],
     (review_ready, in_progress, blocked and stalled tasks also carry pr: the task's metadata 'pr', else the last owner/repo#n or GitHub PR URL in its notes, else null),
   (closed_since and delivered_tasks carry status, close_reason, closed_at, labels, issue_type, last_note, mu, pr; delivered_tasks includes closed MUTHUR work without a date cutoff),
   (review_ready, in_progress, blocked, stalled and closed_since tasks carry mu: true when the task is MUTHUR's, see mu_tasks),
   mu_tasks: [{id, title, state, worker, waits, queued, since, pr, exec_thread, updated_at, queue}]: open tasks MUTHUR created, started or adopted (its own list says
-    which: state/queue.json), and their subtasks and duty occurrences; not decisions or duties. state: open | in progress | waiting, as its task system says (a closed task is done);
+    which: state/queue.json), and their subtasks; not decisions or idle scheduled tasks. state: open | in progress | waiting, as its task system says (a closed task is done);
     beside it, and never part of it: worker: starting | busy | waiting (at a permission prompt) | idle | parked, lost (in progress, but no
     worker), unknown (the sessions could not be listed), conflict (not the session the task names), or null; queued: open and MUTHUR's, so mu task remove takes it; since: date of the last update;
     waits: what it waits for, or null when nothing is recorded: {on: question (the user's answer) | review (label review-ready) | slot (a free worker)
@@ -35,7 +35,8 @@ output: {generated_at, since, projects: {<id>: {review_ready, in_progress, block
   other_open: [{id, title, status, issue_type, public, updated_at}]: every other open task (not decisions,
     recurring occurrences or epics); a task that is assigned to somebody else in its task system is in no list here; public: what others see closed when it is dropped (GitHub #117), else null,
   attention: [{id, title, labels, updated}],
-  recurring: [{duty_id, title, due, state: done|open|missing|missed, issue_id, prep_window_open} | {duty_id, title, error}],
+  recurring: [{duty_id, title, due, state: done|running|open|missing|missed, issue_id, prep_window_open} | {duty_id, title, error}],
+  recurring_runs: durable execution records (id, project, task, date, outcome, message, finished_at), including old dates.
   duties: [{id, title, schedule, next | error}]: next = the first occurrence that is neither due yet nor done (null: none within three weeks),
   due: [{project, duty_id, title, due, overdue, missed, issue_id, running}]: what mu recurring due shows, one item per duty,
   issues_error: why some of a project's tasks are missing or old (only then; never take that for having none),
@@ -59,7 +60,7 @@ output: {generated_at, since, projects: {<id>: {review_ready, in_progress, block
   handoff: state/handoff.md exists}
   reminders come from state/reminders.yaml (index = 1-based position there, for mu remind done).
 nothing starts an occurrence by itself, the user starts each one (mu recurring due|start|skip).
-duties: open issues labelled duty and not recurring (an occurrence that inherited the duty label is never a duty).
+duties: open adopted tasks with a recurrence schedule.
 refused (2): unknown flag, bad --days/--since, unknown --project.
 example: mu status --days 14",
 )];
@@ -116,7 +117,7 @@ unknown: a project whose tasks could not be read (the text output starts with 'U
 MUTHUR tasks: open tasks MUTHUR created, started or adopted (also their subtasks and duty occurrences), one line each: the state (Open | In progress | Waiting) and what else is known: its worker, a question for the user, a PR that is ready.
 Backlog: every other open task of the projects (not decision records, recurring occurrences or epics, and not what is assigned to somebody else); the text output gives counts
   per project, --json lists them. The user adopts or drops them with mu respond <ref> --adopt | --drop [reason] (or the app's buttons).
-To verify: MUTHUR's finished tasks that are closed and not yet accepted, without a date cutoff, so the user can verify each delivery (JSON key: done); not decision records (type decision), duties, or recurring occurrences that delivered nothing ('done', 'no sprint end this week'),
+To verify: MUTHUR's finished ordinary tasks and delivered recurring executions that are not yet accepted, without a date cutoff, so the user can verify each delivery (JSON key: done); not decision records (type decision) or retired schedules; recurring executions appear only for an explicit delivered outcome,
   with a completion message: the close reason, plus the last note when the reason is too thin. Accept with mu respond <ref> --accept, or send it back with mu respond <ref> --rework \"<text>\".
 example: mu inbox"),
     ("respond <ref> (<option-key|text> | --approve [--sha <sha40>] | --reject [text] | --comment <text> | --accept | --rework <text> | --adopt | --drop [reason]) | respond --all --accept", "answer an inbox item, accept or send back To-verify items, or adopt / drop a Backlog task",
@@ -353,7 +354,7 @@ example: mu usage --task web-dashboard:web-12",
 )];
 
 const DELIVERABLE: &[Cmd] = &[
-    ("deliverable add <project> <task-id> <path-or-url> --name \"...\" [--cwd DIR]", "register a finished file or changed web page for the user",
+    ("deliverable add <project> <task-id> <path-or-url> [--run ID] --name \"...\" [--cwd DIR]", "register a finished file or changed web page for the user",
 "WRITES: state/deliverables.json (exclusive lock), a task note \"<time> deliverable: <name> - <path>\", and for a file inside a git worktree a copy in state/deliverables/<project>/<task>/ (worktrees get removed).
 <url>: an http:// or https:// link (Confluence page, Jira issue, GitHub PR, any page) to a page the task created or updated. --name is then required (page title and version, e.g. \"Release plan (v12)\"). Nothing is copied; the user opens it in their browser. The same URL for the same task updates the name. Other schemes (file:, javascript:, ...) are refused.
 <path> may be relative to --cwd (default: the current folder), C:\\ or C:/ style, or an MSYS /c/... path. --name is what the user sees (default: the file name).
@@ -376,61 +377,36 @@ example: mu attach \"C:\\work\\Spec v2.pdf\" --task web-dashboard:web-12")];
 
 const RECURRING: &[Cmd] = &[
     (
-        "recurring add <project> --title T --schedule S --what W [--prepare-from Day] [--method path] [--model M]",
-        "create a duty among a project's tasks",
-        "WRITES: one task with the label duty and metadata schedule, prepare_from, method, model, assigned to the user.
-Nothing starts an occurrence by itself: when its prep window opens it shows in mu-app's Scheduled menu and the user starts it (mu recurring start) or skips it.
-flags:
-  --title T          duty title; occurrences are named '<title> <YYYY-MM-DD>'
-  --schedule S       'weekly <Day>[,<Day>...] [HH:MM] [IANA tz]', 'weekdays [HH:MM] [IANA tz]' (Mon-Fri) or 'daily [HH:MM] [IANA tz]',
-                     e.g. 'weekly Wed 15:00 America/Chicago' or 'weekdays 07:00 Europe/Zurich'; HH:MM is 00:00-23:59 (default 00:00),
-                     the time zone must be a known IANA name (default: the CLI's local zone)
-  --what W           what to deliver plus the authorized prep (one line, becomes the description)
-  --prepare-from D   weekday when prep may start (Mon..Sun), weekly schedules only; without it the prep window opens on the due day
-  --method path      path of the method doc in the project, optional
-  --model M          worker model for the occurrences (haiku, sonnet, opus, fable or a full id); copied onto each occurrence
-output: {project, id, title, schedule, model}
-refused (2): invalid schedule (day, time or time zone), --prepare-from on a daily/weekdays schedule, unknown --model,
-  or an open duty with the same title exists.
-example: mu recurring add demo_app --title 'Weekly Demo status slide' --schedule 'weekly Wed 10:00 America/Chicago' --prepare-from Mon --what 'Build and verify the slide; sending needs the user'",
+        "recurring add <project> <task-id> --schedule S [--prepare-from Day] [--method path] [--model M]",
+        "attach a schedule to an existing open, adopted task",
+        "The task stays open between executions. No labels or child tasks are needed.
+Nothing starts by itself: each execution requires the user's Start or Skip in Scheduled.
+  --schedule S       weekly <Day>[,<Day>...] [HH:MM] [IANA tz], weekdays [HH:MM] [IANA tz], or daily [HH:MM] [IANA tz]
+  --prepare-from D   weekday when prep may start (weekly schedules only); otherwise on the due day
+  --method path      optional method document in the project
+  --model M          optional worker model
+For a new private task, the older --title T --what W form creates one ordinary task and registers its schedule.
+example: mu recurring add demo_app demo-1 --schedule 'weekly Wed 10:00 America/Chicago' --prepare-from Mon",
+    ),
+    ("recurring list [--project ID]", "list open scheduled tasks and their next dates", "Read-only. Closed tasks suspend their schedules."),
+    ("recurring due [--json]", "scheduled tasks needing the user now", "Read-only. The prep window and missed dates are shown as before. No automatic starts."),
+    (
+        "recurring start <project> <task-id> [--date YYYY-MM-DD]",
+        "authorize an execution and start its ordinary worker",
+        "Uses the existing worker lifecycle and capacity limits; at max_parallel the start waits for a slot.
+Output includes run_id. A task can have only one unfinished execution. Never starts before its preparation window.",
     ),
     (
-        "recurring list [--project ID]",
-        "list duties with schedule and next due date",
-        "read-only.
-flags:
-  --project ID   only this project
-output: {duties: [{project, id, title, schedule, prepare_from, method, model, next_due | error}], errors: [{project, error}]}
-  duties are open issues labelled duty and not recurring.
-example: mu recurring list --project demo_app",
+        "recurring skip <project> <task-id> [--date YYYY-MM-DD] [--reason T]",
+        "record a skipped execution without closing the task",
+        "Without --date, skip the selected date and the missed dates folded into the row. No child task is created.",
     ),
     (
-        "recurring due [--json]",
-        "duties that need the user now: prep window open, not done",
-        "read-only. One line per duty (never one per day): the current or next open occurrence whose prep window is open, plus earlier missed dates.
-output (--json): {due: [{project, duty_id, title, due, overdue, missed: [dates], issue_id | null, running}], errors: [{project, error}]}
-  due: ISO datetime of that occurrence; overdue: its time has passed; issue_id: the occurrence issue when it exists; running: its task is in_progress.
-Text by default. MUTHUR reports these in check-ins and never starts them.
-example: mu recurring due",
-    ),
-    (
-        "recurring start <project> <duty-id> [--date YYYY-MM-DD]",
-        "start a worker for a duty's occurrence (the user's Start button)",
-        "WRITES: the occurrence issue when missing (the duty's metadata model is copied onto it), then a worker for it
-(see agent start). Default date: the current due occurrence (today's, else the earliest open one).
-output: as agent start, plus {occurrence_id}.
-refused (2): unknown duty, no such occurrence, occurrence already closed, or any refusal of agent start (shutdown ...). At max_parallel
-  live workers the start waits for a free slot, see agent start.
-example: mu recurring start demo_app demo_app-d1",
-    ),
-    (
-        "recurring skip <project> <duty-id> [--date YYYY-MM-DD] [--reason T]",
-        "close a duty's occurrence without doing it",
-        "WRITES: the occurrence issue when missing, then closes it with the reason 'Skipped by the user[: T].' (counts as nothing delivered).
-Without --date it skips the whole row of `recurring due`: the current occurrence and the missed dates folded into it.
-output: {project, duty_id, occurrence_id, date, also_skipped: [dates], result: skipped}
-refused (2): as recurring start, or a worker is running on the occurrence.
-example: mu recurring skip demo_app demo_app-d1 --reason 'holiday'",
+        "recurring complete <project> <task-id> --run ID --outcome delivered|no_work_needed --message T",
+        "finish an authorized execution explicitly, leaving the task open",
+        "Register the execution's files with deliverable add --run ID before completing it. Delivered results require user acceptance; no_work_needed does not.
+A retry of the same outcome and message can finish a partially recorded completion. A task closed externally is never reopened.
+Use --outcome cancelled only after stopping the worker and cancelling any queued start to resolve an abandoned execution.",
     ),
 ];
 

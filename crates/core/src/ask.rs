@@ -86,6 +86,9 @@ pub fn run(c: &cmd::Ask, call: &Call) -> Result<Value, String> {
     if t.closed() {
         return Err(refuse(format!("{task} is closed, and a question ends with its task: ask on an open one, or reopen it")));
     }
+    if crate::rec::is_scheduled(&t) && crate::rec::active(&ctx.home, project, task)?.is_none_or(|r| r.outcome.is_some()) {
+        return Err(refuse("There is no active recurring execution to ask about"));
+    }
     let given = files::given(&c.files, &call.cwd)?;
     let mut subject = subject(c, &given)?;
     subject["task_title"] = json!(t.title);

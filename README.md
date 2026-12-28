@@ -275,3 +275,11 @@ Talk to MUTHUR in the middle of the window. "Morning" or "status" gets you a bri
 | **Integrations** | Providers and their settings |
 
 If something looks wrong, ask MUTHUR to run its doctor, or run `skills\mu\mu.exe doctor` in the folder `workspace` while the app is open.
+
+### Recurring tasks
+
+Adopt an ordinary open Beads task or GitHub issue, then add a schedule with
+`mu recurring add <project> <task-id> --schedule "weekly Mon 09:00 America/Chicago"`.
+The Scheduled menu still requires the user's Start or Skip for each date. There is no automatic start and no child issue. An authorized execution uses the same worker and slot queue as other tasks. The task goes from Open to In progress to Open; closing the task externally suspends its schedule.
+
+Workers register files with `mu deliverable add <project> <task-id> <file-or-url> --run <id> --name "Report"`, then use `mu recurring complete <project> <task-id> --run <id> --outcome delivered|no_work_needed --message "result"` (choose one outcome). Delivered executions have their own human acceptance and immutable file snapshots; no-work and skipped executions do not require review. A sent-back delivery authorizes a fresh attempt of that date. Execution history is in `state/recurring-runs.json` and exposed as `recurring_runs` in status. If a worker cannot finish, stop it and cancel any queued start before explicitly completing with `--outcome cancelled`.

@@ -105,6 +105,9 @@ impl Deliverable {
         if self.url.is_some() {
             return None;
         }
+        if self.task.contains('@') {
+            return self.copy.as_ref().filter(|p| p.is_file()).cloned();
+        }
         std::iter::once(&self.path).chain(self.copy.as_ref()).find(|p| p.is_file()).cloned()
     }
     fn to_json(&self) -> Value {
@@ -145,9 +148,15 @@ fn load_in(state: &Path) -> Result<Vec<Deliverable>, String> {
     Ok(held.to_vec())
 }
 
-fn save_in(state: &Path, items: Vec<Deliverable>) {
+fn save_in(state: &Path, items: Vec<Deliverable>, durable: bool) -> Result<(), String> {
     let v = json!({"items": items.iter().map(Deliverable::to_json).collect::<Vec<_>>()});
-    store::later(&state.join(file()), items, serde_json::to_string_pretty(&v).unwrap_or_default().into_bytes());
+    let bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
+    if durable {
+        store::save(&state.join(file()), items, &bytes)
+    } else {
+        store::later(&state.join(file()), items, bytes);
+        Ok(())
+    }
 }
 
 /// For display: a damaged file shows as no deliverables. Commands read with `load_in` and fail instead.
@@ -214,7 +223,7 @@ pub fn register_in(state: &Path, project: &str, task: &str, name: &str, path: &P
     let _lock = status::lock(state, "deliverables")?;
     let mut items = load_in(state)?;
     let same = items.iter().position(|d| d.project == project && d.task == task && d.path == real);
-    let copy = if *in_worktree {
+    let copy = if *in_worktree || task.contains('@') {
         let dir = state.join("deliverables").join(safe(project)).join(safe(task));
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let fname = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "file".into());
@@ -233,7 +242,7 @@ pub fn register_in(state: &Path, project: &str, task: &str, name: &str, path: &P
         Some(i) => items[i] = d.clone(),
         None => items.push(d.clone()),
     }
-    save_in(state, items);
+    save_in(state, items, task.contains('@'))?;
     Ok(d)
 }
 
@@ -255,7 +264,7 @@ pub fn register_url_in(state: &Path, project: &str, task: &str, name: &str, url:
         Some(i) => items[i] = d.clone(),
         None => items.push(d.clone()),
     }
-    save_in(state, items);
+    save_in(state, items, task.contains('@'))?;
     Ok(d)
 }
 
@@ -343,10 +352,16 @@ pub fn run_add(c: &cmd::DeliverableAdd, call: &Call) -> Result<Value, String> {
         return Err(refuse("usage: mu deliverable add <project> <task-id> <path-or-url> --name \"...\" [--cwd DIR]"));
     };
     let ctx = status::load()?;
+    let _lock = status::lock_wait(&status::state_dir(&ctx.home), "recurring", 120)?;
+    let t = exec::tasks(&ctx, project)?.exactly(task)?.ok_or_else(|| refuse("Task not found"))?;
+    if t.closed() && c.run.is_some() {
+        return Err(refuse("The task was closed externally"));
+    }
+    let key = crate::rec::delivery_key(&ctx.home, project, task, c.run.as_deref(), crate::rec::is_scheduled(&t))?;
     if is_url(path) {
         let name = c.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).ok_or_else(|| refuse("--name is required for a URL (the page title, and the version if it has one)"))?;
         let db = task_in(&ctx, project, task)?;
-        let d = register_url_in(&status::state_dir(&ctx.home), project, task, name, path, &exec::stamp(&ctx))?;
+        let d = register_url_in(&status::state_dir(&ctx.home), project, &key, name, path, &exec::stamp(&ctx))?;
         let note = format!("{} {NOTE}{} - {}", exec::stamp(&ctx), d.name, d.url.as_deref().unwrap_or_default());
         db.note(task, &note).map_err(|e| format!("deliverable {} registered, but the {} note failed: {e}", d.id, db.name_for(task)))?;
         return Ok(d.to_json());
@@ -356,7 +371,7 @@ pub fn run_add(c: &cmd::DeliverableAdd, call: &Call) -> Result<Value, String> {
     let name = c.name.clone().or_else(|| file.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
     let db = task_in(&ctx, project, task)?;
     let roots = allowed_roots(&ctx, project)?;
-    let d = register_in(&status::state_dir(&ctx.home), project, task, &name, &file, &roots, &exec::stamp(&ctx))?;
+    let d = register_in(&status::state_dir(&ctx.home), project, &key, &name, &file, &roots, &exec::stamp(&ctx))?;
     let note = format!("{} {NOTE}{} - {}", exec::stamp(&ctx), d.name, paths::display(&d.path));
     db.note(task, &note).map_err(|e| format!("deliverable {} registered, but the {} note failed: {e}", d.id, db.name_for(task)))?;
     Ok(d.to_json())
@@ -367,7 +382,7 @@ pub fn run_list(c: &cmd::DeliverableList) -> Result<Value, String> {
     let mut items = load_in(&status::state_dir(&ctx.home))?;
     if let Some(t) = &c.task {
         let (p, id) = t.split_once(':').filter(|(p, i)| !p.is_empty() && !i.is_empty()).ok_or_else(|| refuse("--task must look like <project>:<id>"))?;
-        items.retain(|d| d.project == p && d.task == id);
+        items.retain(|d| d.project == p && (d.task == id || d.task.split_once('@').is_some_and(|(task, _)| task == id)));
     }
     Ok(Value::Array(
         items

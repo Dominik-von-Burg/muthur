@@ -74,7 +74,13 @@ pub fn write_settings(home: &Path, agent: &dyn AgentCli) -> Result<Settings, Str
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // every worker puts what the user should look at into the task's list; one for a task without a tool of its own also reads and
     // notes it with MUTHUR itself
-    let agent_commands = adapters::task_systems().iter().flat_map(|t| t.agent_commands()).map(|c| c.to_string()).chain([crate::deliverable::command()]).chain([crate::issue::command()]).collect();
+    let agent_commands = adapters::task_systems()
+        .iter()
+        .flat_map(|t| t.agent_commands())
+        .map(|c| c.to_string())
+        .chain([crate::deliverable::command(), crate::status::mu_command("recurring complete")])
+        .chain([crate::issue::command()])
+        .collect();
     let coordinator_commands = adapters::hosts().iter().flat_map(|h| h.coordinator_commands()).copied().collect();
     agent.write_settings(&HookSpec { dir: &dir, exe: &exe, hook_args: &hook_args, agent_commands, coordinator_commands })
 }
