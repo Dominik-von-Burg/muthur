@@ -9,7 +9,7 @@ mod texts;
 
 pub(crate) type Cmd = (&'static str, &'static str, &'static str);
 
-const INTRO: &str = "mu: coordination across the user's projects. Only the coordinator (the MUTHUR session) runs it, from the MUTHUR workspace; workers only run what their start prompt names: mu deliverable add, and mu issue for a task that is an issue of a repository.
+const INTRO: &str = "mu: coordination across the user's projects. Only the coordinator (the MUTHUR session) runs it, from the MUTHUR workspace; workers also have access to mu deliverable add when useful, and mu issue for a task that is an issue of a repository.
 
 It works while the MUTHUR app is open; without it only this help does.
 
