@@ -679,6 +679,11 @@ mod tests {
     fn forget_cache(s: &Issues<Fake>) {
         store::forget(&s.0.dir);
         std::fs::remove_file(s.file("o/r", ".cache.json")).ok();
+        // A new observation must be later than the previous one, recorded in milliseconds.
+        let previous = now_ms();
+        while now_ms() == previous {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     #[test]

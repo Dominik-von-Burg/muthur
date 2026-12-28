@@ -918,10 +918,10 @@ mod tests {
         let both = |cmd: &str| [ToolCall::PowerShell(Some(cmd.into())), ToolCall::Shell(Some(cmd.into()))].map(|x| may(&x));
         let exe = local("C:/mu/home/skills/mu/mu.exe status");
         for cmd in ["skills/mu/mu.exe status", "./skills/mu/mu.exe respond r1 --text 'a b'", exe.as_str(), "gh pr view 3", "bd list"] {
-            assert_eq!(both(cmd), [true; 2], "{cmd}");
+            assert_eq!(both(&crate::cmd::platform::named(cmd)), [true; 2], "{cmd}");
         }
         for cmd in ["skills\\mu\\mu.exe status", ".\\skills\\mu\\mu.exe agent list"] {
-            assert_eq!(both(cmd), [true, false], "a backslash means the same in PowerShell only: {cmd}");
+            assert_eq!(both(&crate::cmd::platform::named(cmd)), [true, false], "a backslash means the same in PowerShell only: {cmd}");
         }
         for cmd in [
             "mu status",

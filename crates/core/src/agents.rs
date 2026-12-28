@@ -77,6 +77,7 @@ pub(super) fn end_sessions(ctx: &Ctx, ids: &[String]) {
         Ok(v)
     });
     for s in ended.unwrap_or_default() {
+        crate::permit::session_ended(&ctx.home, &s.session_id);
         usage::snapshot_session(&ctx.home, &s).ok();
     }
 }
