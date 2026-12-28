@@ -179,8 +179,12 @@ pub fn joined(home: &Path, listed: &status::Listed) -> HashMap<(String, String),
 pub fn brought_up(home: &Path, listed: &status::Listed) -> status::Listed {
     let registered = sessions::load(home);
     let (Ok(reg), Ok(live)) = (&registered, &listed.live) else { return status::Listed { registered, ..listed.clone() } };
-    // the registry counts in whole seconds
-    let later = |t: &str| t.parse::<jiff::Timestamp>().is_ok_and(|t| t.as_second() >= listed.at.as_second());
+    // Older registry entries can have only whole seconds. Use the full timestamp when available.
+    let later = |t: &str| {
+        t.parse::<jiff::Timestamp>().is_ok_and(|t| {
+            t >= listed.at || (t.subsec_nanosecond() == 0 && t.as_second() == listed.at.as_second())
+        })
+    };
     let mut live = live.clone();
     for s in reg.iter().filter(|s| s.role == "worker" && !s.session_id.is_empty() && (later(&s.state_at) || later(&s.started_at) || later(&s.ended_at))) {
         // stopped when MUTHUR closed, or about to be: whether it is gone is its CLI's to say

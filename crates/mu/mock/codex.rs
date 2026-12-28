@@ -98,7 +98,7 @@ impl Server {
         if let Some(t) = st["threads"].as_array_mut().unwrap().iter_mut().find(|t| t["id"] == id) {
             f(t);
         }
-        std::fs::write(self.dir.join("codex.json"), st.to_string()).unwrap();
+        super::write_json(&self.dir.join("codex.json"), &st).unwrap();
     }
 
     fn add(&self, id: &str, list: &str, what: Value) {

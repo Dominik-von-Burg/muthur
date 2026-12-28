@@ -47,6 +47,13 @@ pub fn list_from(agents: &Agents, ctx: &Ctx, readings: &status::Readings, only: 
     if named.iter().count() > agents.iter().count() {
         live = live_map(&named)?;
     }
+    let permits = crate::permit::open(&ctx.home);
+    // A prompt can arrive after the CLI's last listing. The open request is evidence of the wait.
+    for p in permits.iter().filter(|p| p.prompt) {
+        if let Some(l) = live.get_mut(&p.session_id).filter(|l| l.alive) {
+            l.waiting_for = "permission prompt".into();
+        }
+    }
     let issue = |project: &str, task: &str| issues_by.get(project).and_then(|v| v.iter().find(|i| i.id == task));
     let row = |project: &str, task: &str, s: Option<&Session>| {
         let i = issue(project, task);
@@ -122,7 +129,7 @@ pub fn list_from(agents: &Agents, ctx: &Ctx, readings: &status::Readings, only: 
         }
     }
     // what its own safety check refused: the user's to allow, in the app or in the worker's terminal
-    for p in crate::permit::open(&ctx.home).into_iter().filter(|p| !p.prompt) {
+    for p in permits.into_iter().filter(|p| !p.prompt) {
         if let Some(s) = reg.iter().find(|s| s.session_id == p.session_id && !s.ended()) {
             let cli = agents.of(s).map_or("its agent CLI", |a| a.name());
             problems.push(json!({"kind": "refused", "project": p.project, "task": p.task, "session_id": p.session_id, "detail": crate::permit::sentence(cli, &p)}));

@@ -159,7 +159,7 @@ impl Server {
         if let Some(s) = st["sessions"].as_array_mut().unwrap().iter_mut().find(|s| s["sessionId"] == id) {
             f(s);
         }
-        std::fs::write(self.dir.join(self.file), st.to_string()).unwrap();
+        super::write_json(&self.dir.join(self.file), &st).unwrap();
     }
 
     fn add(&self, id: &str, list: &str, what: &str) {

@@ -86,6 +86,7 @@ The exes use no repo paths: they find their workspace through env `MU_HOME` or f
 
 - Beads: this repo has its own Beads DB (`bd`); work from your task.
 - Branch `mu/<task-id>`, PR on this repository's `origin` with the Beads ID in the body. Merge commits (`gh pr merge <n> --merge --match-head-commit <sha>`), under the next rule once ready, unless your task's authority says otherwise.
+- Start the PR title with `feat/` for a feature, `fix/` for a bug fix or `chore/` for maintenance, followed by a short description such as `fix/close stale permission requests`.
 - In MUTHUR's own repository (Dominik-von-Burg-rezi/muthur) a worker may merge its own task's pull request without a separate approval from the user, once CI is green and MUTHUR has reviewed it.
 - Changing what the coordinator does means editing `runtime/` (and the CLI if needed); keep `runtime/AGENTS.md`, the skills and the CLI's `--help` text in step. Paths in `runtime/` are relative to the deploy workspace (`skills/mu/mu.exe`, `state/`, `skills/...`), never to this repo.
 - How to use MUTHUR belongs in the CLI's output, not in `runtime/AGENTS.md` or `SKILL.md`; deployment and build details belong here and in `scripts/INSTALL.md`, not in `runtime/`.

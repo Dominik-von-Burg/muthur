@@ -1640,6 +1640,8 @@ fn two_users_share_one_task_list() {
     let (duty_a, duty_b) = (add_duty(&ann), add_duty(&bob));
     let mine = ann.bd(&["create", "Ann does it by hand", "-a", "reviewer", "--silent"]).stdout.trim().to_string();
     let free = ann.bd(&["create", "Nobody's", "--silent"]).stdout.trim().to_string();
+    a_minute_later(&bob);
+    bob.ok(&["inbox", "--json", "--fresh"]);
     bob.ok(&["respond", six, "--adopt"]);
     for (id, who) in [(&a, "reviewer"), (&b, "bob"), (&duty_a, "reviewer"), (&duty_b, "bob")] {
         let t = ann.issue(id);
@@ -2288,7 +2290,7 @@ fn a_duty_start_without_a_free_slot_waits_in_the_queue() {
     assert_eq!(shown_task(&e, &occ)["queue"], "ready");
     e.ok(&["agent", "stop", "alpha", &a]);
     e.start_waiting();
-    assert_eq!(sessions_of(&e, &occ), 1);
+    wait_for("the duty worker starts", || sessions_of(&e, &occ) == 1);
     let s = e.mock_sessions().into_iter().find(|s| s["name"] == occ.as_str()).unwrap();
     assert!(s["prompt"].as_str().unwrap().contains(&format!("see parent {duty}")), "the duty's note is kept: {s}");
 }
@@ -3084,7 +3086,7 @@ fn only_the_mu_session_is_denied_never_a_worker() {
     e.mu_session();
     let task = e.new_task("Add the KPI page");
     let worker = e.ok(&["agent", "start", "alpha", &task])["session_id"].as_str().unwrap().to_string();
-    let note = |bd: &str, text: &str| format!("{bd} -C {} update {task} --append-notes \"{text}\" --add-label review-ready", fwd(&e.ws));
+    let note = |bd: &str, text: &str| format!("{bd} -C \"{}\" update {task} --append-notes \"{text}\" --add-label review-ready", fwd(&e.ws));
     assert_eq!(e.pretool(&note("bd", "Done.\nNext: the tests.")), "deny");
     assert_eq!(e.pretool(&note("bd", "$(cat notes.txt)")), "deny");
     for (ok, says) in [(note("command bd", "Done.\nNext: the tests."), ""), (note("bd", "Done. Next: the tests."), "allow"), ("bd list --json".into(), "allow")] {
@@ -3854,7 +3856,10 @@ fn a_cli_without_an_ability_is_said_to_lack_it() {
         })
     };
     let task = format!("beta:{b}");
-    let detail = || e.ok(&["agent", "list", "--json"])["problems"][0]["detail"].as_str().unwrap().to_string();
+    let detail = || {
+        let list = e.ok(&["agent", "list", "--json", "--fresh"]);
+        list["problems"][0]["detail"].as_str().unwrap_or_else(|| panic!("{list}")).to_string()
+    };
 
     // usage: counted from the CLI's own log form, or not available, never zero
     std::fs::write(e.mock.join("run-1.log"), "2026-12-16T10:00:00Z a1 tiny-1 1000000 5\n2026-12-16T10:00:01Z a1 tiny-1 1000000 500000\n").unwrap();
@@ -5589,7 +5594,7 @@ fn a_permission_prompt_is_answered_in_the_app_or_in_the_terminal() {
             (yes["prompt"].as_bool(), yes["tool"].as_str(), yes["text"].as_str(), yes["reason"].as_str(), yes["allowable"].as_bool()),
             (Some(true), Some("Bash"), Some("npm install"), Some("mock"), Some(true))
         );
-        let list = e.ok(&["agent", "list", "--json"]);
+        let list = e.ok(&["agent", "list", "--json", "--fresh"]);
         assert!(list["problems"].as_array().unwrap().iter().any(|p| p["kind"] == "waiting_permission" && p["detail"].as_str().unwrap().contains("Allow or Deny under Needs you")), "{list}");
         assert_eq!(desktop(&e, json!({"AllowOnce": [yes["id"], "0000"]})).code, 2, "not what the user saw");
         assert_eq!(e.ok(&["action", "list", "--pending"]).as_array().map(Vec::len), Some(0), "nothing for MUTHUR to do");
@@ -5787,7 +5792,7 @@ fn a_copilot_worker_carries_out_an_approved_merge() {
     e.ok(&["config", "set", "providers.copilot.permissions", "all"]);
     e.ok(&["agent", "start", "alpha", &id]);
     idle();
-    let last = || copilot_sessions(&e).last().unwrap()["ran"].as_array().unwrap().last().cloned();
+    let last = || copilot_sessions(&e).last()?.get("ran")?.as_array()?.last().cloned();
     tell(&format!("RUN<{merge}>"));
     wait_for("the merge ran unasked", || last() == Some(json!(merge)) && permissions(&e).is_empty());
 }

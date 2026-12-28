@@ -71,7 +71,7 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
     }
 
     // one session from start to stop
-    let start = StartSpec { name: "p-1", prompt: "Do it.", cwd: dir, workspace: &dir.to_string_lossy(), model, values: &values, settings: &settings.worker, shared: dir };
+    let start = StartSpec { register: &|_| Ok(()), name: "p-1", prompt: "Do it.", cwd: dir, workspace: &dir.to_string_lossy(), model, values: &values, settings: &settings.worker, shared: dir };
     let s = cli.start(&start).unwrap();
     let live = || cli.list().unwrap().into_iter().find(|l| l.session_id == s.session_id).unwrap_or_else(|| panic!("{who}: a started session is listed under the id start returned"));
     let l = live();

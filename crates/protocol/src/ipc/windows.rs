@@ -215,7 +215,22 @@ mod tests {
             LocalFree(sd);
             s
         };
-        assert!(sddl.starts_with("D:P(") && sddl.matches('(').count() == 1 && sddl.ends_with(&format!(";;;{me})")), "{sddl}");
+        // Windows may serialize a well-known account SID as an alias (e.g. LA).
+        // Round-trip the expected ACL through Windows too, so both use its canonical spelling.
+        let expected = unsafe {
+            use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+            let input = U16CString::from_str(format!("D:P(A;;FA;;;{me})")).unwrap();
+            let mut sd = std::ptr::null_mut();
+            assert_ne!(ConvertStringSecurityDescriptorToSecurityDescriptorW(input.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()), 0);
+            let mut text = std::ptr::null_mut();
+            let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, std::ptr::null_mut());
+            LocalFree(sd);
+            assert_ne!(ok, 0);
+            let s = widestring::U16CStr::from_ptr_str(text).to_string_lossy();
+            LocalFree(text.cast());
+            s
+        };
+        assert_eq!(sddl, expected);
         // accepted, so that the next one is free: a caller from here gets in, one over the network does not
         let _served = l.accept().unwrap();
         let remote = pipe_name(&h, &me).replace(r"\\.\", r"\\localhost\");
