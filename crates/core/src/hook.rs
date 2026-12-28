@@ -72,8 +72,7 @@ pub fn write_settings(home: &Path, agent: &dyn AgentCli) -> Result<Settings, Str
         hook_args = format!(" --agent {}", agent.id());
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    // every worker puts what the user should look at into the task's list; one for a task without a tool of its own also reads and
-    // notes it with MUTHUR itself
+    // Workers can register deliverables when useful; a task without a tool of its own can also be read and noted with MUTHUR.
     let agent_commands = adapters::task_systems()
         .iter()
         .flat_map(|t| t.agent_commands())
