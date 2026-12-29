@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Run the packaged Linux app with the existing test CLIs, under Xvfb.
-# Usage: xvfb-run -a bash scripts/readme-screenshot.sh ARCHIVE MOCK OUTPUT.png
+# Usage: xvfb-run -a bash scripts/readme-screenshot.sh ARCHIVE MOCK OUTPUT.png [SELECTED.png]
 set -euo pipefail
 archive=$(realpath "$1")
 mock=$(realpath "$2")
 output=$(realpath -m "$3")
+selected_output=
+if [[ $# -ge 4 ]]; then selected_output=$(realpath -m "$4"); fi
 scratch=$(mktemp -d)
 app_pid=
 cleanup() {
@@ -36,6 +38,13 @@ export MU_GH="$scratch/bin/gh" MU_BD="$scratch/bin/bd" PATH="$scratch/bin:$PATH"
 export MU_MOCK_USER=demo BEADS_ACTOR=demo MU_MOCK_HOLD=1 MU_MOCK_PID=$$
 export MU_TIMEOUT_SECS=5 MU_CLOSE_GONE_SECS=2 TZ=UTC
 export MU_THEME=dark MU_APP_SIZE=1440x900 MU_APP_SCREENSHOT="$scratch/window.png@18"
+unset MU_APP_SELECT MU_APP_CLICKS MU_APP_ZOOM
+if [[ -n "$selected_output" ]]; then
+    # Keep the published README image unselected. On the same settled demo, click
+    # the first Running row, move the pointer away, and capture its real highlight.
+    export MU_APP_SCREENSHOT="$MU_APP_SCREENSHOT,$scratch/selected.png@23"
+    export MU_APP_CLICKS='1280,128@20;move:1050,550@21'
+fi
 export LIBGL_ALWAYS_SOFTWARE=1
 mu="$MU_HOME/skills/mu/mu"
 cat > "$MU_HOME/projects.yaml" <<YAML
@@ -113,16 +122,23 @@ if ! wait "$app_pid"; then
     exit 1
 fi
 app_pid=
-test -s "$scratch/window.png"
-read -r width height < <(identify -format '%w %h\n' "$scratch/window.png")
-if (( width < 1080 || height < 560 )); then
-    echo "Unexpected screenshot dimensions: $width x $height" >&2
-    exit 1
+style_capture() {
+    local input=$1 target=$2 width height
+    test -s "$input"
+    read -r width height < <(identify -format '%w %h\n' "$input")
+    if (( width < 1080 || height < 560 )); then
+        echo "Unexpected screenshot dimensions: $width x $height" >&2
+        exit 1
+    fi
+    # Preserve the actual app pixels. Only the surrounding canvas and shadow are designed.
+    convert "$input" \( +clone -background black -shadow 55x18+0+12 \) \
+        +swap -background none -layers merge +repage "$scratch/window-shadow.png"
+    mkdir -p "$(dirname "$target")"
+    convert -size "$((width + 144))x$((height + 144))" gradient:'#344f65-#183e3d' \
+        "$scratch/window-shadow.png" -gravity center -composite -strip "PNG24:$target"
+    identify "$target"
+}
+style_capture "$scratch/window.png" "$output"
+if [[ -n "$selected_output" ]]; then
+    style_capture "$scratch/selected.png" "$selected_output"
 fi
-# Preserve the actual app pixels. Only the surrounding canvas and shadow are designed.
-convert "$scratch/window.png" \( +clone -background black -shadow 55x18+0+12 \) \
-    +swap -background none -layers merge +repage "$scratch/window-shadow.png"
-mkdir -p "$(dirname "$output")"
-convert -size "$((width + 144))x$((height + 144))" gradient:'#344f65-#183e3d' \
-    "$scratch/window-shadow.png" -gravity center -composite -strip "PNG24:$output"
-identify "$output"

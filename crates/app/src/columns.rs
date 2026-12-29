@@ -85,11 +85,16 @@ pub enum Third<'a> {
 pub fn row(ui: &mut Ui, p: &Pal, e: &Entry, selected: bool, flash: f32, third: Third) -> Response {
     let width = ui.available_width();
     let bg = ui.painter().add(Shape::Noop);
-    let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(ROW_PAD as i8, 11)).show(ui, |ui| {
+    // Even equally sized meta lines have asymmetric visible ink: their line boxes
+    // leave space for ascenders and descenders. Compensate optically inside the
+    // highlight, without changing its total height or the spacing between rows.
+    // Two points is half the ~3 px imbalance measured on the default font.
+    let inner = egui::Frame::new().inner_margin(egui::Margin { left: ROW_PAD as i8, right: ROW_PAD as i8, top: 9, bottom: 13 }).show(ui, |ui| {
         ui.set_width(width - 2.0 * ROW_PAD);
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
+        // Use a text-height line here as on the third line. A plain horizontal reserves
+        // a button's height, leaving extra space above the title inside the highlight.
+        icons::line(ui, META, 6.0, |ui| {
             icons::show(ui, p, e.system, icons::SMALL, "Task in");
             let from = if e.source.is_empty() { e.repo.clone() } else { format!("{} \u{b7} {}", e.repo, e.source) };
             ui.add(egui::Label::new(egui::RichText::new(from).size(META).color(p.weak)).truncate());
@@ -140,7 +145,8 @@ pub fn row(ui: &mut Ui, p: &Pal, e: &Entry, selected: bool, flash: f32, third: T
 fn live_line(ui: &mut Ui, p: &Pal, live: Option<&TaskLive>, dot: Color32, idle_word: &str, reduced: bool, now: f32) {
     let rate = live.map_or(0.0, TaskLive::rate);
     let rate_text = if rate > 0.0 { format!("+{} a min", live::fmt_k(rate)) } else { idle_word.to_string() };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.0), Sense::hover());
+    // The surrounding icons::line sets a text-height slot, just like the row's first line.
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ui.spacing().interact_size.y), Sense::hover());
     let y = rect.center().y;
     let d = Pos2::new(rect.left() + 3.0, y);
     if live.is_some_and(TaskLive::live) && !reduced {
@@ -381,6 +387,40 @@ mod tests {
         let _ = frame(vec![egui::Event::PointerMoved(at), press(true)], &ctx);
         let (_, clicked) = frame(vec![press(false)], &ctx);
         assert!(clicked, "a click on the row opens its preview");
+    }
+
+    #[test]
+    fn row_highlight_has_balanced_vertical_padding() {
+        fn collect(s: &Shape, p: &Pal, highlight: &mut Option<Rect>, meta: &mut Vec<(String, Rect)>) {
+            match s {
+                Shape::Rect(r) if r.fill == p.sel => *highlight = Some(r.rect),
+                Shape::Text(t) => meta.push((t.galley.text().into(), t.visual_bounding_rect())),
+                Shape::Vec(v) => v.iter().for_each(|s| collect(s, p, highlight, meta)),
+                _ => {}
+            }
+        }
+        let p = Pal::get(true);
+        let ctx = egui::Context::default();
+        for live in [true, false] {
+            for title in ["A short title", "A much longer task title that needs more than a single line in the sidebar"] {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(290.0, 400.0))), ..Default::default() };
+                let out = ctx.run_ui(input, |ui| {
+                    ui.spacing_mut().interact_size.y = crate::theme::BTN_H;
+                    let mut e = entry();
+                    e.title = title.into();
+                    let third = if live { Third::Live { live: None, dot: p.ok, idle_word: "Working", reduced: true, now: 0.0 } } else { Third::Text("Working") };
+                    row(ui, &p, &e, true, 0.0, third);
+                });
+                let (mut highlight, mut texts) = (None, vec![]);
+                out.shapes.iter().for_each(|s| collect(&s.shape, &p, &mut highlight, &mut texts));
+                let r = highlight.expect("selected row highlight");
+                let tag = texts.iter().find(|(t, _)| t == "In progress").unwrap().1;
+                let status = texts.iter().find(|(t, _)| t == "Working").unwrap().1;
+                let top = tag.top() - r.top();
+                let bottom = r.bottom() - status.bottom();
+                assert!((top - bottom).abs() <= 3.0, "{title}, live={live}: top {top}, bottom {bottom}");
+            }
+        }
     }
 
     #[test]

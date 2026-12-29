@@ -186,12 +186,24 @@ jobs:
           }
       - name: Capture and style actual Linux window
         run: |
+          selected=()
+          if [[ "${{ github.event_name }}" == pull_request ]]; then
+            selected=(screenshot-output/muthur-selected.png)
+          fi
           timeout 45s xvfb-run -a -s '-screen 0 1600x1000x24' bash scripts/readme-screenshot.sh \
-            screenshot-input/muthur-*-linux-*.tar.gz screenshot-input/mu-mock screenshot-output/muthur.png
+            screenshot-input/muthur-*-linux-*.tar.gz screenshot-input/mu-mock screenshot-output/muthur.png "${selected[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: readme-screenshot
           path: screenshot-output/muthur.png
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: selected-task-screenshot
+          path: screenshot-output/muthur-selected.png
           if-no-files-found: error
           retention-days: 14
           overwrite: true

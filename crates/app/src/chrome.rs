@@ -141,6 +141,16 @@ fn tb_link(ui: &mut Ui, p: &Pal, text: &str, color: Color32) -> Response {
     r.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Centre the visible glyphs on the meter's centre line. A lone dash sits lower than
+/// capitals and digits on their shared baseline, so a fixed optical offset cannot align both.
+fn meter_text(ui: &Ui, x: f32, y: f32, text: &str, color: Color32) {
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(text.to_string(), FontId::proportional(SMALL), color);
+    let mid = if galley.mesh_bounds.is_positive() { galley.mesh_bounds.center().y } else { galley.rect.center().y };
+    let at = Pos2::new(x, y - mid);
+    painter.galley(egui::emath::GuiRounding::round_to_pixels(at, painter.pixels_per_point()), galley, color);
+}
+
 /// `bar`: with its bar; without, the label and the text say it.
 fn meter_ui(ui: &mut Ui, p: &Pal, m: &Meter, bar: bool) {
     let low = m.low();
@@ -150,7 +160,7 @@ fn meter_ui(ui: &mut Ui, p: &Pal, m: &Meter, bar: bool) {
     let (rect, r) = ui.allocate_exact_size(Vec2::new(label_w + 8.0 + track_w + val_w, TITLE_H), Sense::hover());
     // label, bar and value share one centre line: the letters' middle, not their line box's
     let y = rect.center().y;
-    text_on_line(ui, rect.left(), y, egui::Align::Min, m.label, FontId::proportional(SMALL), p.weak);
+    meter_text(ui, rect.left(), y, m.label, p.weak);
     let track = Rect::from_center_size(Pos2::new(rect.left() + label_w + 8.0 + TRACK_W / 2.0, y), Vec2::new(TRACK_W, 4.0));
     if bar {
         ui.painter().rect_filled(track, 2.0, p.track);
@@ -159,7 +169,7 @@ fn meter_ui(ui: &mut Ui, p: &Pal, m: &Meter, bar: bool) {
         let fill = Rect::from_min_size(track.min, Vec2::new(TRACK_W * l.clamp(0.0, 1.0) as f32, 4.0));
         ui.painter().rect_filled(fill, 2.0, if low { p.warn } else { p.text });
     }
-    text_on_line(ui, rect.left() + label_w + 8.0 + track_w, y, egui::Align::Min, &m.text, FontId::proportional(SMALL), if low { p.warn } else { p.weak });
+    meter_text(ui, rect.left() + label_w + 8.0 + track_w, y, &m.text, if low { p.warn } else { p.weak });
     r.on_hover_text(&m.tip);
 }
 
@@ -462,6 +472,46 @@ mod tests {
         let [s, _, c] = meters(None, None, &[], now);
         assert_eq!((s.text.as_str(), s.left, c.text.as_str()), ("–", None, "–"));
         assert!(!s.low() && !c.low(), "unknown is not low");
+    }
+
+    #[test]
+    fn meters_align_visible_text_and_track_when_known_or_unknown() {
+        fn bounds(shape: &egui::Shape, track: Color32, texts: &mut Vec<Rect>, tracks: &mut Vec<Rect>) {
+            match shape {
+                egui::Shape::Text(t) => texts.push(t.visual_bounding_rect()),
+                egui::Shape::Rect(r) if r.fill == track => tracks.push(r.rect),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| bounds(s, track, texts, tracks)),
+                _ => {}
+            }
+        }
+        let p = Pal::get(true);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx);
+            for bar in [true, false] {
+                for (label, value, left) in [("Session", "–", None), ("Session", "82% left", Some(0.82)), ("Week", "–", None), ("Context", "–", None), ("Context", "14k left", Some(0.14))] {
+                    let m = Meter { label, left, text: value.into(), tip: String::new() };
+                    let mut input = egui::RawInput::default();
+                    input.viewports.get_mut(&input.viewport_id).unwrap().native_pixels_per_point = Some(scale);
+                    let mut y = 0.0;
+                    let out = ctx.run_ui(input, |ui| {
+                        // A small horizontal UI, as in the titlebar, gives the meter its entire height.
+                        ui.allocate_ui_with_layout(Vec2::new(280.0, TITLE_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            y = ui.max_rect().center().y;
+                            meter_ui(ui, &p, &m, bar);
+                        });
+                    });
+                    let (mut texts, mut tracks) = (vec![], vec![]);
+                    out.shapes.iter().for_each(|s| bounds(&s.shape, p.track, &mut texts, &mut tracks));
+                    assert_eq!(texts.len(), 2);
+                    assert_eq!(tracks.len(), if bar { 1 } else { 0 });
+                    let centre = tracks.first().map_or(y, |r| r.center().y);
+                    for r in texts {
+                        assert!((r.center().y - centre).abs() <= 1.0 / scale, "{label} {value} at {scale}: {r:?} vs {centre}");
+                    }
+                }
+            }
+        }
     }
 
     /// Draw the titlebar headlessly (no window) and return what it reports.
