@@ -145,6 +145,93 @@ jobs:
           name: ${{ steps.pkg.outputs.name }}
           path: ${{ steps.pkg.outputs.archive }}
 
+      # Already built by cargo build/test. Keep this out of the shipping package.
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: readme-screenshot-mock
+          path: crates/target/release/mu-mock
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  screenshot:
+    name: Capture README screenshot
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    continue-on-error: true
+    outputs:
+      captured: ${{ steps.captured.outputs.ok }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: muthur-*-linux-*
+          merge-multiple: true
+          path: screenshot-input
+      - uses: actions/download-artifact@v4
+        with:
+          name: readme-screenshot-mock
+          path: screenshot-input
+      - name: Capture and style actual Linux window
+        run: |
+          timeout 45s xvfb-run -a -s '-screen 0 1600x1000x24' bash scripts/readme-screenshot.sh \
+            screenshot-input/muthur-*-linux-*.tar.gz screenshot-input/mu-mock screenshot-output/muthur.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: readme-screenshot
+          path: screenshot-output/muthur.png
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+      - name: Capture available
+        id: captured
+        run: echo 'ok=true' >> "$GITHUB_OUTPUT"
+
+  publish-readme:
+    name: Refresh README image
+    needs: screenshot
+    if: |
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && needs.screenshot.outputs.captured == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: write
+    concurrency:
+      group: readme-screenshot-publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: readme-screenshot
+          path: ${{ runner.temp }}/readme-image
+      - name: Update image-only branch without triggering a source build
+        run: |
+          # A slower run for an older commit must not overwrite the current main's screenshot.
+          current=$(git ls-remote origin refs/heads/main | cut -f1)
+          [[ "$current" == "$GITHUB_SHA" ]] || exit 0
+          if [[ -n "$(git ls-remote origin refs/heads/readme-screenshot)" ]]; then
+            git fetch --depth=1 origin refs/heads/readme-screenshot:refs/remotes/origin/readme-screenshot
+            git switch -c readme-screenshot origin/readme-screenshot
+          else
+            git switch --orphan readme-screenshot
+          fi
+          cp "$RUNNER_TEMP/readme-image/muthur.png" muthur.png
+          git add muthur.png
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Refresh MUTHUR screenshot from $GITHUB_SHA"
+          current=$(git ls-remote origin refs/heads/main | cut -f1)
+          [[ "$current" == "$GITHUB_SHA" ]] || exit 0
+          git push origin HEAD:refs/heads/readme-screenshot
+
   publish-linux:
     name: Publish Linux release
     needs: [publish, linux]

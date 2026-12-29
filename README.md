@@ -5,6 +5,8 @@
 
 # MUTHUR
 
+![MUTHUR running on Linux with demonstration tasks](https://raw.githubusercontent.com/Dominik-von-Burg/muthur/readme-screenshot/muthur.png)
+
 MUTHUR runs the work of AI agents across your projects. You talk to one coordinator, MUTHUR. It turns what you ask for into tasks, gives each task to a worker (an AI agent session of its own) and checks the result. How the work is done is up to the worker and the project's own instructions. What only you can decide waits for you in the app.
 
 **Coordination, not control.** MUTHUR coordinates autonomous, trusted workers rather than micromanaging or policing how they work. It delegates, communicates, tracks progress and verifies results. Workers follow project instructions and user decisions; native permissions and security boundaries remain independent.
