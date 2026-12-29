@@ -159,7 +159,7 @@ jobs:
     name: Capture README screenshot
     needs: linux
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     continue-on-error: true
     outputs:
       captured: ${{ steps.captured.outputs.ok }}
@@ -176,6 +176,14 @@ jobs:
         with:
           name: readme-screenshot-mock
           path: screenshot-input
+      - name: Install Linux desktop runtime libraries
+        run: |
+          # scripts/INSTALL.md lists these; the headless runner lacks libxkbcommon-x11.
+          # Use its existing apt index first; refresh only if installation fails.
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libegl1 libgl1 || {
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libegl1 libgl1
+          }
       - name: Capture and style actual Linux window
         run: |
           timeout 45s xvfb-run -a -s '-screen 0 1600x1000x24' bash scripts/readme-screenshot.sh \
