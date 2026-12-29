@@ -174,7 +174,7 @@ fn live_line(ui: &mut Ui, p: &Pal, live: Option<&TaskLive>, dot: Color32, idle_w
 pub fn empty_text(g: Group) -> &'static str {
     match g {
         Group::Need => "You\u{2019}re caught up.",
-        Group::Answered => "Nothing in progress.",
+        Group::Answered => "No answered requests.",
         Group::Earlier => "Nothing yet.",
         Group::Verify => "Nothing to check.",
         Group::Running => "No open tasks.",

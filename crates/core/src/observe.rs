@@ -72,6 +72,8 @@ impl Activity {
 pub struct View {
     pub snapshot: Arc<Snapshot>,
     pub activity: Arc<Activity>,
+    /// Completed answers for work not yet accepted; presentation only, never active instructions.
+    pub retained_answers: Result<Vec<ledger::Request>, String>,
     /// MUTHUR's own state is at least as new as this.
     pub at: Instant,
     /// When the shown reading of each project's tasks began.
@@ -705,7 +707,8 @@ fn view(readings: &Readings, fresh: &[String], old: Option<&View>, at: Instant, 
     }
     snapshot.present(&ctx, old.map(|v| &*v.snapshot))?;
     let activity = activity(&ctx, readings, &snapshot.data);
-    Ok(View { snapshot: Arc::new(snapshot), activity: Arc::new(activity), at, read: read.clone() })
+    let retained_answers = ledger::retained_answers(&ctx.home, &snapshot);
+    Ok(View { snapshot: Arc::new(snapshot), activity: Arc::new(activity), retained_answers, at, read: read.clone() })
 }
 
 /// `data`: the status data of the same readings.

@@ -146,6 +146,8 @@ struct App {
     over: HashSet<String>,
     /// What the core was told of each pull request.
     told: HashMap<String, mu_core::channel::Seen>,
+    /// Completed answers for work that has not yet been accepted.
+    retained_answers: Result<Vec<mu_core::ledger::Request>, String>,
     /// The requests that are over, below Answered. None: hidden; Some(None): being read.
     history: Option<Option<Result<Vec<mu_core::ledger::Request>, String>>>,
     /// The file open in the preview's window, over its task.
@@ -213,7 +215,7 @@ impl App {
             due_errors: HashMap::new(),
             due_confirm: HashSet::new(),
             mu,
-            open: Group::ALL.iter().map(|g| (*g, *g != Group::Answered)).collect(),
+            open: Group::ALL.iter().map(|g| (*g, true)).collect(),
             sel: None,
             sel_row: None,
             preview_at: Instant::now(),
@@ -229,6 +231,7 @@ impl App {
             backlog_view: None,
             over: HashSet::new(),
             told: HashMap::new(),
+            retained_answers: Ok(vec![]),
             history: None,
             reader: None,
             reader_id: 0,
@@ -276,6 +279,7 @@ impl App {
                 refused: Some(&self.errors),
                 answers: Some(&self.answers),
                 due: &self.due,
+                retained_answers: self.retained_answers.as_deref().unwrap_or_default(),
                 history: match &self.history {
                     Some(Some(Ok(l))) => l,
                     _ => &[],
@@ -348,7 +352,12 @@ impl App {
         if g == Group::Answered {
             // pinned to the bottom with its header fixed: the rows scroll
             let out = egui::ScrollArea::vertical().id_salt("answered-rows").auto_shrink([false, true]).show(ui, |ui| {
-                if list.is_empty() {
+                if let Err(e) = &self.retained_answers {
+                    egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
+                        ui.label(RichText::new(format!("Could not read completed answers: {}", sync::clean(e))).size(theme::SMALL).color(p.danger));
+                    });
+                }
+                if list.is_empty() && self.retained_answers.is_ok() {
                     columns::empty(ui, p, g);
                 } else {
                     self.rows(ui, p, list, g, flash, reduced);

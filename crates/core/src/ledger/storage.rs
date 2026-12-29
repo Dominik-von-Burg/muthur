@@ -232,16 +232,28 @@ pub(in crate::ledger) fn departed(home: &Path, id: &str) -> Option<Request> {
 
 /// Every request the history knows, as of its last revision: (when that was written, has it left actions.json, the request).
 fn latest(home: &Path) -> Result<Vec<(String, bool, Request)>, String> {
-    let lines = {
-        let _lock = guard(home)?;
-        lines(home)?
+    latest_matching(home, |_| true)
+}
+
+/// Keep only the revisions of interest to a projection. Stream the log: the sidebar need
+/// not allocate one entry (or even one line buffer) for every historical request.
+fn latest_matching(home: &Path, keep: impl Fn(&Value) -> bool) -> Result<Vec<(String, bool, Request)>, String> {
+    use std::io::{BufRead, BufReader};
+    let _lock = guard(home)?;
+    let path = state_dir(home).join(HISTORY_FILE);
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
     };
     let mut last: HashMap<String, (Value, bool)> = HashMap::new();
-    for v in lines {
+    for line in BufReader::new(file).lines() {
+        let line = line.map_err(|e| format!("{}: {e}", path.display()))?;
+        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
         let Some(id) = v["id"].as_str().map(String::from) else { continue };
         if v["removed"] == true {
             last.entry(id).and_modify(|x| x.1 = true);
-        } else if last.get(&id).is_none_or(|(old, _)| old["revision"].as_u64() <= v["revision"].as_u64()) {
+        } else if keep(&v["body"]) && last.get(&id).is_none_or(|(old, _)| old["revision"].as_u64() <= v["revision"].as_u64()) {
             last.insert(id, (v, false));
         }
     }
@@ -260,6 +272,57 @@ pub fn ended(home: &Path, max: usize) -> Result<Vec<Request>, String> {
     out.sort_by(|a, b| b.0.cmp(&a.0).then(number(&b.1.id).cmp(&number(&a.1.id))));
     out.truncate(max);
     Ok(out.into_iter().map(|(_, r)| r).collect())
+}
+
+/// The completed answers still relevant to open or unaccepted tasks. This is a read-only
+/// projection of the journal, not work for MUTHUR to carry out again. No history limit applies
+/// to these tasks.
+pub(crate) fn retained_answers(home: &Path, snapshot: &crate::snapshot::Snapshot) -> Result<Vec<Request>, String> {
+    let ib = &snapshot.inbox;
+    let mut tasks: HashSet<(&str, &str)> = ib.tasks.iter().map(|t| (t.project.as_str(), t.id.as_str())).collect();
+    tasks.extend(ib.other.iter().flat_map(|(_, list)| list.iter().map(|t| (t.project.as_str(), t.id.as_str()))));
+    tasks.extend(ib.done.iter().map(|d| (d.project.as_str(), d.id.as_str())));
+    // Recurring deliveries have an occurrence reference, and the underlying task remains open
+    // between executions. Only the active or unaccepted occurrences keep their answers visible.
+    let runs: Vec<crate::rec::Run> = snapshot.data["projects"].as_object().into_iter().flatten()
+        .flat_map(|(_, p)| serde_json::from_value::<Vec<crate::rec::Run>>(p["recurring_runs"].clone()).unwrap_or_default())
+        .collect();
+    for run in &runs {
+        tasks.remove(&(run.project.as_str(), run.task.as_str()));
+    }
+    let pending_runs: Vec<_> = runs.iter().filter(|run| {
+        run.finished_at.is_none() || ib.done.iter().any(|d| d.project == run.project && d.id == run.reference())
+    }).collect();
+    if tasks.is_empty() && pending_runs.is_empty() {
+        return Ok(vec![]);
+    }
+    let records = latest_matching(home, |body| {
+        let Some(project) = body["project"].as_str() else { return false };
+        let Some(task) = body["task"].as_str() else { return false };
+        tasks.contains(&(project, task)) || pending_runs.iter().any(|run| run.project == project && run.task == task)
+    })?;
+    Ok(retained_from(records, &tasks, &pending_runs))
+}
+
+fn retained_from(
+    records: Vec<(String, bool, Request)>,
+    tasks: &HashSet<(&str, &str)>,
+    runs: &[&crate::rec::Run],
+) -> Vec<Request> {
+    records.into_iter()
+        .map(|(_, _, r)| r)
+        .filter(|r| {
+            let Some(task) = r.task.as_deref() else { return false };
+            r.to_user() && !r.response.is_empty() && r.state() == State::Resolved
+                && (tasks.contains(&(r.project.as_str(), task))
+                    || runs.iter().any(|run| {
+                        let Ok(answered) = r.recorded_at.parse::<Timestamp>() else { return false };
+                        run.project == r.project && run.task == task
+                            && run.started_at.parse::<Timestamp>().is_ok_and(|start| answered >= start)
+                            && run.finished_at.as_ref().is_none_or(|end| end.parse::<Timestamp>().is_ok_and(|end| answered <= end))
+                    }))
+        })
+        .collect()
 }
 
 /// What the user answered or told MUTHUR at or after `from`, oldest first, whatever became of it: the answers to what was
@@ -301,6 +364,40 @@ pub fn history(home: &Path, id: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_answers_are_only_for_unaccepted_work_and_have_no_history_limit() {
+        let tasks = HashSet::from([("p", "open"), ("p", "verify")]);
+        let answer = |id: usize, task: &str, phase: Phase| Request {
+            id: format!("r{id}"), project: "p".into(), task: Some(task.into()), kind: "decision".into(),
+            response: "User: yes".into(), phase, ..Default::default()
+        };
+        let mut records: Vec<_> = (1..=60).map(|id| (String::new(), true, answer(id, "open", Phase::Done))).collect();
+        records.push((String::new(), true, answer(61, "verify", Phase::Done)));
+        records.push((String::new(), true, answer(62, "accepted", Phase::Done)));
+        records.push((String::new(), false, answer(63, "open", Phase::Open)));
+        records.push((String::new(), true, answer(64, "open", Phase::Withdrawn)));
+        records.push((String::new(), true, Request { project: "other".into(), ..answer(65, "open", Phase::Done) }));
+        let ids: Vec<_> = retained_from(records, &tasks, &[]).into_iter().map(|r| r.id).collect();
+        assert_eq!(ids, (1..=61).map(|id| format!("r{id}")).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn recurring_answers_belong_to_the_unaccepted_occurrence_only() {
+        let run = crate::rec::Run {
+            id: "current".into(), project: "p".into(), task: "duty".into(), date: "2026-12-21".into(), title: "Duty".into(),
+            started_at: "2026-12-21T10:00:00Z".into(), outcome: Some(crate::rec::Outcome::Delivered),
+            message: String::new(), replaces: None, feedback: None, finished_at: Some("2026-12-21T11:00:00Z".into()),
+        };
+        let answer = |id: &str, at: &str| (String::new(), true, Request {
+            id: id.into(), project: "p".into(), task: Some("duty".into()), kind: "decision".into(), response: "User: yes".into(),
+            recorded_at: at.into(), phase: Phase::Done, ..Default::default()
+        });
+        let records = vec![answer("r1", "2026-12-20T10:30:00Z"), answer("r2", "2026-12-21T10:30:00Z"), answer("r3", "2026-12-22T10:30:00Z")];
+        let kept = retained_from(records.clone(), &HashSet::new(), &[&run]);
+        assert_eq!(kept.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["r2"]);
+        assert!(retained_from(records, &HashSet::new(), &[]).is_empty());
+    }
 
     #[test]
     fn of_two_lines_of_one_revision_the_last_counts() {
