@@ -1,3 +1,29 @@
+# Installation and build
+
+## Prerequisites and first start
+
+- Have Git (Git for Windows on Windows), GitHub CLI (`gh`, signed in with `gh auth login`), Beads (`bd`) and one signed-in agent CLI on your `PATH`: Claude Code 2.1.300+ (default), GitHub Copilot CLI 1.0.129+, or OpenAI Codex CLI 0.175.
+- Get the [latest release](https://github.com/Dominik-von-Burg/muthur/releases/latest) or build from source below. Unpack it into its own folder and start `mu-app.exe` on Windows or `mu-app` on Linux. Windows may warn because the binaries are unsigned.
+- Accept the coordinator's folder trust prompt (or review and trust its hooks on Codex). Tell MUTHUR which project folders to use. For Claude Code and Copilot, start the chosen agent once in each project and accept its trust prompt before workers can start.
+- Choose providers under **Integrations** and ask MUTHUR to run its doctor. You can also run `skills/mu/mu.exe doctor` (Linux: `skills/mu/mu doctor`) from the installed `workspace` while MUTHUR is open.
+
+## Building from source
+
+- **Windows:** Install [Rust](https://rustup.rs), select `rustup default stable-x86_64-pc-windows-gnu`, install [w64devkit](https://github.com/skeeto/w64devkit/releases) under `%LOCALAPPDATA%\w64devkit\w64devkit\bin` (on PATH when running Cargo directly), and install [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows). From the repo root run `pwsh -File scripts/package.ps1` (use `-NoBuild` to package an existing build).
+- **Linux (Ubuntu 24.04+ x86_64):** Install Rust and `sudo apt install build-essential git python3`; run `scripts/package.sh` (or `--no-build`). Packages are written under `crates/target/package/` and contain no live user state.
+
+For changes touching platform code, also type-check Linux from `crates/` on Windows (Git Bash), after `rustup target add x86_64-unknown-linux-gnu`:
+
+```sh
+CC_x86_64_unknown_linux_gnu=true AR_x86_64_unknown_linux_gnu=true CARGO_TARGET_DIR=target/linux-check cargo check --target x86_64-unknown-linux-gnu --workspace --all-targets
+```
+
+See [development rules](../AGENTS.md) for the required tests. For a manual test, launch `mu-app` or `mu-testbed serve` with a scratch `MU_HOME` containing `projects.yaml`, then run `mu status` with the same `MU_HOME`. Never use the installed workspace.
+
+## Updates and release notes
+
+Close the app before updating; an archive can be unpacked over the existing installation without replacing settings or state. Read the release notes first.
+
 **Windows**: close the app, then move the files from the zip into your MUTHUR folder and start `mu-app.exe`.
 
 **Linux** (built for Ubuntu 24.04 or newer on x86_64, new and not tested yet): close the app, then unpack `muthur-<commit>-linux-x86_64.tar.gz` into your MUTHUR folder and start `mu-app` from a terminal:
