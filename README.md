@@ -13,6 +13,23 @@ MUTHUR is your AI coordinator across projects. Talk to one agent: it turns your 
 
 ## How it works
 
+```mermaid
+flowchart TD
+    user([You]) <--> ui["Desktop UI"]
+    subgraph app["MUTHUR app"]
+        ui <--> core["Core service<br/>Queue, sessions, requests and approvals"]
+    end
+    ui <-->|Terminal| coordinator["MUTHUR coordinator"]
+    coordinator <-->|mu| core
+    coordinator <-->|Delegates and verifies| workers["Worker sessions"]
+    core -->|Starts and resumes| workers
+    core <-->|Tasks| tasks["Beads / GitHub Issues"]
+    workers -->|Work and merge| projects["Project repositories / GitHub PRs"]
+    ui -.->|Reads PRs| projects
+    user <-->|Answers| channel["Optional request channel"]
+    channel <--> core
+```
+
 - **Tasks:** MUTHUR discovers Beads tasks and GitHub Issues across your projects. It creates tasks in Beads and leaves existing tasks and issues alone until you adopt them. Ready tasks run through a queue with configurable concurrency.
 - **Workers:** Each running task has its own agent session. Workers can be resumed or replaced without losing the task. Closing the app stops work and saves the sessions; nothing runs while it is closed.
 - **Decisions:** Questions, approvals, pull requests and native permission requests appear under **Needs you**. You can also answer in Slack. Native permissions are yours to grant, and approvals apply to the exact action or reviewed version.
