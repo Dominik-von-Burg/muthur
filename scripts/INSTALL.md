@@ -26,7 +26,7 @@ Close the app before updating; an archive can be unpacked over the existing inst
 
 **Windows**: close the app, then move the files from the zip into your MUTHUR folder and start `mu-app.exe`.
 
-**Linux** (built for Ubuntu 24.04 or newer on x86_64, new and not tested yet): close the app, then unpack `muthur-<commit>-linux-x86_64.tar.gz` into your MUTHUR folder and start `mu-app` from a terminal:
+**Linux** (built for Ubuntu 24.04 or newer on x86_64): close the app, then unpack `muthur-<commit>-linux-x86_64.tar.gz` into your MUTHUR folder and start `mu-app` from a terminal:
 
 ```
 mkdir -p ~/muthur

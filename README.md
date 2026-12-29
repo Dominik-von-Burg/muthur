@@ -44,7 +44,7 @@ flowchart TD
 
 ## Get started
 
-Get the [latest release](../../releases/latest) for Windows or Linux (Ubuntu 24.04+ x86_64; real-world Linux use is not yet validated). Unpack it, launch `mu-app` and tell MUTHUR about your projects.
+Get the [latest release](../../releases/latest) for Windows or Linux (Ubuntu 24.04+ x86_64). Unpack it, launch `mu-app` and tell MUTHUR about your projects.
 
 See [installation and build instructions](scripts/INSTALL.md) for prerequisites, first-time trust, provider setup, updates and building from source. Ask MUTHUR to run its doctor if something is not working.
 
