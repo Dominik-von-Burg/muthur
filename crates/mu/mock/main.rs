@@ -480,18 +480,20 @@ fn interactive(d: &Path, args: &[String]) -> R<String> {
         fire(d, &s, "UserPromptSubmit", json!({"prompt": p}));
     }
     if stays {
-        hold(&sid, pos.last().copied().unwrap_or(""));
+        hold(d, &sid, pos.last().copied().unwrap_or(""));
     }
     Ok(format!("mock interactive session {sid}\n"))
 }
 
 /// MU_MOCK_HOLD: stay alive like an interactive Claude Code session (for trying mu-app without tokens): print a
 /// short screen with a prompt line, then echo what is typed until stdin closes.
-fn hold(sid: &str, prompt: &str) {
+fn hold(d: &Path, sid: &str, prompt: &str) {
     use std::io::Read;
     let mut out = std::io::stdout();
     let _ = write!(out, "\u{2733} Claude Code (mu-mock)\r\n  session {sid}\r\n\r\n");
-    if !prompt.is_empty() {
+    if let Ok(demo) = std::fs::read_to_string(d.join("demo-terminal.txt")) {
+        let _ = write!(out, "{}\r\n", demo.trim_end().replace('\n', "\r\n"));
+    } else if !prompt.is_empty() {
         let _ = write!(out, "\u{276f} {prompt}\r\n\r\n\u{25cf} Mock session: nothing runs and no tokens are used.\r\n\r\n");
     }
     let _ = write!(out, "\u{276f} ");
