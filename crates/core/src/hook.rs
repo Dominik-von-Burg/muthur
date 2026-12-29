@@ -339,11 +339,9 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
             }
             if s.role == "worker" {
                 permit::turn_ended(home, &id, *background);
-                crate::observe::look_at(&s.project);
-                crate::watch::worker_stopped(home, &s);
             }
             let out = if s.role == sessions::COORDINATOR { on_stop(home)? } else { None };
-            match out {
+            let s = match out {
                 None => set_state(home, &id, "idle", |s| {
                     s.background = *background;
                     if !background {
@@ -352,7 +350,11 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
                 })?,
                 Some(_) => set_state(home, &id, "busy", |_| {})?,
             };
-            if out.is_none() {
+            // Both observers can read the session as soon as they wake.
+            if s.role == "worker" {
+                crate::observe::look_at(&s.project);
+                crate::watch::worker_stopped(home, &s);
+            } else if out.is_none() {
                 watch_for(cli, home, &s);
             }
             return Ok(out.map(Answer::KeepWorking));
@@ -557,8 +559,13 @@ mod tests {
         };
         assert_eq!(ev("prompt", json!({})), "");
         assert_eq!(sessions::find(&h, full).unwrap().unwrap().state, "busy");
+        assert_eq!(ev("stop", json!({"background_tasks": [{"id": "build"}]})), "");
+        let worker = sessions::find(&h, full).unwrap().unwrap();
+        assert!(worker.state == "idle" && worker.background);
+        ev("prompt", json!({}));
         assert_eq!(ev("stop", json!({})), "", "nothing is known about its project, so it is let go");
-        assert_eq!(sessions::find(&h, full).unwrap().unwrap().state, "idle");
+        let worker = sessions::find(&h, full).unwrap().unwrap();
+        assert!(worker.state == "idle" && !worker.background);
         ev("notification", json!({"notification_type": "permission_prompt", "message": "Allow Bash?"}));
         let s = sessions::find(&h, full).unwrap().unwrap();
         assert_eq!((s.state.as_str(), s.waiting_for.as_str()), ("waiting", "Allow Bash?"));
