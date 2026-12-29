@@ -4,8 +4,8 @@
 //!   new head included), commands of workers that their agent CLI's safety check refused ("Allow once"), and actions that
 //!   failed and need a retry or a check. Never a task that waits to be started: that
 //!   is in the Queue, with the reason when its start failed. Nor a due duty: it shows only in the titlebar's Scheduled.
-//! - Answered: what you decided that MUTHUR is still carrying out (Sending, With MUTHUR, Done), newest first;
-//!   an action leaves when MUTHUR prunes it (its task or PR closed).
+//! - Answered: what you decided (Sending, With MUTHUR, Done), newest first. Completed answers stay until
+//!   their task is accepted, independently of the active action list.
 //! - To verify: closed MUTHUR tasks waiting for your check.
 //! - Running: the other open MUTHUR tasks, with their worker's tokens, and what is being started right now.
 //!
@@ -141,6 +141,8 @@ pub struct Input<'a> {
     /// Responses to items that MUTHUR did not take.
     pub refused: Option<&'a HashMap<String, Refused>>,
     pub due: &'a [DueItem],
+    /// Completed answers for work not yet accepted, from the core's read-only projection.
+    pub retained_answers: &'a [Request],
     /// The requests that are over, newest first, while they show.
     pub history: &'a [Request],
     /// Done keys closed here, hidden until the projection drops them.
@@ -458,7 +460,35 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
             });
         }
     }
-    for r in i.history.iter().filter(|r| !ib.actions.iter().any(|a| a.id == r.id)) {
+    // An accepted delivery disappears immediately, even before the next core view arrives.
+    let just_accepted = |r: &Request| ib.done.iter().any(|d| {
+        i.dismissed.is_some_and(|keys| keys.contains(&d.key)) && d.project == r.project
+            && r.task.as_ref().is_some_and(|task| &d.id == task)
+    });
+    for r in i.retained_answers.iter().filter(|r| !ib.actions.iter().any(|a| a.id == r.id) && !just_accepted(r)) {
+        if b.answered.iter().any(|e| e.key == format!("permit:{}", r.id)) {
+            continue;
+        }
+        b.answered.push(Entry {
+            key: format!("action:{}", r.id),
+            group: Group::Answered,
+            repo: r.project.clone(),
+            source: String::new(),
+            system: None,
+            by: None,
+            reference: if r.is_merge_request() { pr_ref(&r.reference) } else { r.task.clone().unwrap_or_else(|| r.reference.clone()) },
+            tag: stage(r).1.into(),
+            warn: false,
+            title: action_title(r),
+            detail: your_answer(r),
+            what: What::Action(r.clone()),
+        });
+    }
+    let visible: HashSet<_> = b.answered.iter().filter_map(|e| match &e.what {
+        What::Action(r) => Some(r.id.clone()),
+        _ => None,
+    }).collect();
+    for r in i.history.iter().filter(|r| !ib.actions.iter().any(|a| a.id == r.id) && !visible.contains(&r.id)) {
         let answer = answer_text(&r.response);
         b.earlier.push(Entry {
             key: format!("earlier:{}", r.id),
@@ -482,8 +512,13 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
             what: What::Action(r.clone()),
         });
     }
-    // the answers of this window go on top of Answered
-    b.answered.sort_by_key(|e| !matches!(e.what, What::Sending { .. }));
+    // Local sends first, then the live permissions, then all recorded answers newest first,
+    // regardless of whether they still need processing or came from the journal.
+    b.answered.sort_by_key(|e| match &e.what {
+        What::Sending { .. } => (0, std::cmp::Reverse(String::new()), std::cmp::Reverse(0)),
+        What::Action(r) => (2, std::cmp::Reverse(r.recorded_at.clone()), std::cmp::Reverse(r.id.trim_start_matches('r').parse::<u64>().unwrap_or(0))),
+        _ => (1, std::cmp::Reverse(String::new()), std::cmp::Reverse(0)),
+    });
     let waiting = i.waiting.unwrap_or(&empty_set);
     for t in ib.tasks.iter().filter(|t| t.place().is_none() || starts_now(t) || has_worker(t)) {
         let tk = (t.project.clone(), t.id.clone());
@@ -722,6 +757,27 @@ mod tests {
         assert_eq!(b.answered.iter().map(|e| e.tag.as_str()).collect::<Vec<_>>(), ["Done"]);
         let running: Vec<_> = b.running.iter().map(|e| (e.reference.as_str(), e.tag.as_str(), e.detail.as_str(), e.warn)).collect();
         assert_eq!(running, [("p-2", "Open", "Working", false), ("p-4", "In progress", "PR ready", false)]);
+    }
+
+    #[test]
+    fn retained_answers_are_visible_in_order_until_accepted_and_never_twice() {
+        let old = Request { task: Some("p-1".into()), recorded_at: "2026-12-21T09:00:00Z".into(), ..action("r1", Phase::Done) };
+        let processing = Request { task: Some("p-2".into()), recorded_at: "2026-12-21T09:01:00Z".into(), ..action("r2", Phase::Open) };
+        let recent = Request { task: Some("p-2".into()), recorded_at: "2026-12-21T09:02:00Z".into(), ..action("r3", Phase::Done) };
+        let done = DoneItem { id: "p-1".into(), project: "p".into(), title: "Delivered".into(), message: String::new(),
+            closed_at: "2026-12-21T10:00:00Z".into(), key: "p/p-1@2026-12-21T10:00:00Z".into() };
+        let inbox = Inbox { actions: vec![processing.clone()], done: vec![done.clone()], tasks: vec![task("p-2", "")], ..Default::default() };
+        let s = snap(inbox);
+        let retained = [old.clone(), recent.clone(), processing.clone()];
+        let history = [old, recent, processing];
+        let b = build(&s, &Input { retained_answers: &retained, history: &history, ..Default::default() });
+        assert_eq!(b.answered.iter().map(|e| (e.key.as_str(), e.tag.as_str())).collect::<Vec<_>>(),
+            [("action:r3", "Done"), ("action:r2", "With MUTHUR"), ("action:r1", "Done")]);
+        assert!(b.earlier.is_empty());
+        let dismissed = HashSet::from([done.key]);
+        let b = build(&s, &Input { retained_answers: &retained, history: &history, dismissed: Some(&dismissed), ..Default::default() });
+        assert_eq!(b.answered.len(), 2);
+        assert_eq!(b.earlier.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["earlier:r1"]);
     }
 
     #[test]

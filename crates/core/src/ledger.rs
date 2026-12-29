@@ -25,6 +25,7 @@ pub fn now() -> String {
 
 mod storage;
 pub use storage::{answered_since, ended, history, HISTORY_FILE};
+pub(crate) use storage::retained_answers;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Phase {
     /// A card the user has not answered yet.
