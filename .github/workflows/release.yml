@@ -176,13 +176,13 @@ jobs:
         with:
           name: readme-screenshot-mock
           path: screenshot-input
-      - name: Install Linux desktop runtime libraries
+      - name: Install screenshot runtime dependencies
         run: |
-          # scripts/INSTALL.md lists these; the headless runner lacks libxkbcommon-x11.
+          # The packaged app needs the desktop libraries; ImageMagick styles the captured PNG.
           # Use its existing apt index first; refresh only if installation fails.
-          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libegl1 libgl1 || {
+          sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libegl1 libgl1 imagemagick || {
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libegl1 libgl1
+            sudo apt-get install -y --no-install-recommends libxkbcommon-x11-0 libegl1 libgl1 imagemagick
           }
       - name: Capture and style actual Linux window
         run: |
