@@ -116,7 +116,8 @@ fn held(path: &Path) -> Result<Arc<Vec<Session>>, String> {
     store::read(path, |text| {
         let Some(text) = text else { return Ok(vec![]) };
         let v: Value = serde_json::from_str(text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
-        Ok(v["sessions"].as_array().into_iter().flatten().map(Session::from_json).collect())
+        let sessions = v["sessions"].as_array().ok_or_else(|| format!("{}: expected a sessions array", path.display()))?;
+        Ok(sessions.iter().map(Session::from_json).collect())
     })
 }
 
@@ -198,6 +199,16 @@ mod tests {
         assert_eq!(a.len(), 36);
         assert_eq!(&a[14..15], "4");
         assert!("89ab".contains(&a[19..20]));
+    }
+
+    #[test]
+    fn a_missing_or_invalid_sessions_array_is_not_an_empty_registry() {
+        let path = std::env::temp_dir().join(format!("mu-invalid-sessions-{}.json", std::process::id()));
+        for text in ["{}", r#"{"sessions":"damaged"}"#] {
+            std::fs::write(&path, text).unwrap();
+            assert!(held(&path).is_err());
+        }
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

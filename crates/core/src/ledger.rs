@@ -660,35 +660,34 @@ pub(crate) fn sync(ib: &mut Inbox, ctx: &Ctx, fresh: &[&str]) {
 
 // ---- mu.json: coordinator runtime flags ----
 
-/// state/mu.json as an object (missing or unreadable = empty).
-pub fn mu_state(home: &Path) -> Value {
-    let held = crate::store::read(&state_dir(home).join(MU_FILE), |text| {
-        Ok(match serde_json::from_str::<Value>(text.unwrap_or_default()) {
-            Ok(v @ Value::Object(_)) => v,
-            _ => json!({}),
-        })
-    });
-    held.map(|v| Value::clone(&v)).unwrap_or_else(|_| json!({}))
+fn mu_flags(path: &Path) -> Result<std::sync::Arc<Map<String, Value>>, String> {
+    crate::store::read(path, |text| serde_json::from_str(text.unwrap_or("{}")).map_err(|e| format!("{}: {e}", path.display())))
 }
 
-/// Read-modify-write of mu.json under its lock.
+/// Best-effort reads can show empty flags. Updates must preserve unreadable files.
+pub fn mu_state(home: &Path) -> Value {
+    Value::Object(mu_flags(&state_dir(home).join(MU_FILE)).map(|m| (*m).clone()).unwrap_or_default())
+}
+
 pub fn set_mu_state(home: &Path, f: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let dir = state_dir(home);
     let _l = lock(&dir, "mu")?;
-    let old = mu_state(home);
-    let mut v = old.clone();
-    if let Some(m) = v.as_object_mut() {
-        f(m);
-    }
-    // the size of the context changes all the time and shows in the titlebar only
-    let flags = |v: &Value| v.as_object().into_iter().flatten().filter(|(k, _)| !k.starts_with("context_")).map(|(k, v)| (k.clone(), v.clone())).collect::<Vec<_>>();
-    let changed = flags(&old) != flags(&v);
-    let bytes = serde_json::to_string_pretty(&v).unwrap_or_default().into_bytes();
     let path = dir.join(MU_FILE);
-    if changed {
+    let old = mu_flags(&path)?;
+    let mut v = (*old).clone();
+    f(&mut v);
+    if v == *old {
+        return Ok(());
+    }
+    // Only titlebar context updates can wait.
+    fn flags(m: &Map<String, Value>) -> impl Iterator<Item = (&String, &Value)> {
+        m.iter().filter(|(k, _)| !k.starts_with("context_"))
+    }
+    let bytes = serde_json::to_vec_pretty(&v).map_err(|e| e.to_string())?;
+    if flags(&old).ne(flags(&v)) {
         crate::store::save(&path, v, &bytes)?;
         crate::observe::changed();
-    } else if v != old {
+    } else {
         crate::store::later(&path, v, bytes);
     }
     Ok(())
@@ -1284,6 +1283,19 @@ mod tests {
         assert!(e.contains("actions.json is missing") && e.contains("restore"), "{e}");
         assert!(!path.exists());
         assert_eq!(std::fs::read_to_string(state_dir(&h).join(HISTORY_FILE)).unwrap(), log);
+        std::fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
+    fn updates_preserve_damaged_mu_state() {
+        let Some(h) = temp_home("damaged-mu") else { return };
+        let path = state_dir(&h).join(MU_FILE);
+        for text in ["{", "[]", "null"] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(mu_state(&h), json!({}));
+            assert!(set_mu_state(&h, |m| drop(m.insert("rotate".into(), json!("ready")))).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        }
         std::fs::remove_dir_all(&h).ok();
     }
 
