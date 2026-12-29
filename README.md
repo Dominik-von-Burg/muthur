@@ -37,7 +37,7 @@ flowchart TD
 
 ## Integrations
 
-- **Agents:** Claude Code (default), GitHub Copilot CLI or OpenAI Codex CLI. One provider runs all agent sessions. Copilot and Codex have not been tested with real models/accounts yet.
+- **Agents:** Claude Code (default), GitHub Copilot CLI or OpenAI Codex CLI. One provider runs all agent sessions.
 - **Tasks:** Beads and GitHub Issues.
 - **Pull requests:** GitHub.
 - **Notifications and requests:** Slack or Telegram (optional).
