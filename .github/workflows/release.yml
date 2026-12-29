@@ -1,6 +1,6 @@
 # Build MUTHUR on Windows (GNU toolchain, as locally) and on Linux, run the tests and package it (scripts/package.ps1, package.sh).
 # Pull requests: build and test only; the packages are kept as workflow artifacts.
-# Push to master (every merged PR): also publish the zip as GitHub release muthur-<commit>, marked latest. The Linux archive is
+# Push to main (every merged PR): also publish the zip as GitHub release muthur-<commit>, marked latest. The Linux archive is
 # added to that release afterwards, so trouble on Linux never holds up the release for Windows.
 name: Build and test
 
@@ -82,7 +82,7 @@ jobs:
   publish:
     name: Publish Windows release
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -243,7 +243,7 @@ jobs:
   publish-linux:
     name: Publish Linux release
     needs: [publish, linux]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
