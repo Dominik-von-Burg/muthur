@@ -3029,7 +3029,7 @@ fn three_references_cover_workers_requests_and_merges() {
             "mu task wait",
         ],
     );
-    has(&e.text(&["help", "requests"]), &["Give the user enough context to decide", "--file can attach useful material"]);
+    has(&e.text(&["help", "requests"]), &["Give the user sufficient context to decide", "--file can attach useful material"]);
     has(&e.text(&["agent", "--help"]), &["mu help workers"]);
     has(&e.text(&["action", "list", "--help"]), &["A request is done when", "--pending"]);
     has(&e.text(&["action", "--help"]), &["mu help requests", "mu help merges"]);
