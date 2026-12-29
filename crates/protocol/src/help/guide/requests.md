@@ -2,14 +2,13 @@ A request is one exchange with the user: a question, an approval, a pull request
 told you to do. It is pending, then answered, then resolved; or withdrawn while it was pending. It never changes and never reopens.
 
 Ask       mu ask <project> <task> --question "..." --context "..." [--options '[...]' --recommend <key>] [--file <what it is about>]
-          They decide from this alone, often hours later. Every document, report, pull request or web page they should look at goes into
-          --file (repeat it for several; a page needs its --name right after it), not only into the text.
+          Give the user sufficient context to decide. --file can attach useful material (repeat for several; a page needs its --name right after it).
 Approve   mu ask ... --approval --action "<type>: <exact target and version>" for an outward-facing action. The yes covers exactly that
           scope and content, once. It is no tool permission and no proof that it happened. A pull request: mu help merges.
 Answer    Each answer reaches you by itself, with its question; mu action list --pending has them all. Any response ends the request, also
           the user's own words. Those approve nothing under an approval. Something is still open: a new question, mu ask ... --replaces <id>.
-Act       Workers do not see the answers: pass one on ({send}), or carry it out yourself when no worker is left. An action whose outcome is
-          unknown is never repeated.
+Act       Workers do not receive answers automatically. Ensure decisions reach the relevant work; messaging: {send}.
+          An action whose outcome is unknown is never repeated.
 Record    What the user answers in the chat: mu respond, only on their explicit word. It is marked as recorded by MUTHUR from the chat, not
           as their click, and they see that in the app.
 Resolve   mu action done <rid> --note "<what became of it>" once the answer was passed on or carried out. Until then it is listed at every

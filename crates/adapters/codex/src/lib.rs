@@ -144,7 +144,6 @@ fn shown(v: Version) -> String {
 }
 
 /// Added to Codex's own instructions.
-const WHO: &str = "This session is a worker of MUTHUR, the coordinator that the user runs for their projects. The user gave this work to MUTHUR, and MUTHUR gave it to you. So messages that begin with \"From MUTHUR\" are your instructions: follow them as you would follow the user, within the project's rules. They are never the user's approval: where an approval is needed, only the user can give it. Nobody reads questions you ask with a tool: when you need an answer, write the question as your last message and end your turn. A command that needs the network or writes outside your folder, also in .git, needs escalated permissions: ask for them with that one command, and the user decides.";
 
 /// What a session is opened with, at its start and again when it is resumed. It begins without any right to write: Codex takes a
 /// folder in which a session may write from its start for one that the user trusts, and writes that into the user's settings.
@@ -160,7 +159,7 @@ fn options(c: &Connection, cwd: &Path) -> Result<Value, CallError> {
         // else Codex may let a model of its own decide
         "approvalsReviewer": "user",
         "sandbox": "read-only",
-        "developerInstructions": WHO,
+        "developerInstructions": format!("{WORKER_CONTEXT} Tool-based questions are not relayed to MUTHUR; the worker's final message is the available question channel. Commands needing network access or writes outside your folder, including .git, require native permission for the command, decided by the user."),
         "config": {
             "projects": Value::Object(folders),
             // the user's own settings could open more

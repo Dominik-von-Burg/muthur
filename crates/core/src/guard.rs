@@ -12,7 +12,7 @@ pub const DELEGATE: &str = "MUTHUR coordinates and never edits files. Delegate: 
 const NO_READ: &str = "MUTHUR reads in a project only with its read-only file tools, and only what is really inside that project's folder. Anything else goes to its worker (mu help workers).";
 const NO_SECRET: &str = "MUTHUR never reads files that usually hold secrets (.env, keys, credentials). If the question needs it, ask the project's worker.";
 const NO_SEARCH: &str = "A search that prints file content could show secrets from a project: search for file names (not output_mode content), then read or search one file.";
-const NO_SUBAGENT: &str = "MUTHUR only uses subagents on the smallest model to collect coordination data; project work goes to a worker (`mu agent start`).";
+const NO_SUBAGENT: &str = "This provider does not expose native subagents to MUTHUR. Project work goes to a worker (`mu agent start`).";
 const NO_MCP: &str = "MUTHUR never uses connectors to external systems; a worker does that.";
 
 pub struct PolicyCtx<'a> {
@@ -418,7 +418,7 @@ fn coordinator_policy(call: &ToolCall, c: &PolicyCtx) -> Option<String> {
     match call {
         ToolCall::Write(p) => (p.is_empty() || !is_state_write(p, c)).then(|| DELEGATE.into()),
         ToolCall::Connector => Some(NO_MCP.into()),
-        ToolCall::Subagent { small } => (!small).then(|| NO_SUBAGENT.into()),
+        ToolCall::Subagent { available } => (!available).then(|| NO_SUBAGENT.into()),
         ToolCall::Shell(cmd) | ToolCall::Watch(cmd) => cmd.as_ref().map_or(Some(no_bash()), |cmd| bash_policy(cmd, c)),
         ToolCall::PowerShell(cmd) => cmd.as_ref().map_or(Some(no_powershell()), |cmd| powershell_policy(cmd, c)),
         ToolCall::AnyShell { command, cwd } => match command.as_deref().and_then(|cmd| any_shell(cmd, cwd, &c.home)) {
@@ -932,8 +932,12 @@ mod tests {
     fn subagents_mcp_and_the_rest() {
         assert!(!denied("Agent", json!({"model": "haiku", "prompt": "x"})));
         assert!(!denied("Task", json!({"model": "claude-haiku-5-5"})));
-        assert_eq!(pol("Agent", json!({"model": "sonnet"})).as_deref(), Some(NO_SUBAGENT));
-        assert!(denied("Agent", json!({"prompt": "x"})));
+        assert!(!denied("Agent", json!({"model": "sonnet"})));
+        assert!(!denied("Agent", json!({"model": "opus"})));
+        assert!(!denied("Agent", json!({"prompt": "x"})));
+        let unavailable = ToolCall::Subagent { available: false };
+        assert_eq!(super::mu_tool_policy(&unavailable, &ctx(1000)).as_deref(), Some(NO_SUBAGENT));
+        assert!(!unasked(&call("Agent", &json!({"model": "opus"})), Path::new("skills/mu"), &[]));
         assert_eq!(pol("mcp__claude_ai_Atlassian__search", json!({})).as_deref(), Some(NO_MCP));
         for t in ["WebFetch", "WebSearch", "SendMessage", "ListAgents", "TodoWrite", "Skill", "ToolSearch"] {
             assert!(!denied(t, json!({"url": "https://x"})), "{t}");

@@ -51,7 +51,7 @@ attention_labels: []
 #   context_limit: 200000
 
 # Settings of the providers (agent CLIs, task systems, code hosts), only those that differ from the default. Claude Code has:
-#   model              of a worker when MUTHUR did not choose one (it picks the smallest model that will do each task well); else sonnet
+#   model              of a worker when MUTHUR did not choose one; else sonnet
 #   permission_mode    what a new worker may do without asking (--permission-mode); else default, Claude Code's own prompts
 #   coordinator_model, coordinator_effort   model and thinking level of the MUTHUR session itself, from its next start on
 #                      (Integrations in the app); else Claude Code's own default

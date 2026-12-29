@@ -404,7 +404,7 @@ Output includes run_id. A task can have only one unfinished execution. Never sta
     (
         "recurring complete <project> <task-id> --run ID --outcome delivered|no_work_needed --message T",
         "finish an authorized execution explicitly, leaving the task open",
-        "Register the execution's files with deliverable add --run ID before completing it. Delivered results require user acceptance; no_work_needed does not.
+        "If registering files for an execution, use deliverable add --run ID before completing it. Delivered results require user acceptance; no_work_needed does not.
 A retry of the same outcome and message can finish a partially recorded completion. A task closed externally is never reopened.
 Use --outcome cancelled only after stopping the worker and cancelling any queued start to resolve an abandoned execution.",
     ),
@@ -539,7 +539,7 @@ flags:
   --description D   what to do and what a worker needs to know
   --acceptance A    how to tell it is done
   --parent ID       make it a child of an existing task
-  --model M         the worker model for this task (haiku, sonnet, opus, fable or a full id): pick the smallest one that will do it well.
+  --model M         the worker model chosen for this task (haiku, sonnet, opus, fable or a full id).
                     Stored as task metadata `model`; mu agent start and the app's Start button use it.
   --hold            on hold: it does not start by itself (the user said later, or not yet)
   --start           do not queue: create it and start a worker now (mu agent start); the start error, if any, is in start_error

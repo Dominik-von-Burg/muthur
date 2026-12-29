@@ -9,7 +9,7 @@ mod texts;
 
 pub(crate) type Cmd = (&'static str, &'static str, &'static str);
 
-const INTRO: &str = "mu: coordination across the user's projects. Only the coordinator (the MUTHUR session) runs it, from the MUTHUR workspace; workers only run what their start prompt names: mu deliverable add, and mu issue for a task that is an issue of a repository.
+const INTRO: &str = "mu: coordination across the user's projects. Only the coordinator (the MUTHUR session) runs it, from the MUTHUR workspace; workers also have access to mu deliverable add when useful, and mu issue for a task that is an issue of a repository.
 
 It works while the MUTHUR app is open; without it only this help does.
 
@@ -79,7 +79,7 @@ mu.agent_provider. The user changes it in the app (Integrations), where the work
     (
         "action",
         "An approval allows one exact action; it is not proof that it happened. To ask for a PR approval, a review-ready task that names the PR or
-mu action request merge <owner/repo>#<n> is enough: the app fetches the review itself, so report no PR data or diff for it.
+mu action request merge <owner/repo>#<n> is enough: the app fetches the review itself, so no separate PR data or diff is required.
 Acting on an answer or approval and what ends it: mu help requests, for a PR mu help merges.",
     ),
     (
@@ -99,7 +99,7 @@ Broken tooling or a wrong instruction is no learning: mu help workflow-issues.",
     (
         "recurring",
         "Nothing starts a duty by itself. When one is due the app shows it in Scheduled, in its titlebar, and the user starts or skips it; do either only on their word.
-How to do it is in the duty's description and its method file in the project. The ordinary task remains open between executions. Workers report an explicit outcome with mu recurring complete.",
+How to do it is in the duty's description and its method file in the project. The ordinary task remains open between executions. Each execution has an explicit recorded outcome (mu recurring complete).",
     ),
     (
         "issue",

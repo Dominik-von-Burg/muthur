@@ -105,7 +105,7 @@ impl Run {
         }
     }
     pub fn prompt(&self) -> String {
-        let mut prompt = format!("Recurring execution {} due {}. Work on the existing task, not a child; never close it. Register this execution's files with mu.exe deliverable add {} {} --run {} <path or URL> --name <name>. At the end run mu.exe recurring complete {} {} --run {} --outcome delivered|no_work_needed --message <result> (choose one outcome).", self.id, self.date, self.project, self.task, self.id, self.project, self.task, self.id);
+        let mut prompt = format!("Recurring execution {} due {}. The task stays open between executions. The outcome of this execution is delivered or no_work_needed.", self.id, self.date);
         if let Some(feedback) = &self.feedback {
             prompt.push_str(&format!(" User sent the previous result back: {feedback}"));
         }

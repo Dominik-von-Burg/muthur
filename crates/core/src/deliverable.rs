@@ -57,7 +57,7 @@ pub struct Deliverable {
 /// How the note about a deliverable goes on after its time.
 pub const NOTE: &str = "deliverable: ";
 
-/// `<mu.exe> deliverable add`: the one command every worker gets from MUTHUR and runs without a permission prompt.
+/// `<mu.exe> deliverable add`: an optional worker capability, available without a permission prompt.
 pub fn command() -> String {
     status::mu_command("deliverable add")
 }
