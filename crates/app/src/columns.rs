@@ -85,7 +85,11 @@ pub enum Third<'a> {
 pub fn row(ui: &mut Ui, p: &Pal, e: &Entry, selected: bool, flash: f32, third: Third) -> Response {
     let width = ui.available_width();
     let bg = ui.painter().add(Shape::Noop);
-    let inner = egui::Frame::new().inner_margin(egui::Margin::symmetric(ROW_PAD as i8, 11)).show(ui, |ui| {
+    // Even equally sized meta lines have asymmetric visible ink: their line boxes
+    // leave space for ascenders and descenders. Compensate optically inside the
+    // highlight, without changing its total height or the spacing between rows.
+    // Two points is half the ~3 px imbalance measured on the default font.
+    let inner = egui::Frame::new().inner_margin(egui::Margin { left: ROW_PAD as i8, right: ROW_PAD as i8, top: 9, bottom: 13 }).show(ui, |ui| {
         ui.set_width(width - 2.0 * ROW_PAD);
         ui.spacing_mut().item_spacing.y = 2.0;
         // Use a text-height line here as on the third line. A plain horizontal reserves
