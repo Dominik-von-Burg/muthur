@@ -32,7 +32,7 @@ flowchart TD
 
 - **Tasks:** MUTHUR discovers Beads tasks and GitHub Issues across your projects. It creates tasks in Beads and leaves existing tasks and issues alone until you adopt them. Ready tasks run through a queue with configurable concurrency.
 - **Workers:** Each running task has its own agent session. Workers can be resumed or replaced without losing the task. Closing the app stops work and saves the sessions; nothing runs while it is closed.
-- **Decisions:** Questions, approvals, pull requests and native permission requests appear under **Needs you**. You can also answer in Slack. Native permissions are yours to grant, and approvals apply to the exact action or reviewed version.
+- **Decisions:** Questions, approvals, pull requests and native permission requests appear under **Needs you**. You can also answer in Slack or Telegram. Native permissions are yours to grant, and approvals apply to the exact action or reviewed version.
 - **Results:** MUTHUR verifies the worker's outcome; you accept it or send it back. Recurring duties appear under **Scheduled** for you to start or skip.
 
 ## Integrations
@@ -40,7 +40,7 @@ flowchart TD
 - **Agents:** Claude Code (default), GitHub Copilot CLI or OpenAI Codex CLI. One provider runs all agent sessions. Copilot and Codex have not been tested with real models/accounts yet.
 - **Tasks:** Beads and GitHub Issues.
 - **Pull requests:** GitHub.
-- **Notifications and requests:** Slack (optional).
+- **Notifications and requests:** Slack or Telegram (optional).
 
 ## Get started
 
