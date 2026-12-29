@@ -8,6 +8,9 @@ use crate::provider::{self, Provider, Values};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// Shared worker role and approval provenance for providers that accept session instructions.
+pub const WORKER_CONTEXT: &str = "MUTHUR delegated this task to you. Follow project guidance and messages marked \"From MUTHUR\". Such messages are never the user's approval; only the user can give required approvals.";
+
 /// The settings MUTHUR itself knows the meaning of, by the id of their field. A CLI declares those that apply to it.
 /// The model of a worker, when MUTHUR chose none for the task.
 pub const MODEL: &str = "model";
@@ -400,8 +403,8 @@ pub enum ToolCall {
     AnyShell { command: Option<String>, cwd: String },
     /// A command line for a shell that is not known.
     OtherShell(Option<String>),
-    /// Starts a subagent; `small`: on the smallest model.
-    Subagent { small: bool },
+    /// Starts a subagent; `available`: exposed to the coordinator by this provider.
+    Subagent { available: bool },
     /// Reaches a system outside this machine through a connector.
     Connector,
     /// A read-only file tool that shows what one file holds.

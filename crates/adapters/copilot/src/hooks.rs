@@ -96,7 +96,7 @@ fn tool_call(tool: &str, args: &Value) -> ToolCall {
         "view" => ToolCall::ReadFile(text("path")),
         "grep" => ToolCall::Search { path: text("path"), content: args["output_mode"] == "content" },
         "glob" => ToolCall::ListFiles,
-        "task" => ToolCall::Subagent { small: false },
+        "task" => ToolCall::Subagent { available: false },
         _ if !args["command"].is_null() => ToolCall::OtherShell(command()),
         _ => ToolCall::Other(["path", "cwd"].iter().filter_map(|k| args[*k].as_str()).filter(|s| !s.is_empty()).map(String::from).collect()),
     }

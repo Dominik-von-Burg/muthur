@@ -12,7 +12,7 @@ pub const DELEGATE: &str = "MUTHUR coordinates and never edits files. Delegate: 
 const NO_READ: &str = "MUTHUR reads in a project only with its read-only file tools, and only what is really inside that project's folder. Anything else goes to its worker (mu help workers).";
 const NO_SECRET: &str = "MUTHUR never reads files that usually hold secrets (.env, keys, credentials). If the question needs it, ask the project's worker.";
 const NO_SEARCH: &str = "A search that prints file content could show secrets from a project: search for file names (not output_mode content), then read or search one file.";
-const NO_SUBAGENT: &str = "MUTHUR only uses subagents on the smallest model to collect coordination data; project work goes to a worker (`mu agent start`).";
+const NO_SUBAGENT: &str = "This provider does not expose native subagents to MUTHUR. Project work goes to a worker (`mu agent start`).";
 const NO_MCP: &str = "MUTHUR never uses connectors to external systems; a worker does that.";
 
 pub struct PolicyCtx<'a> {
@@ -205,7 +205,7 @@ fn no_any_shell() -> String {
 }
 
 fn no_bash() -> String {
-    format!("Use MUTHUR coordinator commands, {}, read-only {} or read-only git; editing, building and committing go to a worker (`mu agent start`). Follow project rules for merges; use the reviewed merge_command when approval is required.", task_programs(), host_programs())
+    format!("Use MUTHUR coordinator commands, {}, read-only {} or read-only git; editing, building, committing and merging go to a worker (`mu agent start`).", task_programs(), host_programs())
 }
 
 fn no_issue(host: &dyn CodeHost) -> String {
@@ -254,7 +254,7 @@ fn bash_cmd_policy(t: &[String], c: &PolicyCtx) -> Option<String> {
     if let Some((host, command)) = host_command(t) {
         return match command {
             HostCommand::Read => None,
-            HostCommand::Merge => None, // project instructions and native permissions decide
+            HostCommand::Merge => Some("Delegate the merge to a worker. Pass along the reviewed pull request and the user’s decision.".into()),
             HostCommand::Issue(repo) => {
                 let ok = repo.zip(c.mu_repo.as_deref()).is_some_and(|(r, mine)| pr::qualify(host, &r).eq_ignore_ascii_case(mine));
                 (!ok).then(|| no_issue(host))
@@ -287,7 +287,7 @@ fn bash_cmd_policy(t: &[String], c: &PolicyCtx) -> Option<String> {
     }
 }
 
-/// Bash allowlist: every segment must be mu.exe (any path form), read-only code host commands (plus a native merge and workflow
+/// Bash allowlist: every segment must be mu.exe (any path form), read-only code host commands (plus workflow
 /// issues on MUTHUR's repo), read-only git, what the task system lets the coordinator run (`TaskSystem::coordinator_may`), cat/head/tail of files under state/, or a plain echo.
 fn bash_policy(cmd: &str, c: &PolicyCtx) -> Option<String> {
     segments(cmd).iter().find_map(|seg| bash_cmd_policy(&tokens(seg), c))
@@ -297,12 +297,16 @@ fn bash_policy(cmd: &str, c: &PolicyCtx) -> Option<String> {
 /// `cat`, `echo` and the like are PowerShell's own commands there.
 fn powershell_policy(cmd: &str, c: &PolicyCtx) -> Option<String> {
     let Some(t) = powershell::command(cmd) else { return Some(no_powershell()) };
+    plain_shell_policy(&t, c, no_powershell)
+}
+
+fn plain_shell_policy(t: &[String], c: &PolicyCtx, unsupported: fn() -> String) -> Option<String> {
     let b = base_name(&t[0]);
     let known = b == "git" || adapters::host_of_program(&b).is_some() || adapters::task_system_of_program(&b).is_some();
     if is_mu_cmd(&t[0]) || known && !t.iter().any(|w| w.contains(powershell::CMD_READS)) {
-        bash_cmd_policy(&t, c)
+        bash_cmd_policy(t, c)
     } else {
-        Some(no_powershell())
+        Some(unsupported())
     }
 }
 
@@ -407,15 +411,18 @@ pub fn mu_tool_policy(call: &ToolCall, c: &PolicyCtx) -> Option<String> {
             k(c.hard_limit)
         ));
     }
+    coordinator_policy(call, c)
+}
+
+fn coordinator_policy(call: &ToolCall, c: &PolicyCtx) -> Option<String> {
     match call {
         ToolCall::Write(p) => (p.is_empty() || !is_state_write(p, c)).then(|| DELEGATE.into()),
         ToolCall::Connector => Some(NO_MCP.into()),
-        ToolCall::Subagent { small } => (!small).then(|| NO_SUBAGENT.into()),
+        ToolCall::Subagent { available } => (!available).then(|| NO_SUBAGENT.into()),
         ToolCall::Shell(cmd) | ToolCall::Watch(cmd) => cmd.as_ref().map_or(Some(no_bash()), |cmd| bash_policy(cmd, c)),
         ToolCall::PowerShell(cmd) => cmd.as_ref().map_or(Some(no_powershell()), |cmd| powershell_policy(cmd, c)),
-        ToolCall::AnyShell { command, cwd } => match command.as_deref().filter(|cmd| any_shell(cmd, cwd, &c.home).is_some()) {
-            // what is left are the programs that PowerShell may run
-            Some(cmd) => powershell_policy(cmd, c).map(|why| if why == no_powershell() { no_any_shell() } else { why }),
+        ToolCall::AnyShell { command, cwd } => match command.as_deref().and_then(|cmd| any_shell(cmd, cwd, &c.home)) {
+            Some(words) => plain_shell_policy(&words, c, no_any_shell),
             None => Some(no_any_shell()),
         },
         // every other shell bypasses the allowlist
@@ -460,10 +467,10 @@ mod tests {
         }
     }
     #[test]
-    fn merge_does_not_depend_on_an_approval_record() {
+    fn coordinator_delegates_merges() {
         for tool in ["Bash", "PowerShell"] {
             let c = call(tool, &json!({"command": "gh pr merge 7 -R acme/alpha --merge"}));
-            assert_eq!(super::mu_tool_policy(&c, &ctx(1000)), None);
+            assert!(super::mu_tool_policy(&c, &ctx(1000)).unwrap().contains("Delegate the merge"));
             assert!(!unasked(&c, Path::new("skills/mu"), &["gh pr view"]));
             assert!(super::mu_tool_policy(&c, &ctx(250_000)).is_some());
         }
@@ -646,7 +653,6 @@ mod tests {
             "gh pr view 3 -R x/y".into(),
             "bd -C C:/work/demo_app list --json".into(),
             "git -C C:/work/demo_app diff".into(),
-            format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {}", "a".repeat(40)),
         ] {
             assert_eq!(said(&cmd), None, "{cmd}");
         }
@@ -724,10 +730,11 @@ mod tests {
         }
         std::fs::create_dir_all(home.join("skills/mu")).unwrap();
         assert_eq!(said(&format!("{mu} status")), None, "the folder itself is no program");
-        // a yes without the user only for ordinary coordination commands, never for a merge
+        // A merge belongs to the worker, even when the command names a reviewed head.
         let dir = home.join("skills/mu");
         assert!(unasked(&run(&format!("{mu} status"), &home), &dir, &[]) && unasked(&run("bd list", &home), &dir, &["bd"]) && !unasked(&run("gh pr view 3", &home), &dir, &["bd"]));
         let merge = format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {}", "a".repeat(40));
+        assert!(said(&merge).unwrap().contains("Delegate the merge"));
         assert!(!unasked(&run(&merge, &home), &dir, &["bd", "gh pr view"]));
         // the hard limit leaves mu.exe only
         let full = PolicyCtx { tokens: 210_000, ..c };
@@ -925,8 +932,12 @@ mod tests {
     fn subagents_mcp_and_the_rest() {
         assert!(!denied("Agent", json!({"model": "haiku", "prompt": "x"})));
         assert!(!denied("Task", json!({"model": "claude-haiku-5-5"})));
-        assert_eq!(pol("Agent", json!({"model": "sonnet"})).as_deref(), Some(NO_SUBAGENT));
-        assert!(denied("Agent", json!({"prompt": "x"})));
+        assert!(!denied("Agent", json!({"model": "sonnet"})));
+        assert!(!denied("Agent", json!({"model": "opus"})));
+        assert!(!denied("Agent", json!({"prompt": "x"})));
+        let unavailable = ToolCall::Subagent { available: false };
+        assert_eq!(super::mu_tool_policy(&unavailable, &ctx(1000)).as_deref(), Some(NO_SUBAGENT));
+        assert!(!unasked(&call("Agent", &json!({"model": "opus"})), Path::new("skills/mu"), &[]));
         assert_eq!(pol("mcp__claude_ai_Atlassian__search", json!({})).as_deref(), Some(NO_MCP));
         for t in ["WebFetch", "WebSearch", "SendMessage", "ListAgents", "TodoWrite", "Skill", "ToolSearch"] {
             assert!(!denied(t, json!({"url": "https://x"})), "{t}");

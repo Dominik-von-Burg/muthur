@@ -404,7 +404,7 @@ Output includes run_id. A task can have only one unfinished execution. Never sta
     (
         "recurring complete <project> <task-id> --run ID --outcome delivered|no_work_needed --message T",
         "finish an authorized execution explicitly, leaving the task open",
-        "Register the execution's files with deliverable add --run ID before completing it. Delivered results require user acceptance; no_work_needed does not.
+        "If registering files for an execution, use deliverable add --run ID before completing it. Delivered results require user acceptance; no_work_needed does not.
 A retry of the same outcome and message can finish a partially recorded completion. A task closed externally is never reopened.
 Use --outcome cancelled only after stopping the worker and cancelling any queued start to resolve an abandoned execution.",
     ),
@@ -507,7 +507,7 @@ which also writes the usage snapshot). Stop rules:
   pretool (workers: never denied. A shell command the user allowed once in the app, exactly as it was refused, same session, within 30 minutes, is answered with
     allow and the allowance is used up. Workflow approvals (including merge approvals) never grant tool permission. Everything else is left to the
     agent CLI's permission rules; MUTHUR:) denies project work, and says why and what to do instead: MUTHUR writes only under state/ (never mu.exe's own files there), reads in a project
-    only existing files that hold no secrets, and runs only mu.exe, its task system, read-only git and gh, workflow issues on mu_repo, and native merge commands subject to the CLI's permissions. At mu.context_hard_limit (default 300000, at most 90% of the model's window) it denies
+    only existing files that hold no secrets, and runs only mu.exe, its task system, read-only git and gh, and workflow issues on mu_repo. It delegates merges to workers. At mu.context_hard_limit (default 300000, at most 90% of the model's window) it denies
     everything except writing state/handoff.md and mu.exe commands, and requests the renewal (a failed request is logged; the deny stands).
 WRITES state/sessions.json, state/mu.json, state/actions.json (+ actions.jsonl), state/hook.log (errors only, capped at 64 KiB).
 output: nothing, {decision: block, reason}, or for pretool {hookSpecificOutput: {permissionDecision: deny|allow, ...}}. Always exit 0 for a known event, except after-turn when it wakes the session and pretool --mu while MUTHUR does not answer (exit 2).
@@ -539,7 +539,7 @@ flags:
   --description D   what to do and what a worker needs to know
   --acceptance A    how to tell it is done
   --parent ID       make it a child of an existing task
-  --model M         the worker model for this task (haiku, sonnet, opus, fable or a full id): pick the smallest one that will do it well.
+  --model M         the worker model chosen for this task (haiku, sonnet, opus, fable or a full id).
                     Stored as task metadata `model`; mu agent start and the app's Start button use it.
   --hold            on hold: it does not start by itself (the user said later, or not yet)
   --start           do not queue: create it and start a worker now (mu agent start); the start error, if any, is in start_error

@@ -124,7 +124,7 @@ pub fn tool_call(tool: &str, input: &Value) -> ToolCall {
     match tool {
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolCall::Write(input["file_path"].as_str().or(input["notebook_path"].as_str()).unwrap_or("").into()),
         t if t.starts_with("mcp__") => ToolCall::Connector,
-        "Agent" | "Task" => ToolCall::Subagent { small: input["model"].as_str().is_some_and(|m| m.to_ascii_lowercase().contains("haiku")) },
+        "Agent" | "Task" => ToolCall::Subagent { available: true },
         "Bash" => ToolCall::Shell(command()),
         // Monitor runs a shell command too
         "Monitor" => ToolCall::Watch(command()),

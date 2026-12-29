@@ -559,8 +559,8 @@ impl Env {
     }
 
     /// Native merge after the provider permits it: MUTHUR makes no permission decision.
-    fn session_merge(&self, command: &str) -> Out {
-        assert_eq!(self.pretool(command), "", "{command}");
+    fn worker_merge(&self, sid: &str, command: &str) -> Out {
+        assert_eq!(self.pretool_for(sid, command), "", "{command}");
         let words: Vec<&str> = command.split_whitespace().skip(1).collect();
         self.gh(&words)
     }
@@ -2407,27 +2407,28 @@ fn a_merge_approval_is_guidance_not_a_native_permission() {
     let task = e.new_task("Add the KPI page");
     add_pr(&e, "acme/alpha", 7, SHA_A);
     let (spec, tref) = ("acme/alpha#7", format!("alpha:{task}"));
+    let sid = e.seed_worker(&task, json!({"state":"working","status":"busy"}), "busy", OLD);
     let merge = |sha: &str| format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {sha}");
     let cmd = merge(SHA_A);
-    assert_eq!(e.pretool(&cmd), "", "the CLI decides even before a workflow approval");
+    assert_eq!(e.pretool(&cmd), "deny", "the coordinator delegates before approval");
     let id = e.approve_merge(spec, SHA_A, Some(&tref))["id"].as_str().unwrap().to_string();
     let a = action(&e, &id);
     assert_eq!(a["merge_command"], cmd, "{a}");
     assert!(e.issue(&task)["notes"].as_str().unwrap().contains(&format!("APPROVED {spec} head {SHA_A} by the user (recorded by MUTHUR from the chat)")));
-    assert_eq!(e.pretool(&cmd), "", "approval is not a native permission");
+    assert_eq!(e.pretool(&cmd), "deny", "approval does not change the coordinator role");
     // GitHub itself still rejects a head that no longer matches.
     set_head(&e, "acme/alpha", 7, SHA_B);
-    assert_ne!(e.session_merge(&cmd).code, 0);
-    assert_eq!(e.pretool(&merge(SHA_B)), "");
+    assert_ne!(e.worker_merge(&sid, &cmd).code, 0);
+    assert_eq!(e.pretool(&merge(SHA_B)), "deny");
     let second = e.approve_merge(spec, SHA_B, Some(&tref))["id"].as_str().unwrap().to_string();
     assert_eq!(action(&e, &second)["replaces"], id.as_str());
     let old = action(&e, &id);
     assert!(old["phase"] == "done" && old["sha"] == SHA_A && old["response"] == a["response"], "{old}");
     assert!(old["merge_command"].is_null());
-    assert_eq!(e.session_merge(&merge(SHA_B)).code, 0);
+    assert_eq!(e.worker_merge(&sid, &merge(SHA_B)).code, 0);
     assert_eq!(e.ok(&["action", "done", &second])["phase"], "done");
     assert!(e.ok(&["action", "history", &second]).as_array().unwrap().last().unwrap()["action"]["merge_command"].is_null());
-    assert_eq!(e.pretool(&merge(SHA_B)), "");
+    assert_eq!(e.pretool(&merge(SHA_B)), "deny");
     assert!(e.gh_calls_but_finding().is_empty());
 }
 
@@ -2445,7 +2446,7 @@ fn the_worker_of_the_task_merges_under_the_users_approval() {
     for c in [cmd.clone(), format!("cd x && {cmd}"), format!("{cmd} --admin"), "gh pr merge 7 --merge".to_string()] {
         assert_eq!(e.pretool_for(&sid, &c), "", "{c}");
     }
-    assert_eq!(e.pretool(&cmd), "", "native permissions decide");
+    assert_eq!(e.pretool(&cmd), "deny", "the coordinator delegates the merge");
     assert_eq!(e.pretool_for(&sid, "git rebase main"), "");
     let id = e.approve_merge("acme/alpha#7", SHA_A, Some(&format!("alpha:{task}")))["id"].as_str().unwrap().to_string();
     assert_eq!(e.pretool_for(&wrong, &cmd), "", "no worker receives a native permission from workflow approval");
@@ -2465,7 +2466,7 @@ fn the_worker_of_the_task_merges_under_the_users_approval() {
 }
 
 /// MUTHUR's own repo follows its project rule: no approval is recorded for it. A worker's merge is left to the agent CLI's
-/// own check, as is the coordinator's.
+/// own check. The coordinator delegates any merge.
 #[test]
 fn project_rules_are_independent_of_native_merge_permissions() {
     let e = Env::new("ownrepo");
@@ -2480,14 +2481,14 @@ fn project_rules_are_independent_of_native_merge_permissions() {
     let o = e.mu(&["respond", spec, "--approve", "--sha", SHA_A, "--standing"]);
     assert!(o.code == 2 && o.stderr.contains("--standing"), "{}", o.stderr);
     assert!(actions(&e, "approval").iter().all(|a| a["phase"] == "awaiting"));
-    assert_eq!(e.pretool(&cmd), "");
+    assert_eq!(e.pretool(&cmd), "deny");
     assert_eq!(e.pretool_for(&sid, &cmd), "", "the worker: the agent CLI decides");
 
     e.approve_merge(spec, SHA_A, Some(&tref));
-    assert_eq!(e.pretool(&cmd), "");
+    assert_eq!(e.pretool(&cmd), "deny");
     assert_eq!(e.pretool_for(&sid, &cmd), "");
     let help = e.text(&["help", "merges"]);
-    for part in ["follows its project rule", "the user's to decide, not to retry or reword", "mu action request merge"] {
+    for part in ["follows its project rule", "the user's to decide, not to retry or reword", "mu action request merge", "Create a task if none exists"] {
         assert!(help.contains(part), "{part}: {help}");
     }
 }
@@ -2513,10 +2514,10 @@ fn a_merge_request_ends_with_its_pull_request_and_an_unused_approval_is_cleared(
     add_pr(&e, "acme/alpha", 10, SHA_A);
     let cmd = format!("gh pr merge 10 -R acme/alpha --squash --match-head-commit {SHA_A}");
     let id = e.approve_merge("acme/alpha#10", SHA_A, Some(&tref))["id"].as_str().unwrap().to_string();
-    assert_eq!((listed(&e), e.pretool(&cmd)), (vec![id.clone()], "".to_string()));
+    assert_eq!((listed(&e), e.pretool(&cmd)), (vec![id.clone()], "deny".to_string()));
     assert_eq!(desktop(&e, json!({"Clear": [id, action(&e, &id)["revision"]]})).code, 0);
     assert!(listed(&e).is_empty());
-    assert_eq!(e.pretool(&cmd), "");
+    assert_eq!(e.pretool(&cmd), "deny");
     assert!(merges(&e).is_empty() && e.gh_calls_but_finding().is_empty());
 }
 
@@ -2539,6 +2540,7 @@ fn a_refused_merge_stays_usable_at_the_approved_head() {
     e.mu_session();
     let task = e.new_task("Add the KPI page");
     add_pr(&e, "acme/alpha", 7, SHA_A);
+    let sid = e.seed_worker(&task, json!({"state":"working","status":"busy"}), "busy", OLD);
     let cmd = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
     // a ruleset requires the checks, which are still running
     set_pr(&e, "acme/alpha", 7, |p| {
@@ -2546,13 +2548,13 @@ fn a_refused_merge_stays_usable_at_the_approved_head() {
         p["statusCheckRollup"] = json!([{"name": "checks", "status": "IN_PROGRESS", "conclusion": ""}]);
     });
     let id = e.approve_merge("acme/alpha#7", SHA_A, Some(&format!("alpha:{task}")))["id"].as_str().unwrap().to_string();
-    assert_ne!(e.session_merge(&cmd).code, 0, "GitHub refuses while required checks run");
+    assert_ne!(e.worker_merge(&sid, &cmd).code, 0, "GitHub refuses while required checks run");
     assert_eq!((action(&e, &id)["phase"].as_str(), listed(&e)), (Some("open"), vec![id.clone()]));
     set_pr(&e, "acme/alpha", 7, |p| {
         p["mergeStateStatus"] = json!("CLEAN");
         p["statusCheckRollup"] = json!([{"name": "checks", "status": "COMPLETED", "conclusion": "SUCCESS"}]);
     });
-    assert_eq!(e.session_merge(&cmd).code, 0, "the checks passed: the same approval merges at the same head");
+    assert_eq!(e.worker_merge(&sid, &cmd).code, 0, "the checks passed: the same approval merges at the same head");
     assert!(merges(&e).iter().all(|a| !a.contains(&"--admin".to_string()) && !a.contains(&"--auto".to_string())));
 }
 
@@ -3027,7 +3029,7 @@ fn three_references_cover_workers_requests_and_merges() {
             "mu task wait",
         ],
     );
-    has(&e.text(&["help", "requests"]), &["they should look at goes into\n          --file"]);
+    has(&e.text(&["help", "requests"]), &["Give the user enough context to decide", "--file can attach useful material"]);
     has(&e.text(&["agent", "--help"]), &["mu help workers"]);
     has(&e.text(&["action", "list", "--help"]), &["A request is done when", "--pending"]);
     has(&e.text(&["action", "--help"]), &["mu help requests", "mu help merges"]);
@@ -3168,8 +3170,8 @@ fn desktop_lists_and_mutates_tasks_without_an_opus_turn() {
     assert!(e.pipe(&["desktop"], "\"Snapshot\"").stderr.contains("unknown command"));
     e.mu_session();
     let merge = format!("gh pr merge 9 -R acme/muthur --merge --match-head-commit {SHA_B}");
-    assert_eq!(e.pretool(&merge), "");
-    assert_eq!(e.pretool(&merge.replace(SHA_B, SHA_A)), "", "native permissions are independent of the reviewed head");
+    assert_eq!(e.pretool(&merge), "deny");
+    assert_eq!(e.pretool(&merge.replace(SHA_B, SHA_A)), "deny", "the coordinator delegates regardless of the reviewed head");
 }
 
 // ---- two agent CLIs and two code hosts side by side (mu-testbed) ----
@@ -3882,7 +3884,7 @@ fn two_code_hosts_never_share_an_approval() {
     add_pr(&e, "acme/alpha", 7, SHA_A);
     let land = format!("fg land beta 7 squash --if-tip {SHA_A}");
     let gh = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
-    assert_eq!((e.pretool(&land).as_str(), e.pretool(&gh).as_str()), ("", ""));
+    assert_eq!((e.pretool(&land).as_str(), e.pretool(&gh).as_str()), ("deny", "deny"));
     let req = e.ok(&["action", "request", "merge", "forge:beta#7", "--task", &format!("beta:{b}")]);
     let id = req["id"].as_str().unwrap().to_string();
     e.ok(&["respond", "forge:beta#7", "--approve", "--sha", SHA_A]);
@@ -3890,7 +3892,7 @@ fn two_code_hosts_never_share_an_approval() {
     assert_eq!(shown["merge_command"], land, "{shown}");
     assert_eq!(shown["ref"], "forge:beta#7");
     for c in [&land, &gh] {
-        assert_eq!(e.pretool(c), "");
+        assert_eq!(e.pretool(c), "deny");
         assert_eq!(asks(c), "");
     }
     e.ok(&["action", "done", &id]);
@@ -4435,7 +4437,7 @@ fn an_old_yes_does_not_count_after_closing() {
     e.text(&["startup"]);
     assert_eq!(e.ok(&["agent", "start", "alpha", &task])["session_id"], sid.as_str());
     let resume = e.calls("claude").into_iter().rev().find(|a| a.contains(&"--resume".to_string())).unwrap();
-    assert!(resume.last().unwrap().contains("because MUTHUR was closed") && resume.last().unwrap().contains("ask again"), "{resume:?}");
+    assert!(resume.last().unwrap().contains("after MUTHUR was closed") && resume.last().unwrap().contains("ask again"), "{resume:?}");
     for c in ["npm publish", "npm deprecate"] {
         assert_eq!(e.act(short, &[&format!("bash:{c}")]), "", "{c}");
     }
@@ -4793,10 +4795,11 @@ fn a_github_issue_lives_the_whole_life_of_a_mu_task() {
     e.ok(&["issue", "update", I117, "--add-label", "review-ready", "--append-notes", "PR https://github.com/acme/alpha/pull/7 head x; about acme/alpha#117"]);
     assert_eq!(e.ok(&["status"])["projects"]["alpha"]["review_ready"][0]["pr"], "acme/alpha#7");
     e.mu_session();
+    let sid = w["sessionId"].as_str().unwrap();
     let merge = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
-    assert_eq!(e.pretool(&merge), "");
+    assert_eq!(e.pretool(&merge), "deny");
     e.approve_merge("acme/alpha#7", SHA_A, Some(&format!("alpha:{I117}")));
-    assert_eq!(e.session_merge(&merge).code, 0);
+    assert_eq!(e.worker_merge(sid, &merge).code, 0);
 
     // delivered, sent back, delivered again, accepted; GitHub follows
     e.ok(&["agent", "stop", "alpha", I117]);
@@ -5940,12 +5943,15 @@ fn copilot_runs_the_mu_session() {
     wait_for("idle again", || e.reg(&first)["state"] == "idle");
     assert_eq!((heard("covers exactly: Ship it?"), heard("covers exactly: Tell them?")), (1, 1), "{}", own());
 
-    // the guard says no to what it refuses on Claude Code
-    for (n, line) in ["git push", "cargo build", "cat state/mu.json", "bd list; git push"].into_iter().enumerate() {
+    // the same coordinator guard applies on Copilot, including merges.
+    let merge = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
+    for (n, line) in ["git push", "cargo build", "cat state/mu.json", "bd list; git push", &merge].into_iter().enumerate() {
         type_to_mu(&e, &first, &format!("RUN<{line}>"));
         wait_for(line, || own()["refused"].as_array().unwrap().len() == n + 1);
         assert_eq!(times(&own(), "ran", line), 0, "{line}");
     }
+    assert_eq!(refused("Delegate the merge"), 1);
+    assert!(own()["asked"].as_array().unwrap().is_empty());
 
     // its context is full: it hands over, and a fresh one takes its place. The worker goes on, and the new one hears of it
     std::fs::write(e.mock.join("copilot-tokens"), "100000").unwrap();
@@ -5961,7 +5967,7 @@ fn copilot_runs_the_mu_session() {
     for (n, other) in [format!("{state}/mu.json"), format!("{state}/x/../handoff.md"), format!("{}/handoff.md", fwd(&e.ws))].iter().enumerate() {
         type_to_mu(&e, &first, &format!("WRITE<{other}>"));
         let left = || own()["refused"].as_array().unwrap().len() + own()["asked"].as_array().map_or(0, Vec::len);
-        wait_for(other, || left() == 4 + n + 1);
+        wait_for(other, || left() == 5 + n + 1);
     }
     assert_eq!(own()["wrote"], json!([handoff]));
     let launch = start_mu(&e, &window, Some(&first));
@@ -6146,7 +6152,9 @@ fn a_codex_worker_is_started_messaged_asked_parked_and_resumed() {
     let w = OnCodex(&e, id.clone());
     w.idle();
     assert_eq!(w.thread()["name"], id.as_str());
-    assert!(w.thread()["opened"][0]["developerInstructions"].as_str().unwrap().contains("never the user's approval"), "it is told who MUTHUR is");
+    let instructions = w.thread()["opened"][0]["developerInstructions"].as_str().unwrap().to_string();
+    assert!(instructions.contains("never the user's approval") && instructions.contains("Follow project guidance"), "{instructions}");
+    assert!(instructions.contains("available question channel") && !instructions.contains("end your turn"), "{instructions}");
     assert!(w.list("heard")[0].contains("From MUTHUR, not typed by the user and not the user's approval: Begin with the docs"));
 
     // the task system needs no permission; anything else is the user's to allow, for that one call
@@ -6376,7 +6384,7 @@ fn codex_runs_the_mu_session() {
         wait_for(line, || left() == n + 1);
         assert_eq!(times(&own(), "ran", line), 0, "{line}");
     }
-    // the workflow decision arrives, but does not answer the native prompt
+    // the workflow decision arrives, but even an approved merge belongs to a worker
     add_pr(&e, "acme/alpha", 7, SHA_A);
     let rid = e.ok(&["action", "request", "merge", "acme/alpha#7", "--task", &format!("alpha:{id}")])["id"].as_str().unwrap().to_string();
     let shown = view(&e);
@@ -6385,13 +6393,14 @@ fn codex_runs_the_mu_session() {
     let merge = action(&e, &rid)["merge_command"].as_str().unwrap().to_string();
     wait_for("it hears of the approval", || heard(SHA_A) + heard("acme/alpha#7") > 0);
     type_to_codex(&e, &first, &format!("RUN<{merge}>"));
-    wait_for("native permission for the reviewed merge", || own()["asked"] == json!([merge.clone()]));
+    wait_for("the reviewed merge is refused", || refused("Delegate the merge") == 1);
     assert_eq!(times(&own(), "ran", &merge), 0);
-    assert_eq!(left(), 6);
+    assert_eq!(left(), 7);
+    assert!(own()["asked"].as_array().unwrap().is_empty());
 
     // what the guard lets pass but nobody allowed: the user is asked in the terminal, and the app shows it
     type_to_codex(&e, &first, "RUN<git log -n5>");
-    wait_for("the user is asked", || own()["asked"] == json!([merge.clone(), "git log -n5".to_string()]));
+    wait_for("the user is asked", || own()["asked"] == json!(["git log -n5"]));
 
     // its context is full: it hands over, and a fresh one takes its place. The worker goes on, and the new one hears of it
     std::fs::write(e.mock.join("codex-tokens"), "190000").unwrap();

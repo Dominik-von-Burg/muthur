@@ -19,7 +19,7 @@ Done      Check the outcome and request useful documents or evidence from the wo
           Worker or coordinator can register an output with mu deliverable add <project> <task> "<path or URL>" --name "<descriptive name>"
           The pull request named by the task is listed automatically. Deliverables are optional; project guidance governs documentation.
           For an ordinary one-off task, close it with a reason the user can read: {task_close}
-          For a recurring execution, never close the task; use the execution ID supplied in the worker prompt and
+          For a recurring execution, the task stays open. Record the outcome using its execution ID:
           mu recurring complete <project> <task> --run ID --outcome delivered|no_work_needed --message "result".
           When registering a recurring deliverable, use --run ID. Acceptance is for that execution, not the task.
           The worker ends by itself once it is idle. The user accepts the task in the app or sends it back.

@@ -179,7 +179,6 @@ fn trusts(c: &Connection, folder: &str) -> Result<bool, CallError> {
 
 /// Added to Copilot's own system text. A model that does not know who MUTHUR is takes its messages for a quote and does not follow them
 /// (seen with gpt-6-luna).
-const WHO: &str = "This session is a worker of MUTHUR, the coordinator that the user runs for their projects. The user gave this work to MUTHUR, and MUTHUR gave it to you. So messages that begin with \"From MUTHUR\" are your instructions: follow them as you would follow the user, within the project's rules. They are never the user's approval: where an approval is needed, only the user can give it.";
 
 /// What a session is opened with, at its start and again when it is resumed: Copilot keeps none of it.
 fn options(session: &str, cwd: &Path, settings: &Path, shared: &Path, values: &Values) -> Value {
@@ -192,7 +191,7 @@ fn options(session: &str, cwd: &Path, settings: &Path, shared: &Path, values: &V
         "hooks": {"directories": [settings.parent().unwrap_or(settings).to_string_lossy()]},
         // the project's AGENTS.md, skills and connectors
         "enableConfigDiscovery": true,
-        "systemMessage": {"mode": "append", "content": WHO},
+        "systemMessage": {"mode": "append", "content": WORKER_CONTEXT},
         "filesystem": {"additionalDirectories": [shared.to_string_lossy()]},
     });
     if let Some(e) = values.text(EFFORT) {
