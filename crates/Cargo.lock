@@ -2011,6 +2011,7 @@ dependencies = [
  "mu-mock-adapters",
  "mu-protocol",
  "mu-slack",
+ "mu-telegram",
  "serde_json",
 ]
 
@@ -2033,6 +2034,7 @@ dependencies = [
  "mu-github",
  "mu-mock-adapters",
  "mu-slack",
+ "mu-telegram",
  "png",
  "portable-pty",
  "pulldown-cmark",
@@ -2133,6 +2135,16 @@ dependencies = [
  "rustls-platform-verifier",
  "serde_json",
  "tungstenite",
+ "ureq",
+]
+
+[[package]]
+name = "mu-telegram"
+version = "0.1.0"
+dependencies = [
+ "mu-core",
+ "rustls",
+ "serde_json",
  "ureq",
 ]
 

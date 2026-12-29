@@ -27,6 +27,7 @@ mu-codex = { path = "../adapters/codex" }
 mu-github = { path = "../adapters/github" }
 mu-beads = { path = "../adapters/beads" }
 mu-slack = { path = "../adapters/slack" }
+mu-telegram = { path = "../adapters/telegram" }
 mu-mock-adapters = { path = "../adapters/mock" }
 serde_json = "1"
 

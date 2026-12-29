@@ -7398,9 +7398,10 @@ fn every_provider_is_managed_the_same_way_from_the_app_and_mu() {
         ("github", "GitHub"),
         ("forge", "Forge"),
         ("slack", "Slack"),
+        ("telegram", "Telegram"),
         ("pager", "Pager"),
     ] {
-        assert!(list.lines().any(|l| l.split_whitespace().next() == Some(id) && l.contains(name) && l.contains(if ["slack", "pager", "mock"].contains(&id) { "(off" } else { "(on" })), "{id}: {list}");
+        assert!(list.lines().any(|l| l.split_whitespace().next() == Some(id) && l.contains(name) && l.contains(if ["slack", "telegram", "pager", "mock"].contains(&id) { "(off" } else { "(on" })), "{id}: {list}");
     }
     assert!(list.lines().any(|l| l.contains("beads") && l.contains("in use")) && !list.lines().any(|l| l.contains("pager") && l.contains("in use")), "{list}");
     let in_app = |request: Value| desktop_ok(&e, request);

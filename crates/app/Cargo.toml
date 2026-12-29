@@ -16,6 +16,7 @@ mu-codex = { path = "../adapters/codex" }
 mu-github = { path = "../adapters/github" }
 mu-beads = { path = "../adapters/beads" }
 mu-slack = { path = "../adapters/slack" }
+mu-telegram = { path = "../adapters/telegram" }
 eframe = { version = "=0.37.0", default-features = false, features = ["default_fonts", "glow", "clipboard"] }  # "clipboard" is required: without it egui-winit pastes only text copied inside the app (chief-8q9)
 egui_xterm = { version = "=0.3.0", features = ["pty", "native-clipboard"] }
 egui_xterm_pty = "=0.3.0"

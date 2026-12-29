@@ -1,5 +1,5 @@
 [workspace]
-members = ["protocol", "core", "mu", "app", "adapters/claude", "adapters/copilot", "adapters/codex", "adapters/github", "adapters/beads", "adapters/slack", "adapters/mock"]
+members = ["protocol", "core", "mu", "app", "adapters/claude", "adapters/copilot", "adapters/codex", "adapters/github", "adapters/beads", "adapters/slack", "adapters/telegram", "adapters/mock"]
 resolver = "2"
 
 [profile.release]

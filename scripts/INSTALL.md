@@ -80,6 +80,15 @@ Use one MUTHUR installation per Slack app. Answers count once for the exact requ
 
 To revoke access, disable Slack, remove the tokens and delete the Slack app.
 
+## Telegram requests (optional)
+
+1. Create a dedicated bot with Telegram's BotFather and open its private chat. Press **Start**.
+2. Find your numeric user ID in Telegram Desktop under **Settings → Advanced → Export Telegram data**. Export account information as JSON and look for `personal_information.user_id` in `result.json`.
+3. Under **Integrations** in MUTHUR, enable **Telegram**. Enter the bot token and your user ID. The token is saved in the operating system's credential store.
+4. Answer using the buttons or reply directly to a request that offers a written answer. Telegram shows a second button to confirm a merge approval.
+
+Use a separate bot for each MUTHUR installation. MUTHUR polls Telegram while the app is open. Telegram can queue updates during short outages. Requests still have to be open and match the version shown when the answer is processed. Telegram bot chats are stored by Telegram and use its standard cloud chat encryption.
+
 ## Building from source
 
 - **Windows:** Install [Rust](https://rustup.rs), select `rustup default stable-x86_64-pc-windows-gnu`, install [w64devkit](https://github.com/skeeto/w64devkit/releases) under `%LOCALAPPDATA%\w64devkit\w64devkit\bin` (on PATH for Cargo), and install PowerShell 7. Run `pwsh -File scripts/package.ps1` (or `-NoBuild` for an existing build).
