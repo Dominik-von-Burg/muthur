@@ -7,9 +7,9 @@
 
 ![MUTHUR running on Linux with demonstration tasks](https://raw.githubusercontent.com/Dominik-von-Burg/muthur/readme-screenshot/muthur.png)
 
-MUTHUR is your AI coordinator across projects. Talk to one agent: it turns your requests into tasks, delegates them to autonomous workers, checks the results and brings decisions back to you.
+MUTHUR coordinates AI agents across projects. It creates tasks, delegates work, checks results and asks you to make decisions when needed.
 
-**Coordination, not control.** Workers decide how to do their work within the project's own instructions. MUTHUR delegates, communicates and verifies outcomes. Workflow approvals do not replace native tool permissions or security boundaries.
+Workers follow each project's instructions. Workflow approvals do not override native tool permissions or security boundaries.
 
 ## How it works
 
