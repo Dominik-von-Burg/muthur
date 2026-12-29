@@ -380,7 +380,7 @@ fn install_all() {
         // the default is a choice of its own, not the first one
         tasks: &[&MockTasks, &mu_beads::BEADS, &mu_github::ISSUES],
         default_tasks: &mu_beads::BEADS,
-        channels: &[&mu_slack::SLACK, &MockChannel],
+        channels: &[&mu_slack::SLACK, &mu_telegram::TELEGRAM, &MockChannel],
     });
 }
 
@@ -402,6 +402,7 @@ fn all_providers_are_in_one_list() {
             (Category::CodeHost, "github", "GitHub"),
             (Category::CodeHost, "forge", "Forge"),
             (Category::RequestChannel, "slack", "Slack"),
+            (Category::RequestChannel, "telegram", "Telegram"),
             (Category::RequestChannel, "pager", "Pager"),
         ]
     );
@@ -415,6 +416,7 @@ fn all_providers_are_in_one_list() {
     assert_eq!(can("codex"), ["coordinator", "resume", "messages", "usage"]);
     assert!(!can("mock").contains(&"coordinator"));
     assert_eq!((can("beads"), can("github-issues")), (vec!["private_tasks"], vec![]));
+    assert_eq!(can("telegram"), can("slack"));
     assert_eq!((can("slack"), can("pager")), (vec!["approvals", "merges", "text", "edits"], vec!["text"]));
 
     // the settings of one nobody knew before are read like all others
@@ -595,7 +597,7 @@ fn dependencies_point_inward() {
     );
     let own: Vec<String> = dependencies("core").into_iter().filter(|d| d.starts_with("mu")).collect();
     assert_eq!(own, ["mu-protocol"], "besides its own requests, the core depends on no other part of MUTHUR");
-    for a in ["claude", "copilot", "codex", "github", "beads", "slack", "mock"] {
+    for a in ["claude", "copilot", "codex", "github", "beads", "slack", "telegram", "mock"] {
         let own: Vec<String> = dependencies(&format!("adapters/{a}")).into_iter().filter(|d| d.starts_with("mu")).collect();
         assert_eq!(own, ["mu-core"], "adapters/{a} knows only the core");
     }
@@ -653,7 +655,8 @@ fn dependencies_point_inward() {
                     || line.contains("mu_codex::")
                     || line.contains("mu_github::")
                     || line.contains("mu_beads::")
-                    || line.contains("mu_slack::"))
+                    || line.contains("mu_slack::")
+                    || line.contains("mu_telegram::"))
                     && !listed)
             {
                 found.push(format!("{}:{}: {}", f.display(), n + 1, line.trim()));

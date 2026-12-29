@@ -1,0 +1,10 @@
+[package]
+name = "mu-telegram"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+mu-core = { path = "../../core" }
+serde_json = "1"
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

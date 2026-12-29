@@ -806,7 +806,7 @@ fn install_adapters() {
         hosts: &[&mu_github::GitHub],
         tasks: &[&mu_beads::BEADS, &mu_github::ISSUES],
         default_tasks: &mu_beads::BEADS,
-        channels: &[&mu_slack::SLACK],
+        channels: &[&mu_slack::SLACK, &mu_telegram::TELEGRAM],
     });
 }
 
@@ -818,7 +818,7 @@ fn install_adapters() {
         hosts: &[&mu_github::GitHub, &mu_mock_adapters::MockHost],
         tasks: &[&mu_beads::BEADS, &mu_github::ISSUES, &mu_mock_adapters::MockTasks],
         default_tasks: &mu_beads::BEADS,
-        channels: &[&mu_slack::SLACK, &mu_mock_adapters::MockChannel],
+        channels: &[&mu_slack::SLACK, &mu_telegram::TELEGRAM, &mu_mock_adapters::MockChannel],
     });
 }
 
