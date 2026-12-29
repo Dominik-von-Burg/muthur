@@ -50,7 +50,7 @@ jobs:
           Get-Command gcc, windres | Format-Table Name, Source
           cargo build --release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --release
+          cargo test --release -- --test-threads=1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Package
