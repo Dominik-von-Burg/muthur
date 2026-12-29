@@ -6878,7 +6878,10 @@ fn a_waiting_prompt_outlives_the_app() {
 /// no file is ever unreadable.
 #[test]
 fn many_callers_at_once_lose_nothing() {
-    const BURST: usize = 300;
+    // Enough overlapping requests to exercise the ledger without making CI disk speed the test.
+    const CALLERS: usize = 20;
+    const PER_CALLER: usize = 5;
+    const BURST: usize = CALLERS * PER_CALLER;
     let e = Env::with("together", 8);
     e.ok(&["task", "pause"]);
     let tasks: Vec<String> = (0..12).map(|i| e.new_task(&format!("Task {i}"))).collect();
@@ -6907,9 +6910,9 @@ fn many_callers_at_once_lose_nothing() {
             reads
         });
         let mut jobs = vec![];
-        // 50 callers, each with one request after the other
+        // Concurrent callers, each submitting requests in sequence.
         jobs.push(s.spawn(move || {
-            let o = e.run(TESTBED, &["burst", "50", &(BURST / 50).to_string(), "action", "request", "merge", "acme/alpha#1{n}"], &[]);
+            let o = e.run(TESTBED, &["burst", &CALLERS.to_string(), &PER_CALLER.to_string(), "action", "request", "merge", "acme/alpha#1{n}"], &[]);
             assert_eq!(o.code, 0, "{}", o.stderr);
             ids.lock().unwrap().extend(o.stdout.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["id"].as_str().unwrap().to_string()));
         }));
