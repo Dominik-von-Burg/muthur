@@ -8,7 +8,7 @@ use crate::theme::{semi, text_on_line, tint, Pal, META, ROW_TITLE, SMALL};
 use eframe::egui::{self, Color32, FontId, Id, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
 
 pub const SECTION_H: f32 = 40.0;
-/// The left edge every element of the left column (and the titlebar's logo) shares: 20 px from the window's side.
+/// The left edge every element of the left column shares: 20 px from the window's side.
 pub const EDGE: f32 = 20.0;
 /// Rows' hover and selection background sits 6 px in from the column's sides; their text starts at `EDGE`.
 pub const LIST_PAD: f32 = 6.0;
