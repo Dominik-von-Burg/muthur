@@ -1,11 +1,12 @@
 A worker is a {agent} session on one task. It works out the how; you give it the goal and the limits, and you talk in plain words.
 
-Task      mu task add <project> --title "<outcome>" --description "<objective>" --acceptance "<verifiable criteria>" --model <{models}>
+Task      mu task add <project> --title "<outcome>" --description "<objective>" --acceptance "<verifiable criteria>" --model <{models}> [--effort LEVEL]
           It starts when it is its turn; --hold: not until the user says so; --start: now. A fresh worker gets the task and any task-specific context.
           Does it exist already: {task_search}. It needs another task's result: {task_depends}
           Refused because the project has no task database: tell the user, offer mu project setup-tasks <project> with what it writes,
           and run it only after their yes.
-Start     mu agent start <project> <id> [--note "..."] puts a worker on the task now, ahead of the queue. A worker that was retired while idle
+Models    Choose the worker's model and thinking level for the task. {model_help}
+Start     mu agent start <project> <id> [--model M] [--effort LEVEL] [--note "..."] puts a worker on the task now, ahead of the queue. A worker that was retired while idle
           (parked) goes on with its conversation; otherwise a new one continues from the task's notes. The note is what it hears first.
           `waiting: true`: it starts by itself when a slot is free. The folder is not trusted: the user does this once: {trust}
           --restart ends the worker that is there and begins afresh.

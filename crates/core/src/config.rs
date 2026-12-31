@@ -397,12 +397,12 @@ mod tests {
 
     #[test]
     fn a_secret_written_into_the_file_is_never_shown() {
-        let yaml = "providers:\n  claude: {model: opus, tokn: hush-1}\n  nobody: {token: hush-2}\n  github: hush-3\nprojects:\n  - id: a\n    providers:\n      claude: {key: hush-4, model: haiku}\n";
+        let yaml = "providers:\n  claude: {permission_mode: auto, tokn: hush-1}\n  nobody: {token: hush-2}\n  github: hush-3\nprojects:\n  - id: a\n    providers:\n      claude: {key: hush-4, permission_mode: plan}\n";
         let d = home("by-hand", yaml.as_bytes());
         let shown = [get(&d, None, None), get(&d, Some("a"), None), set(&d, "timezone", "UTC"), change(&d, None, "providers.claude.tokn", "unset", None, false), remove_project(&d, "a", true)];
         for (n, s) in shown.into_iter().enumerate() {
             let s = s.unwrap().to_string();
-            assert!(!s.contains("hush") && (n != 0 || s.contains("opus")) && (n != 1 || s.contains("haiku")), "{n}: {s}");
+            assert!(!s.contains("hush") && (n != 0 || s.contains("auto")) && (n != 1 || s.contains("plan")), "{n}: {s}");
         }
         assert!(std::fs::read_to_string(d.join("projects.yaml")).unwrap().contains("hush-4"), "hidden, not changed");
         assert!(!format!("{:?}", crate::provider::problems(&load(&d).unwrap())).contains("hush"));

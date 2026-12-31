@@ -28,6 +28,7 @@ impl Fill<'_> {
         let words = [
             ("agent", self.agent.name().to_string()),
             ("models", a.models.into()),
+            ("model_help", a.model_help.into()),
             ("send", a.send.into()),
             ("idle_notice", if self.told { "nothing to do, MUTHUR tells you each time a worker's turn ends".into() } else { a.idle_notice.into() }),
             ("attach", a.attach.into()),

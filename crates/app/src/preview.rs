@@ -7,7 +7,7 @@
 //! Escape closes it (unless the terminal has the keyboard), Tab moves through it, focus returns to the row.
 use crate::board::{self, sha7, stage, Board, Entry, Group, What, STAGES};
 use crate::review::{self, Load, Tone};
-use crate::theme::{big_button, chip, mix, provider_button, semi, text_button, Pal, BODY, PREVIEW_TITLE, SMALL};
+use crate::theme::{big_button, chip, mix, provider_button, semi, text_button, Pal, BODY, PREVIEW_TITLE, SMALL, TEXT_GAP};
 use crate::{extras, icons, motion, App};
 use eframe::egui::{self, Color32, Id, Pos2, Rect, RichText, Stroke, Ui, Vec2};
 use mu_core::inbox::{Action, Item, Kind};
@@ -271,7 +271,7 @@ impl App {
         match &e.what {
             What::Item(it) => self.item_body(ui, p, it, act),
             What::Blocked(r) => {
-                head(ui, p, &format!("{} · {}", e.reference, r.id), &board::action_title(r), &[(r.phase.label().to_string(), Tone::Warn)]);
+                head(ui, p, &format!("{}{TEXT_GAP}{}", e.reference, r.id), &board::action_title(r), &[(r.phase.label().to_string(), Tone::Warn)]);
                 para_from(ui, p, board::answered_in(r), &answer_head(r), &board::answer_text(&r.response));
                 if !r.result_note.is_empty() {
                     para(ui, p, "What happened", &crate::sync::clean(&r.result_note));
@@ -353,7 +353,7 @@ impl App {
             What::Action(r) | What::Over(r) => {
                 let over = matches!(e.what, What::Over(_));
                 let (i, _) = stage(r);
-                head(ui, p, &format!("{} · {}", e.reference, r.id), &board::action_title(r), &[]);
+                head(ui, p, &format!("{}{TEXT_GAP}{}", e.reference, r.id), &board::action_title(r), &[]);
                 let mut meta = ["", "", ""];
                 meta[i] = "now";
                 if !over {
@@ -382,7 +382,7 @@ impl App {
                 para(ui, p, "What to check", "Look over this result. Accept it or send it back with a note. Recurring tasks stay open.");
                 let progress: Vec<Request> = self.snap.iter().flat_map(|s| s.inbox.done_actions(d)).cloned().collect();
                 for r in &progress {
-                    para(ui, p, &format!("{} · {}", r.id, r.phase.label()), &board::answer_text(&r.response));
+                    para(ui, p, &format!("{}{TEXT_GAP}{}", r.id, r.phase.label()), &board::answer_text(&r.response));
                 }
                 let can_send = !self.read_only() && !self.queue_busy.contains(&d.key) && !self.dismissed.contains(&d.key);
                 if let Some(text) = self.sendback.get_mut(&d.id) {
@@ -419,7 +419,7 @@ impl App {
                     para(ui, p, "Waiting", &format!("The worker waits for {what}. MUTHUR sees it and tells you, but cannot answer it: only your answer in the worker\u{2019}s own terminal counts."));
                 }
                 for r in self.row_actions(t) {
-                    para(ui, p, &format!("{} · {}", r.id, r.phase.label()), &board::answer_text(&r.response));
+                    para(ui, p, &format!("{}{TEXT_GAP}{}", r.id, r.phase.label()), &board::answer_text(&r.response));
                 }
                 self.files(ui, p, &t.project, &t.id, act);
             }
@@ -465,7 +465,7 @@ impl App {
                     (None, _) => format!("Merge #{n}?"),
                 };
                 let chips = rv.as_deref().map(review::chips).unwrap_or_default();
-                let title = rv.as_ref().map_or(subject.clone(), |rv| if rv.title.is_empty() { subject.clone() } else { format!("{subject} \u{b7} {}", rv.title) });
+                let title = rv.as_ref().map_or(subject.clone(), |rv| if rv.title.is_empty() { subject.clone() } else { format!("{subject}{TEXT_GAP}{}", rv.title) });
                 head(ui, p, &title, &ask, &chips);
                 // an old version, or one that cannot be approved any more: said first, where reading starts
                 if let Some(text) = self.outdated(&spec) {

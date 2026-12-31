@@ -5,7 +5,7 @@ use crate::client;
 use crate::columns::{padded, POPUP_PAD};
 use crate::sync::{clean, Msg};
 use crate::tasks::{start_tip, task_tip};
-use crate::theme::{danger_text, muted, secondary_button, semi, spinner, task_title, text_button, text_w, tint, Pal, BODY, BTN_H, META};
+use crate::theme::{danger_text, muted, secondary_button, semi, spinner, task_title, text_button, text_w, tint, Pal, BODY, BTN_H, META, TEXT_GAP, TEXT_GAP_W};
 use crate::App;
 use eframe::egui::{self, RichText, Sense, Stroke};
 use mu_core::desktop::{Instruction, Target};
@@ -204,14 +204,14 @@ impl App {
         s.data["queue"]["held_back"].as_str().filter(|_| s.data["queue"]["paused"] != true && !self.queue_paused(s))
     }
 
-    /// "Queue · N", whether tasks start by themselves, and Pause all: the popup's fixed top.
+    /// "Queue N", whether tasks start by themselves, and Pause all: the popup's fixed top.
     pub fn queue_header(&mut self, ui: &mut egui::Ui, s: &Snapshot, n: usize, p: &Pal) {
         let paused = self.queue_paused(s);
         let held = self.queue_held_back(s);
         let mut press = false;
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            ui.label(semi(format!("Queue · {n}")).size(BODY).color(p.text));
+            ui.label(semi(format!("Queue {n}")).size(BODY).color(p.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (word, tip) = if paused {
                     ("Resume", "Start Ready tasks by themselves again")
@@ -298,7 +298,7 @@ impl App {
         });
         let section = |ui: &mut egui::Ui, name: &str, n: usize| {
             ui.add_space(8.0);
-            padded(ui, |ui| ui.label(semi(format!("{name} · {n}")).size(META).color(p.weak)));
+            padded(ui, |ui| ui.label(semi(format!("{name} {n}")).size(META).color(p.weak)));
             ui.add_space(2.0);
         };
         if !l.ready.is_empty() {
@@ -418,9 +418,8 @@ impl App {
                             (Some(from), Some((text, c))) => {
                                 ui.spacing_mut().interact_size.y = 0.0;
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    ui.spacing_mut().item_spacing.x = TEXT_GAP_W;
                                     crate::theme::source_mark(ui, p, Some(&from));
-                                    ui.label(RichText::new(" \u{b7} ").size(META).color(p.weak));
                                     ui.label(RichText::new(text).size(META).color(c));
                                 });
                             }
@@ -430,7 +429,7 @@ impl App {
                             }
                         }
                         for r in progress.iter().filter(|r| r.kind == "rework") {
-                            ui.label(RichText::new(format!("{} · {} · {}", r.id, r.response, r.phase.label())).size(META).color(p.weak));
+                            ui.label(RichText::new(format!("{}{TEXT_GAP}{}{TEXT_GAP}{}", r.id, r.response, r.phase.label())).size(META).color(p.weak));
                         }
                         if let Some(e) = self.queue_errors.get(&key) {
                             ui.label(RichText::new(e).size(META).color(p.danger));

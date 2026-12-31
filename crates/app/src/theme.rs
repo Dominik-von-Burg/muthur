@@ -314,6 +314,11 @@ pub fn source_mark(ui: &mut Ui, p: &Pal, s: Option<&mu_core::task_system::Source
     }
 }
 
+/// Between two pieces of text on one line (a reference and a title, a state and a detail): a wide gap, no separator mark.
+pub const TEXT_GAP: &str = "   ";
+/// The same between two widgets in a row.
+pub const TEXT_GAP_W: f32 = 10.0;
+
 /// `row_title` of a task, after the icon of the provider that holds it.
 pub fn task_title(ui: &mut Ui, p: &Pal, system: Option<&str>, text: &str) -> Response {
     crate::icons::line(ui, ROW_TITLE, 6.0, |ui| {
