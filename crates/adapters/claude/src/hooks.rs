@@ -159,7 +159,7 @@ fn settings_json(spec: &HookSpec, mu: bool) -> Value {
     }
     // MUTHUR's own deterministic commands never need a permission prompt (they are the coordination path);
     // everything else keeps Claude Code's normal permission rules
-    // workers get the task system and the few commands of mu.exe that are theirs
+    // Workers get the native task-system commands.
     let mut allow: Vec<String> = spec.agent_commands.iter().map(|c| format!("Bash({c}:*)")).collect();
     // MUTHUR's guard knows it guards a MUTHUR (--mu): a session with MUTHUR's settings that is not the registered MUTHUR is denied (chief#66)
     if mu {

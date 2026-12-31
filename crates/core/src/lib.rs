@@ -116,19 +116,27 @@ pub fn resolve(name: &str) -> Result<(PathBuf, Vec<PathBuf>), String> {
 }
 
 pub fn run_raw(name: &str, args: &[&str]) -> Result<String, String> {
-    run_cmd(name, args, None)
+    run_cmd(name, args, None, false)
 }
 
 /// Like `run_raw`, with the working directory `cwd` (for a program that starts in the current folder).
 pub fn run_in(name: &str, args: &[&str], cwd: &Path) -> Result<String, String> {
-    run_cmd(name, args, Some(cwd))
+    run_cmd(name, args, Some(cwd), false)
 }
 
-fn run_cmd(name: &str, args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
+/// Launch a native worker CLI with the worker environment.
+pub fn run_worker(name: &str, args: &[&str], cwd: &Path) -> Result<String, String> {
+    run_cmd(name, args, Some(cwd), true)
+}
+
+fn run_cmd(name: &str, args: &[&str], cwd: Option<&Path>, worker: bool) -> Result<String, String> {
     let (prog, pre) = resolve(name)?;
     let mut cmd = Command::new(&prog);
     if let Some(d) = cwd {
         cmd.current_dir(d);
+    }
+    if worker {
+        agent_cli::worker_environment(&mut cmd)?;
     }
     cmd.args(&pre).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     platform::no_window(&mut cmd);

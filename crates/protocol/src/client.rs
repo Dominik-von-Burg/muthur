@@ -34,6 +34,9 @@ fn failed(why: impl std::fmt::Display, code: i32) -> Answer {
 
 /// Carry out one command line.
 pub fn run(args: &[&str]) -> Answer {
+    if std::env::var_os(crate::ipc::WORKER_MARKER).is_some() && args.first() != Some(&"hook") {
+        return failed("Only the MUTHUR session can run coordination commands.", 2);
+    }
     let words: Vec<&str> = args.iter().copied().filter(|w| !w.starts_with('-')).collect();
     let words = if words.first() == Some(&"help") { &words[1..] } else { &words[..] };
     let topic = help::asked_topic(words);

@@ -1,7 +1,7 @@
 //! Claude Code's background sessions: `claude --bg`, `claude agents`, `claude stop`, `claude --bg --resume`.
 use super::trust;
 use mu_core::agent_cli::{AgentError, Live, ResumeSpec, StartSpec, Started};
-use mu_core::{run_in, run_json, run_raw};
+use mu_core::{run_json, run_raw, run_worker};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -39,7 +39,7 @@ impl Cli for Process {
     }
     fn launch(&self, cwd: &Path, args: &[String]) -> Result<String, String> {
         let a: Vec<&str> = args.iter().map(String::as_str).collect();
-        run_in(&super::program(), &a, cwd)
+        run_worker(&super::program(), &a, cwd)
     }
     fn stop(&self, short_id: &str) -> Result<(), String> {
         run_raw(&super::program(), &["stop", short_id]).map(|_| ())

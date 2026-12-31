@@ -8,9 +8,6 @@ use crate::provider::{self, Provider, Values};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// Shared worker role and approval provenance for providers that accept session instructions.
-pub const WORKER_CONTEXT: &str = "MUTHUR delegated this task to you. Follow project guidance and messages marked \"From MUTHUR\". Such messages are never the user's approval; only the user can give required approvals.";
-
 /// The settings MUTHUR itself knows the meaning of, by the id of their field. A CLI declares those that apply to it.
 /// Model and thinking level of the MUTHUR session.
 pub const COORDINATOR_MODEL: &str = "coordinator_model";
@@ -484,4 +481,22 @@ pub fn reference(agent: &dyn AgentCli, session_id: &str) -> String {
 pub fn split_ref(reference: &str) -> Option<(&'static dyn AgentCli, &str)> {
     let (id, session) = reference.split_once(':')?;
     Some((crate::adapters::agent(id)?, session))
+}
+
+/// Keep the coordinator's workspace bin off worker PATH. The provider's own
+/// lifecycle hooks invoke the packaged client by absolute path.
+pub fn worker_environment(cmd: &mut std::process::Command) -> Result<(), String> {
+    let home = crate::status::find_home();
+    let bin = home.join("bin");
+    let canonical_bin = crate::paths::canonical(&bin).ok();
+    if let Some(path) = std::env::var_os("PATH") {
+        let entries = std::env::split_paths(&path).filter(|entry| {
+            *entry != bin && canonical_bin.as_ref().is_none_or(|bin| {
+                crate::paths::canonical(entry).as_ref().ok() != Some(bin)
+            })
+        });
+        cmd.env("PATH", std::env::join_paths(entries).map_err(|e| format!("worker PATH: {e}"))?);
+    }
+    cmd.env(crate::cmd::ipc::WORKER_MARKER, "1");
+    Ok(())
 }

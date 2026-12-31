@@ -188,7 +188,6 @@ fn options(session: &str, cwd: &Path, settings: &Path, shared: &Path, effort: Op
         "hooks": {"directories": [settings.parent().unwrap_or(settings).to_string_lossy()]},
         // the project's AGENTS.md, skills and connectors
         "enableConfigDiscovery": true,
-        "systemMessage": {"mode": "append", "content": WORKER_CONTEXT},
         "filesystem": {"additionalDirectories": [shared.to_string_lossy()]},
     });
     if let Some(e) = effort {

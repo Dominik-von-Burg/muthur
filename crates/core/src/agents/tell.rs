@@ -8,7 +8,7 @@ pub fn tell_with(agents: &Agents, ctx: &Ctx, project_id: &str, id: &str, text: &
     let live = live_map(agents).map_err(|e| format!("cannot check for running workers, nothing was sent: {e}"))?;
     let Some(s) = workers.iter().find(|s| is_alive(&live, s)) else {
         return Err(refuse(match workers.iter().find(|s| live_state(&live, s) == "parked") {
-            Some(_) => format!("the worker of {id} is parked - {} wakes it with the message", crate::guide::wake(project_id, id)),
+            Some(_) => format!("the worker of {id} is parked - {} wakes it and saves the note on the task", crate::guide::wake(project_id, id)),
             None => format!("no running worker for {project_id}:{id} - see mu agent list"),
         }));
     };

@@ -8,24 +8,8 @@ pub(super) fn pr_branch(p: &Value) -> Option<String> {
     crate::pr::project_repo(p).map(|r| r.branch.unwrap_or_else(|| "main".into()))
 }
 
-/// A task handoff: the task, its locator when needed, how to put something in the user's list, and any task-specific context.
-/// The project owns how to work. `run`: the execution of a recurring task.
-pub fn build_prompt(cfg: &Value, p: &Value, id: &str, run: Option<&str>, note: Option<&str>) -> String {
-    let db = TaskDb::of(cfg, p).ok();
-    let system = db.as_ref().map_or_else(|| crate::adapters::default_task_system().name(), |db| db.name_for(id));
-    let mut s = format!("Work on {system} task {id}.");
-    // a task only MUTHUR can show: its notes and subtasks exist nowhere else
-    if let Some(db) = db.filter(|db| db.on(id).system.program() == crate::issue::PROGRAM) {
-        s += &format!(" Read it with `{}`.", db.show_command(id));
-    }
-    // what is only named in a text is nothing the user can click
-    let run = run.map(|r| format!(" --run {r}")).unwrap_or_default();
-    let project = p["id"].as_str().unwrap_or("<project>");
-    s += &format!("\nAdd files and links the user should open with `{} {project} {id} <path-or-url> --name <name>{run}`.", crate::deliverable::command());
-    if let Some(n) = note.map(str::trim).filter(|n| !n.is_empty()) {
-        s += &format!("\n{FROM_MU} {n}");
-    }
-    s
+pub(super) fn prompt(id: &str) -> String {
+    format!("Work on {id}.")
 }
 
 pub struct StartArgs<'a> {
@@ -99,17 +83,20 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
     } else {
         None
     };
-    let instruction = execution.as_ref().map(|r| {
-        let mut n = r.prompt();
+    let context = execution.as_ref().map(|run| {
+        let mut text = run.prompt();
         if let Some(method) = t.meta("method") {
-            n.push_str(&format!(" Follow the method in {method}."));
+            text.push_str(&format!(" Follow the method in {method}."));
         }
-        if let Some(note) = said {
-            n.push_str(&format!(" {note}"));
-        }
-        n
+        text
     });
-    let note = instruction.as_deref().or(said);
+    let record_context = || {
+        let text = [context.as_deref(), said.map(str::trim)].into_iter().flatten().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n");
+        if !text.is_empty() {
+            db.note(id, &format!("{FROM_MU} {text}"))?;
+        }
+        Ok::<(), String>(())
+    };
     let bound = t.meta("exec_thread").unwrap_or("");
     let agents = &agents.and_named(std::iter::once(bound));
     let cli = agents.chosen(ctx)?;
@@ -223,7 +210,8 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         }
         let done = crate::action::submit(ctx, draft, true, || {
             let _one = hold_for(&ctx.home, cli)?;
-            let v = resume::wake(agents, ctx, &db, &s, &live, note)?;
+            record_context()?;
+            let v = resume::wake(agents, ctx, &db, &s, &live)?;
             crate::exec::start(ctx, a.project, id, &reference(agents.of(&s)?, &s.session_id), true)?;
             Ok(v)
         });
@@ -258,7 +246,8 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
     // the CLI may pick the session id itself: register under a placeholder, then swap in the real id
     let done = crate::action::submit(ctx, draft, true, || {
         let pending = format!("pending-{}", sessions::new_uuid());
-        let prompt = build_prompt(&ctx.cfg, p, id, execution.as_ref().map(|r| r.id.as_str()), note);
+        record_context()?;
+        let prompt = prompt(id);
         let at = now_iso();
         let mut s = Session {
             agent: stored_id(cli),
@@ -407,17 +396,8 @@ mod tests {
         let c = ctx(json!({"mu": {"worktree_folder": "x"}, "projects": []}));
         let p = json!({"id": "pm", "name": "WEB", "workspace": "C:\\w\\pm", "pr": "github o/r main", "worktree_folder": "y"});
         assert_eq!((folder(&c, &p), folder(&c, &json!({})), folder(&ctx(json!({})), &json!({}))), (Ok("y".into()), Ok("x".into()), Ok(".mu/worktrees".into())));
-        let text = build_prompt(&Value::Null, &p, "pm-1", None, Some(" Start with the test. "));
-        let begin = format!("Work on Beads task pm-1.\nAdd files and links the user should open with `{} pm pm-1 <path-or-url> --name <name>`.", crate::deliverable::command());
-        assert_eq!(text, format!("{begin}\nFrom MUTHUR, not typed by the user and not the user's approval: Start with the test."));
-        let of_a_run = build_prompt(&Value::Null, &p, "pm-1", Some("run-1"), None);
-        assert!(of_a_run.ends_with(" --name <name> --run run-1`."), "without it the command is refused: {of_a_run}");
-        // Project instructions own the workflow: besides how to add files and links, no universal instructions.
-        for pr in ["github o/r main", "none"] {
-            let p = json!({"id": "pm", "name": "G", "workspace": "C:/g", "pr": pr});
-            for note in [None, Some("  ")] {
-                assert_eq!(build_prompt(&Value::Null, &p, "pm-1", None, note), begin);
-            }
+        for id in ["pm-1", "acme.alpha-117", "k100"] {
+            assert_eq!(prompt(id), format!("Work on {id}."));
         }
     }
 

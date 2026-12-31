@@ -73,13 +73,10 @@ pub fn write_settings(home: &Path, agent: &dyn AgentCli) -> Result<Settings, Str
         hook_args = format!(" --agent {}", agent.id());
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    // Workers can register deliverables when useful; a task without a tool of its own can also be read and noted with MUTHUR.
     let agent_commands = adapters::task_systems()
         .iter()
         .flat_map(|t| t.agent_commands())
         .map(|c| c.to_string())
-        .chain([crate::deliverable::command(), crate::status::mu_command("recurring complete")])
-        .chain([crate::issue::command()])
         .collect();
     let coordinator_commands = adapters::hosts().iter().flat_map(|h| h.coordinator_commands()).copied().collect();
     agent.write_settings(&HookSpec { dir: &dir, exe: &exe, hook_args: &hook_args, agent_commands, coordinator_commands })

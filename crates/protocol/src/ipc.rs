@@ -47,6 +47,9 @@ fn workspace_key(home: &Path) -> String {
 }
 
 /// One call of `mu`.
+/// Set on provider processes that run workers and inherited by their commands.
+pub const WORKER_MARKER: &str = "MU_WORKER_SESSION_ID";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Message {
@@ -58,7 +61,7 @@ pub struct Message {
     pub input: String,
     /// Tells this process from every other: a waiting hook that connects again says so with it. It claims nothing else.
     pub caller: String,
-    /// The session the caller runs in, as its environment says: every variable that ends in `SESSION_ID`. The core knows from the
+    /// The session the caller runs in, as its environment says: the provider session variables and the worker marker. The core knows from the
     /// agent CLI which one counts.
     pub sessions: BTreeMap<String, String>,
     /// The hook process’s ordered PATH entries. The service has its own environment.
@@ -67,7 +70,7 @@ pub struct Message {
 
 impl Message {
     pub fn new(request: Request, cwd: PathBuf, input: String) -> Message {
-        let sessions = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).filter(|(k, _)| k.ends_with("SESSION_ID")).collect();
+        let sessions = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).filter(|(k, _)| k.ends_with("SESSION_ID") || k.ends_with("THREAD_ID")).collect();
         // a fresh `RandomState` is random in every process
         let random = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), std::time::SystemTime::now());
         let hook_path = if matches!(&request, Request::Hook(_)) {
