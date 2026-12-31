@@ -99,8 +99,7 @@ const SETTINGS: &[Field] = &[
         "Default (default) and Edit (edits) allow workspace edits. Ask (ask) allows read-only work. Committing, pushing and network access always ask.",
         Kind::Choice { options: &["default", "ask", "edits"], other: false },
     )
-    .default("default")
-    .per_project(),
+    .default("default"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Codex, from its next start on. Not set: the one chosen in Codex.", MODELS).check(model_id),
     Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the one chosen in Codex.", LEVELS),
     Field::new(PATH, "Program", "The full path of Codex's program. Not set: the codex found on PATH, else the one OpenAI's installer put in its folder.", Kind::File),

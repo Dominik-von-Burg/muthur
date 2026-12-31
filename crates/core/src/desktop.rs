@@ -69,16 +69,15 @@ pub enum Instruction {
     StopWorkers,
     /// The user keeps the app open after `Closing`.
     KeepOpen,
-    /// Every provider with its settings, for all projects or as they are for one. Answers `Vec<provider::View>`.
-    Providers(Option<String>),
-    /// Switch a provider (its id) on or off. Answers as `Providers(None)`. Err names what needs it.
+    /// Every provider with its settings. Answers `Vec<provider::View>`.
+    Providers,
+    /// Switch a provider (its id) on or off. Answers as `Providers`. Err names what needs it.
     SwitchProvider(String, bool),
-    /// Store a setting of a provider, or go back to what counts without it. Answers as `Providers(project)`.
+    /// Store a setting of a provider, or go back to what counts without it. Answers as `Providers`.
     SetForProvider {
         provider: String,
         setting: String,
         value: Option<String>,
-        project: Option<String>,
     },
     /// Use this agent provider for MUTHUR and every worker. Answers `agents::Change`: what the user must confirm first, or that it is
     /// done. Err names the workers that still work.
@@ -87,7 +86,7 @@ pub enum Instruction {
         confirmed: bool,
     },
     /// Keep a secret of a provider in the operating system's credential store, or remove it (None). Only the user can: no
-    /// command of `mu` does. Answers as `Providers(None)`. Err: it was not saved, and why.
+    /// command of `mu` does. Answers as `Providers`. Err: it was not saved, and why.
     SetSecret {
         provider: String,
         setting: String,
@@ -110,7 +109,7 @@ impl Instruction {
     pub fn effect(&self) -> Effect {
         use Instruction::*;
         match self {
-            TaskDetail(..) | PullRequestSeen(..) | Providers(_) | MuConfirmed => Effect::Reads,
+            TaskDetail(..) | PullRequestSeen(..) | Providers | MuConfirmed => Effect::Reads,
             MuRuns(..) | CloseMu(..) => Effect::Ends,
             _ => Effect::Changes,
         }
@@ -263,18 +262,18 @@ pub fn carry_out(request: Instruction) -> Result<Value, String> {
                 }
             };
         }
-        Providers(project) => return encode(provider::views(&home, project.as_deref())?),
+        Providers => return encode(provider::views(&home)?),
         SwitchProvider(id, on) => {
             provider::switch(&home, id, *on, false)?;
-            return encode(provider::views(&home, None)?);
+            return encode(provider::views(&home)?);
         }
-        SetForProvider { provider: id, setting, value, project } => {
-            provider::put(&home, id, setting, value.as_deref(), project.as_deref(), false)?;
-            return encode(provider::views(&home, project.as_deref())?);
+        SetForProvider { provider: id, setting, value } => {
+            provider::put(&home, id, setting, value.as_deref(), false)?;
+            return encode(provider::views(&home)?);
         }
         SetSecret { provider, setting, value } => {
             credentials::put(&home, provider, setting, value.as_ref())?;
-            return encode(provider::views(&home, None)?);
+            return encode(provider::views(&home)?);
         }
         _ => {}
     }
@@ -342,7 +341,7 @@ pub fn carry_out(request: Instruction) -> Result<Value, String> {
         UseAgentProvider { provider, confirmed } => encode(agents::change_provider(&ctx, &provider, confirmed)?),
         AllowOnce(id, digest) => encode(allow_once(&ctx, &id, &digest)?),
         Deny(id) => encode(deny(&ctx, &id)?),
-        StartMu { .. } | MuConfirmed | MuRuns(..) | CloseMu(..) | Closing | StopWorkers | KeepOpen | Providers(_) | SwitchProvider(..) | SetForProvider { .. } | SetSecret { .. } => {
+        StartMu { .. } | MuConfirmed | MuRuns(..) | CloseMu(..) | Closing | StopWorkers | KeepOpen | Providers | SwitchProvider(..) | SetForProvider { .. } | SetSecret { .. } => {
             unreachable!("answered above")
         }
     }

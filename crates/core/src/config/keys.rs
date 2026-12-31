@@ -63,8 +63,8 @@ pub(super) enum Scope {
     Top,
     Section(&'static str),
     Project(String),
-    /// The block of a provider, for all projects or in the entry of one.
-    Provider(Option<String>, String),
+    /// The block of a provider.
+    Provider(String),
 }
 
 #[derive(Clone, Debug)]
@@ -97,20 +97,20 @@ impl Op {
 
 pub(super) fn key_list(project: bool) -> String {
     let t = if project { PROJECT_KEYS } else { TOP_KEYS };
-    t.iter().map(|k| k.0).chain(["providers.<provider>.<setting>"]).collect::<Vec<_>>().join(", ")
+    t.iter().map(|k| k.0).chain((!project).then_some("providers.<provider>.<setting>")).collect::<Vec<_>>().join(", ")
 }
 
 pub(super) fn resolve(project: Option<&str>, key: &str) -> Result<Target, String> {
     let key = key.trim();
     if let Some(k) = key.strip_prefix("providers.") {
+        if let Some(project) = project {
+            return Err(refuse(format!("providers are set up once for all projects - leave out --project. What the entry of {project} still holds is removed with mu config unset --project {project} providers")));
+        }
         let (id, f) = of_provider(k)?;
         if f.secret() {
             return Err(refuse(format!("{key} is a secret: only the user enters it, in the app. It is not kept in projects.yaml, and no command shows or changes it")));
         }
-        if project.is_some() && !f.per_project {
-            return Err(refuse(format!("{key} is the same for all projects - leave out --project")));
-        }
-        return Ok(Target { scope: Scope::Provider(project.map(String::from), id.into()), key: f.id.into(), kind: Kind::Provider(f), shown: key.into() });
+        return Ok(Target { scope: Scope::Provider(id.into()), key: f.id.into(), kind: Kind::Provider(f), shown: key.into() });
     }
     if let Some(id) = project {
         if key == "id" {

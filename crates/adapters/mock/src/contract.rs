@@ -38,7 +38,7 @@ pub fn identity(p: &(impl Provider + ?Sized)) {
     assert!(plain(p.id(), '-'), "{who}: the id is lowercase letters, digits and -");
     for (n, f) in p.settings().iter().enumerate() {
         assert!(plain(f.id, '_') && f.id != provider::ENABLED && p.settings()[..n].iter().all(|o| o.id != f.id), "{who}: the id {} is allowed and used once", f.id);
-        assert!(!f.secret() || !f.per_project && f.default.is_none(), "{who}: the secret {} has no default and is the same for all projects", f.id);
+        assert!(!f.secret() || f.default.is_none(), "{who}: the secret {} has no default", f.id);
         assert!(!f.label.is_empty() && f.description.ends_with('.'), "{who}: {} is explained to the user", f.id);
         if let Kind::Choice { options, other } | Kind::Choices { options, other } = f.kind {
             assert!(other || !options.is_empty(), "{who}: {} can be chosen", f.id);
@@ -46,7 +46,7 @@ pub fn identity(p: &(impl Provider + ?Sized)) {
         }
     }
     // what is saved comes back, and a secret is never part of it
-    let v = provider::values(p, &Value::Null, None);
+    let v = provider::values(p, &Value::Null);
     assert!(v.problems.is_empty() && p.settings().iter().all(|f| v.get(f.id).is_some() == f.default.is_some()), "{who}: {v:?}");
 }
 
@@ -55,7 +55,7 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
     let who = cli.name();
     assert!(!cli.id().is_empty() && !cli.id().contains([':', ' ']), "{who}: the id is part of `<id>:<session>`");
     identity(cli);
-    let values = provider::values(cli, &Value::Null, None);
+    let values = provider::values(cli, &Value::Null);
     let model = cli.default_worker_model();
     assert!(check_model(cli, "no such model; rm").is_err(), "{who}");
 
@@ -320,9 +320,9 @@ pub fn request_channel(ch: &dyn RequestChannel, setup: &channel::Setup, end: &dy
     assert!(can.shows > 0 && (can.decides || !can.confirms) && (can.decides || can.writes > 0), "{who}: {can:?}");
     let named = ch.answerers(&setup.set);
     assert!(named.len() == 2 && named[0] != named[1], "{who}: {named:?}");
-    assert!(ch.answerers(&provider::values(ch, &Value::Null, None)).is_empty(), "{who}: nobody unless the user says so");
+    assert!(ch.answerers(&provider::values(ch, &Value::Null)).is_empty(), "{who}: nobody unless the user says so");
 
-    assert!(!ch.place(&setup.set).is_empty() && ch.place(&setup.set) != ch.place(&provider::values(ch, &Value::Null, None)), "{who}: the settings say where");
+    assert!(!ch.place(&setup.set).is_empty() && ch.place(&setup.set) != ch.place(&provider::values(ch, &Value::Null)), "{who}: the settings say where");
 
     let hush = |f: Failure| {
         let (Failure::Again(t) | Failure::Gone(t)) = f;

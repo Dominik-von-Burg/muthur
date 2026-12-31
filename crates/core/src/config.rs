@@ -70,7 +70,7 @@ pub(crate) fn set_agent_provider(home: &Path, id: &str) -> Result<Value, String>
 
 /// The switch of a provider; None: as it comes.
 pub(crate) fn switch(home: &Path, provider: &str, on: Option<bool>, dry: bool) -> Result<Value, String> {
-    let t = Target { scope: Scope::Provider(None, provider.into()), key: crate::provider::ENABLED.into(), kind: Kind::Bool, shown: provider.into() };
+    let t = Target { scope: Scope::Provider(provider.into()), key: crate::provider::ENABLED.into(), kind: Kind::Bool, shown: provider.into() };
     write_change(home, dry, &|cfg| {
         let old = cfg.clone();
         match on {
@@ -166,7 +166,7 @@ fn change(home: &Path, project: Option<&str>, key: &str, op: &str, raw: Option<&
 
 /// Keys that are no settings themselves: at the top level, and in a project's entry. The block `mu` has none.
 const TOP_PARTS: &[&str] = &["mu", "projects", "providers"];
-const PROJECT_PARTS: &[&str] = &["id", "providers"];
+const PROJECT_PARTS: &[&str] = &["id"];
 /// Settings of earlier releases that a file may still hold, at the top level and in a project's entry: without effect, and
 /// not worth a warning. Who merges chooses the merge method.
 const RETIRED: (&str, &str) = ("merge_methods", "merge_method");
@@ -175,7 +175,7 @@ const RETIRED: (&str, &str) = ("merge_methods", "merge_method");
 fn left_over(home: &Path, project: Option<&str>, key: &str) -> Result<Option<Target>, String> {
     let mut parts = key.split('.');
     let (scope, name) = match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some("providers"), Some(id), Some(k), None) => (Scope::Provider(project.map(String::from), id.into()), k),
+        (Some("providers"), Some(id), Some(k), None) if project.is_none() => (Scope::Provider(id.into()), k),
         (Some("mu"), Some(k), None, None) if project.is_none() => (Scope::Section("mu"), k),
         (Some(k), None, None, None) if !(if project.is_some() { PROJECT_PARTS } else { TOP_PARTS }).contains(&k) => (project.map_or(Scope::Top, |id| Scope::Project(id.into())), k),
         _ => return Ok(None),
@@ -186,7 +186,7 @@ fn left_over(home: &Path, project: Option<&str>, key: &str) -> Result<Option<Tar
 }
 
 /// Every key in `cfg` that MUTHUR does not know, a sentence each, and what to do: it has no effect, and that must not go
-/// unnoticed. Those in the blocks of the providers: `provider::problems`.
+/// unnoticed. Those in the blocks of the providers, also in entries of projects: `provider::problems`.
 pub(crate) fn unknown_keys(cfg: &Value) -> Vec<(String, String)> {
     let projects = project_entries(cfg).map(|p| (p, p["id"].as_str(), "", PROJECT_PARTS));
     let blocks = [(cfg, None, "", TOP_PARTS), (&cfg["mu"], None, "mu.", &[])].into_iter().chain(projects);
@@ -194,7 +194,7 @@ pub(crate) fn unknown_keys(cfg: &Value) -> Vec<(String, String)> {
     for (block, project, prefix, parts) in blocks {
         for k in block.as_object().into_iter().flat_map(|b| b.keys()).filter(|k| !parts.contains(&k.as_str())) {
             let key = format!("{prefix}{k}");
-            if key == if project.is_some() { RETIRED.1 } else { RETIRED.0 } {
+            if key == if project.is_some() { RETIRED.1 } else { RETIRED.0 } || (project.is_some() && key == "providers") {
                 continue;
             }
             if resolve(project, &key).is_err() {
@@ -406,6 +406,16 @@ mod tests {
         }
         assert!(std::fs::read_to_string(d.join("projects.yaml")).unwrap().contains("hush-4"), "hidden, not changed");
         assert!(!format!("{:?}", crate::provider::problems(&load(&d).unwrap())).contains("hush"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn what_a_project_holds_of_providers_loads_and_can_be_removed() {
+        let d = home("of-project", b"projects:\n  - id: a\n    providers:\n      claude: {permission_mode: plan}\n");
+        assert!(unknown_keys(&load(&d).unwrap()).is_empty(), "provider::problems says it, with the values");
+        assert!(change(&d, Some("a"), "providers.claude.permission_mode", "unset", None, false).unwrap_err().contains("leave out --project"));
+        change(&d, Some("a"), "providers", "unset", None, false).unwrap();
+        assert!(load(&d).unwrap()["projects"][0].get("providers").is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
 

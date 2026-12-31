@@ -173,7 +173,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
     if parked.is_some() && (asked.is_some() || asked_effort.is_some()) {
         return Err(refuse(format!("the parked worker of {id} keeps its model and thinking level - leave out --model and --effort to go on with it, or begin afresh with --restart")));
     }
-    let values = provider::values(cli, &ctx.cfg, Some(p));
+    let values = provider::values(cli, &ctx.cfg);
     values.usable(cli, &[COORDINATOR_MODEL, COORDINATOR_EFFORT])?;
     let (model, effort) = if parked.is_some() {
         ("", None)

@@ -18,13 +18,7 @@ pub(super) fn apply(cfg: &mut Value, t: &Target, op: &Op) -> Result<(), String> 
         Scope::Top => root,
         Scope::Section(s) => section_map(root, s)?,
         Scope::Project(id) => project_map(root, id)?,
-        Scope::Provider(project, id) => {
-            let holder = match project {
-                Some(p) => project_map(root, p)?,
-                None => root,
-            };
-            section_map(section_map(holder, "providers")?, id)?
-        }
+        Scope::Provider(id) => section_map(section_map(root, "providers")?, id)?,
     };
     let k = t.key.as_str();
     let not_set = || refuse(format!("{} is not set - nothing to {}", t.shown, op.name()));
@@ -62,13 +56,9 @@ pub(super) fn apply(cfg: &mut Value, t: &Target, op: &Op) -> Result<(), String> 
             }
         }
     }
-    if let Scope::Provider(project, id) = &t.scope {
-        let holder = match project {
-            Some(p) => project_map(root, p)?,
-            None => root,
-        };
-        drop_empty(section_map(holder, "providers")?, id);
-        drop_empty(holder, "providers");
+    if let Scope::Provider(id) = &t.scope {
+        drop_empty(section_map(root, "providers")?, id);
+        drop_empty(root, "providers");
     }
     Ok(())
 }
@@ -120,8 +110,7 @@ pub(super) fn current(cfg: &Value, t: &Target) -> Value {
         Scope::Top => cfg[t.key.as_str()].clone(),
         Scope::Section(s) => cfg[*s][t.key.as_str()].clone(),
         Scope::Project(id) => project_entries(cfg).find(|p| p["id"] == *id).map_or(Value::Null, |p| p[t.key.as_str()].clone()),
-        Scope::Provider(None, id) => cfg["providers"][id][t.key.as_str()].clone(),
-        Scope::Provider(Some(p), id) => project_entries(cfg).find(|e| e["id"] == *p).map_or(Value::Null, |e| e["providers"][id][t.key.as_str()].clone()),
+        Scope::Provider(id) => cfg["providers"][id][t.key.as_str()].clone(),
     }
 }
 
@@ -132,8 +121,7 @@ pub(super) fn present(cfg: &Value, t: &Target) -> bool {
         Scope::Top => cfg.get(k),
         Scope::Section(s) => cfg[*s].get(k),
         Scope::Project(id) => project_entries(cfg).find(|p| p["id"] == *id).and_then(|p| p.get(k)),
-        Scope::Provider(None, id) => cfg["providers"][id].get(k),
-        Scope::Provider(Some(p), id) => project_entries(cfg).find(|e| e["id"] == *p).and_then(|e| e["providers"][id].get(k)),
+        Scope::Provider(id) => cfg["providers"][id].get(k),
     }
     .is_some()
 }
@@ -179,15 +167,14 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_providers_setting_has_a_block_for_all_projects_and_one_in_a_project() {
+    fn a_providers_setting_has_one_block_for_all_projects() {
         let cli = crate::adapters::default_agent().id();
         let (all, before, after) = ch(None, "providers.claude.permission_mode", "set", Some("auto")).unwrap();
         assert_eq!((before, after, &all["providers"]), (Value::Null, json!("auto"), &json!({cli: {"permission_mode": "auto"}})));
-        let (one, _, after) = ch(Some("a"), "providers.claude.permission_mode", "set", Some("plan")).unwrap();
-        assert_eq!((after, &one["projects"][0]["providers"], &one["providers"]), (json!("plan"), &json!({cli: {"permission_mode": "plan"}}), &Value::Null));
+        assert!(resolve(Some("a"), "providers.claude.permission_mode").unwrap_err().contains("once for all projects"));
         // the last one takes its block along
-        let t = resolve(Some("a"), "providers.claude.permission_mode").unwrap();
-        let mut back = one;
+        let t = resolve(None, "providers.claude.permission_mode").unwrap();
+        let mut back = all;
         apply(&mut back, &t, &Op::Unset).unwrap();
         assert_eq!(back, parse_cfg(YAML).unwrap());
         assert!(apply(&mut back, &t, &Op::Unset).unwrap_err().contains("not set"));
@@ -205,7 +192,7 @@ pub(super) mod tests {
             (None, "providers.nobody.model", "opus"),
             (Some("a"), "providers.claude.coordinator_model", "opus"),
             (Some("a"), "providers.beads.prefix", "x"),
-            (Some("zzz"), "providers.claude.permission_mode", "auto"),
+            (Some("a"), "providers.claude.permission_mode", "auto"),
             (None, "mu.context_limit", "250000"),
             (None, "mu.context_limit", "many"),
             (None, "mu_repo", "no-slash"),

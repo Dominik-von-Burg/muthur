@@ -183,7 +183,7 @@ fn wanted(home: &Path, ch: &dyn RequestChannel) -> Result<Setup, Connection> {
     if !provider::enabled(ch, &held.cfg) {
         return Err(Connection::Off);
     }
-    let set = provider::values(ch, &held.cfg, None);
+    let set = provider::values(ch, &held.cfg);
     set.usable(ch, &[]).map_err(Connection::Unusable)?;
     Ok(Setup { home: home.into(), set })
 }

@@ -82,7 +82,7 @@ fn setting(users: &[&str]) -> Value {
 }
 
 fn setup(slack: &Slack, home: &Path) -> Setup {
-    Setup { home: home.into(), set: values(slack, &json!({"providers": {"slack": setting(&["U1", "U2"])}}), None) }
+    Setup { home: home.into(), set: values(slack, &json!({"providers": {"slack": setting(&["U1", "U2"])}})) }
 }
 
 /// The people in a channel of their own Slack.
@@ -133,7 +133,7 @@ fn settings_that_cannot_work_are_named() {
         assert!(f.parse(good).is_ok(), "{good}");
         assert!(!f.parse(bad).unwrap_err().contains(bad), "{bad}");
     }
-    let set = values(&SLACK, &json!({"providers": {"slack": setting(&["U1", "T9/U1"])}}), None);
+    let set = values(&SLACK, &json!({"providers": {"slack": setting(&["U1", "T9/U1"])}}));
     assert_eq!(SLACK.answerers(&set), ["T1/U1", "T9/U1"], "the same number in another workspace is somebody else");
 }
 
@@ -161,7 +161,7 @@ fn trouble_is_told_apart_and_gives_nothing_away() {
         met.push(e);
     }
     f.state().trouble.clear();
-    let e = slack.connect(&Setup { set: values(&slack, &other, None), ..set.clone() }).err().unwrap();
+    let e = slack.connect(&Setup { set: values(&slack, &other), ..set.clone() }).err().unwrap();
     assert!(matches!(&e, Failure::Gone(w) if w.contains("another workspace")), "{e:?}");
     met.push(e);
     let nobody = Slack { api: "http://127.0.0.1:9/api" };
@@ -602,7 +602,7 @@ fn without_usable_settings_only_the_app_answers() {
     s.settings(setting(&["U1"]));
     s.f.state().trouble = [("auth.test".to_string(), "invalid_auth".to_string())].into();
     s.start();
-    let shown = || mu_core::provider::views(&s.home, None).unwrap().into_iter().find(|v| v.id == "slack").unwrap();
+    let shown = || mu_core::provider::views(&s.home).unwrap().into_iter().find(|v| v.id == "slack").unwrap();
     until("the reason shows", || matches!(shown().connection, Some(Connection::Unusable(why)) if why == "Slack refuses the bot token (invalid_auth)"));
     assert!(!serde_json::to_string(&shown()).unwrap().contains(HUSH));
     s.f.state().trouble.clear();

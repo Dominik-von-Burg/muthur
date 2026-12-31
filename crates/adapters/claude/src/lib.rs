@@ -40,8 +40,7 @@ const SETTINGS: &[Field] = &[
         "What a new worker may do without asking (Claude Code's --permission-mode). Where auto mode is not available, Claude Code starts the worker in default, which asks.",
         Kind::Choice { options: &["default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"], other: false },
     )
-    .default("auto")
-    .per_project(),
+    .default("auto"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, from its next start on. Not set: Claude Code's own default.", Kind::Choice { options: MODELS, other: true })
         .check(known_model),
     // a model without the chosen level runs at its next lower one

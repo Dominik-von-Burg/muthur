@@ -3140,7 +3140,7 @@ fn only_the_mu_session_is_denied_never_a_worker() {
     assert!(e.pipe(&["hook", "pretool", "--mu"], &input.to_string()).stdout.contains("deny"));
 }
 
-/// Without the setting a worker starts in auto mode; a value set for all projects or for one counts.
+/// Without the setting a worker starts in auto mode; only the value set for all projects counts.
 #[test]
 fn a_worker_starts_in_auto_unless_a_permission_mode_is_set() {
     let e = Env::new("permmode");
@@ -3161,8 +3161,17 @@ fn a_worker_starts_in_auto_unless_a_permission_mode_is_set() {
     assert_eq!(mode("Write the release notes"), "auto");
     e.ok(&["config", "set", "providers.claude.permission_mode", "default"]);
     assert_eq!(mode("Check the links"), "default", "set for all projects");
-    e.ok(&["config", "set", "--project", "alpha", "providers.claude.permission_mode", "acceptEdits"]);
-    assert_eq!(mode("Tidy the readme"), "acceptEdits", "the project's comes first");
+    assert_eq!(e.mu(&["config", "set", "--project", "alpha", "providers.claude.permission_mode", "acceptEdits"]).code, 2);
+    // a block in a project's entry from when it could have its own: loads, is said, and does not count
+    e.close_to_edit();
+    let cfg = std::fs::read_to_string(&file).unwrap();
+    let of_project = "  worktree: false\n  providers:\n    claude:\n      permission_mode: acceptEdits\n";
+    assert!(cfg.contains("  worktree: false\n"), "{cfg}");
+    std::fs::write(&file, cfg.replace("  worktree: false\n", of_project)).unwrap();
+    assert_eq!(mode("Tidy the readme"), "default", "the one for all projects counts");
+    let said = e.text(&["startup"]);
+    assert!(said.contains("providers of project alpha") && said.contains("permission_mode: acceptEdits"), "{said}");
+    e.ok(&["config", "unset", "--project", "alpha", "providers"]);
 }
 
 #[test]
@@ -3705,15 +3714,14 @@ fn another_agent_cli_runs_every_worker() {
     }
     let (a, b) = (e.new_task("In alpha"), beta_task(&e, "In beta"));
     e.ok(&["config", "set", "providers.mock.tools", "read, shell"]);
-    e.ok(&["config", "set", "providers.mock.retries", "1"]);
-    e.ok(&["config", "set", "--project", "beta", "providers.mock.retries", "4"]);
+    e.ok(&["config", "set", "providers.mock.retries", "4"]);
     let sb = e.ok(&["agent", "start", "beta", &b]);
     let sa = e.ok(&["agent", "start", "alpha", &a]);
     let runs = || serde_json::from_str::<Value>(&std::fs::read_to_string(e.mock.join("mock-agent.json")).unwrap()).unwrap()["runs"].clone();
     assert_eq!(
         (runs()[0]["retries"].clone(), runs()[1]["retries"].clone(), runs()[0]["tools"].clone()),
-        (json!("4"), json!("1"), json!(["read", "shell"])),
-        "its own settings reach it: the project's, then the general one"
+        (json!("4"), json!("4"), json!(["read", "shell"])),
+        "the settings reach every project's workers"
     );
     assert_eq!((sa["agent"].as_str(), sb["agent"].as_str(), sb["session_id"].as_str(), sb["model"].as_str()), (Some("mock"), Some("mock"), Some("run-1"), Some("tiny-1")));
     assert_eq!(e.issue(&a)["metadata"]["exec_thread"], "mock:run-2");
@@ -3756,7 +3764,7 @@ fn another_agent_cli_runs_every_worker() {
         })
     };
     park(json!([]));
-    e.ok(&["config", "set", "--project", "beta", "providers.mock.retries", "2"]);
+    e.ok(&["config", "set", "providers.mock.retries", "2"]);
     assert_eq!(e.ok(&["agent", "start", "beta", &b])["session_id"], "run-1");
     assert_eq!(runs()[0]["retries"], "2", "a resumed one gets the settings again, as they are now");
     // the registry counts in seconds: what MUTHUR recorded in this one would count instead
@@ -4526,9 +4534,9 @@ fn mu_starts_and_renews_with_the_chosen_model_and_thinking_level() {
     let args = |o: &Out| o.json()["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect::<Vec<_>>();
     let flag = |o: &Out, name: &str| args(o).iter().position(|a| a == name).map(|i| args(o)[i + 1].clone());
     let flags = |o: &Out| (flag(o, "--model"), flag(o, "--effort"));
-    let choose = |setting: &str, value: Value| desktop(&e, json!({"SetForProvider": {"provider": "claude", "setting": setting, "value": value, "project": null}}));
+    let choose = |setting: &str, value: Value| desktop(&e, json!({"SetForProvider": {"provider": "claude", "setting": setting, "value": value}}));
     let setting = |id: &str| {
-        let all = desktop(&e, json!({"Providers": null})).json();
+        let all = desktop(&e, json!("Providers")).json();
         let claude = all.as_array().unwrap().iter().find(|p| p["id"] == "claude").unwrap();
         claude["settings"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap().clone()
     };
@@ -6151,7 +6159,7 @@ fn a_copilot_worker_that_cannot_run_as_asked_is_not_started() {
 #[test]
 fn copilot_permissions_follow_the_setting() {
     let e = on_copilot("copilot-all");
-    e.ok(&["config", "set", "--project", "alpha", "providers.copilot.permissions", "all"]);
+    e.ok(&["config", "set", "providers.copilot.permissions", "all"]);
     let id = e.new_task("On Copilot");
     e.ok(&["agent", "start", "alpha", &id]);
     e.ok(&["agent", "tell", "alpha", &id, "RUN<npm test>"]);
@@ -7542,24 +7550,22 @@ fn every_provider_is_managed_the_same_way_from_the_app_and_mu() {
     let one = |all: Value, id: &str| all.as_array().unwrap().iter().find(|p| p["id"] == id).unwrap().clone();
     let show = |id: &str| e.ok(&["provider", "show", id]);
     let field = |p: &Value, id: &str| p["settings"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap().clone();
-    assert_eq!(e.ok(&["provider", "list", "--json"]), in_app(json!({"Providers": null})), "the same facts");
+    assert_eq!(e.ok(&["provider", "list", "--json"]), in_app(json!("Providers")), "the same facts");
     let mock = show("mock");
     assert!(mock["category"] == "agent" && mock["capabilities"].as_array().unwrap().iter().any(|c| c[1] == false), "{mock}");
     let retries = field(&mock, "retries");
     assert_eq!((retries["kind"].as_str(), retries["stored"].clone(), retries["value"].clone()), (Some("choice"), Value::Null, json!("2")));
 
-    // mu writes, the window shows it, and the other way round; a project's value stands apart
+    // mu writes, the window shows it, and the other way round
     e.ok(&["provider", "set", "mock", "retries", "3"]);
-    assert_eq!(field(&one(in_app(json!({"Providers": null})), "mock"), "retries")["value"], "3");
-    let set = |setting: &str, value: Value, project: Value| desktop(&e, json!({"SetForProvider": {"provider": "mock", "setting": setting, "value": value, "project": project}}));
-    assert_eq!(field(&one(set("retries", json!("5"), json!("beta")).json(), "mock"), "retries")["value"], "5");
-    let beta = field(&e.ok(&["provider", "show", "mock", "--project", "beta"]), "retries");
-    assert_eq!((beta["stored"].clone(), field(&show("mock"), "retries")["stored"].clone()), (json!("5"), json!("3")));
-    assert_eq!(e.ok(&["config", "get", "--project", "beta", "providers.mock.retries"])["value"], "5", "one place for all");
+    assert_eq!(field(&one(in_app(json!("Providers")), "mock"), "retries")["value"], "3");
+    let set = |setting: &str, value: Value| desktop(&e, json!({"SetForProvider": {"provider": "mock", "setting": setting, "value": value}}));
+    assert_eq!(field(&one(set("retries", json!("5")).json(), "mock"), "retries")["value"], "5");
+    assert_eq!(e.ok(&["config", "get", "providers.mock.retries"])["value"], "5", "one place");
     for _ in 0..2 {
-        e.ok(&["provider", "unset", "mock", "retries", "--project", "beta"]);
+        e.ok(&["provider", "unset", "mock", "retries"]);
     }
-    assert_eq!(field(&e.ok(&["provider", "show", "mock", "--project", "beta"]), "retries")["value"], "3");
+    assert_eq!(field(&show("mock"), "retries")["value"], "2");
 
     // refused with the reason, nothing changed
     let yaml = || std::fs::read_to_string(e.home.join("projects.yaml")).unwrap();
@@ -7567,7 +7573,7 @@ fn every_provider_is_managed_the_same_way_from_the_app_and_mu() {
     for (args, why) in [
         (&["provider", "set", "mock", "retries", "9"][..], "one of 0, 1"),
         (&["provider", "set", "mock", "mood", "angry"], "calm"),
-        (&["provider", "set", "mock", "mood", "calm", "--project", "beta"], "same for all projects"),
+        (&["provider", "set", "mock", "mood", "calm", "--project", "beta"], "unknown flag --project"),
         (&["provider", "set", "mock", "nope", "1"], "unknown setting"),
         (&["provider", "set", "nobody", "x", "1"], "unknown provider"),
         (&["provider", "show", "nobody"], "unknown provider"),
