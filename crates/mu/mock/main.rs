@@ -673,8 +673,17 @@ fn gh(d: &Path, args: &[String]) -> R<String> {
     if a.first() == Some(&"issue") && d.join("issues-fail").exists() {
         return Err("GraphQL: API rate limit exceeded for user ID 1.".into());
     }
+    // gh before 2.50 does not know this field of an issue
+    if a.first() == Some(&"issue") && fields.is_some_and(|f| f.split(',').any(|f| f == "stateReason")) {
+        return Err("Unknown JSON field: \"stateReason\"\nAvailable fields:\n  title\n  updatedAt\n  url".into());
+    }
     match a.as_slice() {
         ["api", "user", ..] => Ok(pretty(&json!({"login": user}))),
+        ["api", path] if path.starts_with("repos/") && path.contains("/issues/") => {
+            let (r, n) = path["repos/".len()..].split_once("/issues/").unwrap();
+            let it = repo_mut(&mut st, r)?["issues"].as_array().and_then(|a| a.iter().find(|x| x["number"].to_string() == n)).cloned().ok_or("gh: Not Found (HTTP 404)")?;
+            Ok(pretty(&json!({"number": it["number"], "state_reason": it["stateReason"].as_str().map(str::to_lowercase)})))
+        }
         ["repo", "view", r, ..] => {
             let r = &renamed(&st, r);
             // a repository has issues unless it says not; one the mock does not know has none

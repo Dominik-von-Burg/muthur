@@ -74,9 +74,9 @@ A test makes a session act with `claude mock <short-id|session-id|name> <step>..
 
 `claude mock add '<json>'` adds a raw entry (a session MUTHUR did not launch, e.g. for duplicates).
 
-**gh**: `api user`; `repo view --json <merge flags>`; `pr view|list|diff|comment|merge` (merge refuses `--admin`/`--auto`, a
+**gh**: `api user`; `api repos/<repo>/issues/<n>` (why an issue is closed); `repo view --json <merge flags>`; `pr view|list|diff|comment|merge` (merge refuses `--admin`/`--auto`, a
 method the repo does not allow, and a head that differs from `--match-head-commit`); `issue list --search|--limit|view|create|edit --add-assignee|comment|close|reopen`
-(a file `mock\issues-fail` makes every `gh issue` fail as over the rate limit).
+(a file `mock\issues-fail` makes every `gh issue` fail as over the rate limit; like gh before 2.50, `gh issue` refuses the field `stateReason`).
 State is `mock\gh.json`: `{user, repos: {"owner/repo": {merge_methods, prs: [...], issues: [...]}}}`; tests edit it to
 push a new head or add comments.
 
@@ -118,7 +118,7 @@ call that does not go that way is the app's own read-only `gh` (below).
   `--version`; also `stop <short>` of another session named muthur before a MUTHUR session starts). The app starts no `claude` by
   itself: it asks the core (`StartMu`) and runs the command line it gets back (`--session-id <uuid> -n muthur --settings ... [prompt]`)
   in a ConPTY. Claude Code then calls `mu.exe hook <event>` / `statusline`.
-- **gh**: `crates/adapters/github` only. The core runs `issue list|view|create|edit|close|reopen` and `api user` for a project with the setting `issues`
+- **gh**: `crates/adapters/github` only. The core runs `issue list|view|create|edit|close|reopen`, `api repos/<repo>/issues/<n>` and `api user` for a project with the setting `issues`
   (`issues.rs`) and `repo view <repo> --json nameWithOwner` in `mu doctor`; never anything about a PR. For PRs the tests play the
   worker or the MUTHUR session: the hook leaves merge permission to the native CLI, while tests exercise the reviewed head and action outcome. The app reads PRs with a `gh` of its own (`read.rs`):
   the first `gh.exe` on PATH, not `MU_GH`, so the mock does not stand in for it.
