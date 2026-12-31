@@ -4524,7 +4524,10 @@ fn an_interrupted_worker_leaves_unconfirmed_approvals_unknown() {
     e.ok(&["shutdown", "clear"]);
     e.ok(&["agent", "start", "alpha", &task]);
     let resume = e.calls("claude").into_iter().rev().find(|a| a.contains(&"--resume".to_string())).unwrap();
-    assert!(resume.last().unwrap().contains("Check the actual outcome"), "{resume:?}");
+    assert_eq!(resume.last().unwrap(), &format!("Work on {task}."));
+    let task = e.issue(&task);
+    let notes = task["notes"].as_str().unwrap();
+    assert!(notes.contains("Check the actual outcome of any interrupted approved action before retrying"), "{notes}");
 }
 
 #[test]
