@@ -34,8 +34,8 @@ pub struct Session {
     pub waiting_for: String,
     /// When its last turn began.
     pub turn_at: String,
-    /// Something it started still ran when its last turn ended.
-    pub background: bool,
+    /// Something it started or scheduled was to wake it when its last turn ended. None: not known, or no turn has ended since it began.
+    pub background: Option<bool>,
     /// When closing MUTHUR stopped it (`agents::closing`): while its process is gone, it is parked. Empty: it was not.
     pub closed_at: String,
     /// What the user allowed and it may be doing right now: `<request id> <command>`. Empty once its turn is over.
@@ -69,7 +69,7 @@ impl Session {
             state_at: s(v, "state_at"),
             waiting_for: s(v, "waiting_for"),
             turn_at: s(v, "turn_at"),
-            background: v["background"] == true,
+            background: v["background"].as_bool(),
             closed_at: s(v, "closed_at"),
             acting: s(v, "acting"),
             process: Process::deserialize(&v["process"]).ok(),

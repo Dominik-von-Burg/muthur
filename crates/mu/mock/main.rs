@@ -573,7 +573,9 @@ fn drive(d: &Path, who: &str, steps: &[&str]) -> R<String> {
                 .collect(),
             // `continued`: the turn a blocked Stop made it go on with ends; `background`: something it started still runs
             "idle" | "continued" | "background" => {
-                set_live(s, "idle", "idle", "");
+                // seen with 2.1.358: a session whose shell still runs is listed as busy
+                let (state, status) = if verb == "background" { ("working", "busy") } else { ("idle", "idle") };
+                set_live(s, state, status, "");
                 let tasks = if verb == "background" { json!([{"id": "task-001", "type": "shell", "status": "running", "description": "build", "command": "cargo build"}]) } else { json!([]) };
                 let o = fire(d, s, "Stop", json!({"stop_hook_active": verb == "continued", "last_assistant_message": arg, "background_tasks": tasks, "session_crons": []}));
                 if o.iter().any(|x| x.contains("\"block\"")) {

@@ -351,9 +351,9 @@ pub enum Event {
     SessionStarted,
     /// A prompt arrived: a turn begins.
     TurnStarted,
-    /// `background`: something the session started still runs and will wake it.
+    /// `background`: something the session started or scheduled will wake it. None: the CLI does not say.
     TurnEnded {
-        background: bool,
+        background: Option<bool>,
     },
     /// The session waits for the user to allow something.
     NeedsPermission(String),

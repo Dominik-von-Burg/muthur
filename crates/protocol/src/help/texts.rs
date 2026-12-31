@@ -169,6 +169,7 @@ answers, the task gets one note with the question and the answer. The question e
 It appears in the mu inbox and the app, with its files: a click shows Markdown, images and scripts in the app and opens anything else in its own program.
 A question about a file always gets that file: nobody can judge a slide or a draft from its description. The user is shown the copy, so the content they decide on
 stays the one from the question; when the original changes or disappears later, they are told. An approval whose --content can no longer be shown is refused.
+Give options and a recommendation unless the question is truly open.
 flags:
   --question T    the question
   --context T     the facts needed to decide
@@ -185,7 +186,7 @@ flags:
 output: {id: the request, r12, project, task, replaces, digest, next}
 refused (2): no such task or a closed one, no --question, bad --options JSON, --recommend not an option key, unreadable --content or --file, a folder, a web page without --name, --replaces that is no question.
 example: mu ask web-dashboard web-12 --question \"Post the sprint summary to Jira WEB-77?\" --approval --action \"jira-comment: WEB-77\" --content C:/tmp/summary.md --name \"Sprint summary\"
-example: mu ask web-dashboard web-12 --question \"Is this slide ready to send?\" --approval --file \"C:/work/Q4 deck.pptx\" --name \"Q4 deck\"",
+example: mu ask web-dashboard web-12 --question \"Which date format should the report use?\" --options '[{\"key\":\"A\",\"label\":\"2026-12-31\"},{\"key\":\"B\",\"label\":\"31.12.2026\"}]' --recommend A",
 )];
 
 const SHUTDOWN: &[Cmd] = &[(
@@ -477,9 +478,10 @@ which also writes the usage snapshot). Stop rules:
     this one call, and the hook waits with the prompt, at most 23 hours, and answers it with the user's Allow or Deny. The prompt in the worker's terminal works as ever:
     whichever answer comes first counts, and the request is withdrawn when the worker went on without one from here. Nothing is allowed for later calls.
   after-turn (MUTHUR; runs in the background from the session start and after each turn, one at a time): waits, at most 23 hours, and wakes MUTHUR (exit 2, the
-    text on stderr) when the user answered something or a started task stands still: its worker is idle, parked or gone for 10 minutes (an hour while something
-    of it runs in the background), no question for the user is open, no pull request is ready and it waits for no other task or date. Said again every 30
-    minutes while it lasts, never during a shutdown.
+    text on stderr) when the user answered something or a started task stands still: no question for the user is open, no pull request is ready, it waits for no
+    other task or date, and its worker stopped (its turn or session is over and nothing is left that wakes it: said within seconds, once), waits for something it
+    started or scheduled (said once, after 30 minutes, in case that hangs), or is idle, parked or gone and its agent CLI does not say which of the two (said after
+    10 minutes, and again every 30 while it lasts). Never during a shutdown.
   ran (MUTHUR; runs in the background after a shell command, well or not): the projects whose task system the command called are read again.
   prompt (MUTHUR): context size read from the transcript tail; at mu.context_limit (default 250000, at most 75% of the model's window) and rotate empty -> rotate=requested.
   pretool (MUTHUR): denies project work, and says why and what to do instead. In a shell it refuses what it recognises as work: changing files (also by redirecting

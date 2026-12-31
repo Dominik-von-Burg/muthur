@@ -79,7 +79,7 @@ pub fn read_event(name: &str, input: &Value) -> HookInput {
         "prompt" => Event::TurnStarted,
         "pretool" => Event::Tool(call()),
         "ran" => Event::Ran(call()),
-        "stop" => Event::TurnEnded { background: false },
+        "stop" => Event::TurnEnded { background: None },
         "permission" => Event::Asks(asked(&input["permissionRequest"], s("cwd"))),
         _ => Event::Other,
     };

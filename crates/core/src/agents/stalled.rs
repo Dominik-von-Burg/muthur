@@ -5,14 +5,49 @@
 use super::*;
 use crate::tasks::Recorded;
 
-/// How long a task must stand still before MUTHUR is woken.
-const STALL_SECS: i64 = 600;
-/// The same for a worker that ended its turn while something it started still runs (a build, a watched CI run): that wakes it.
-const BACKGROUND_SECS: i64 = 3600;
-/// A stall that lasts is told again after this long.
+/// A stall of `Why::Unknown` that lasts is told again after this long.
 const REPEAT_SECS: i64 = 1800;
-/// The key in mu.json: {"<project>:<task>": {since, turn_at, told_at}}.
+/// The key in mu.json: {"<project>:<task>": {since, turn_at, told_at, told_as}}.
 const KEY: &str = "stalls";
+
+/// What is known about a worker that does not work.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Why {
+    /// Its turn or its session is over, and nothing is left that wakes it.
+    Stopped,
+    /// Something it started or scheduled will wake it, unless that hangs.
+    Waiting,
+    Unknown,
+}
+
+impl Why {
+    fn name(self) -> &'static str {
+        match self {
+            Why::Stopped => "stopped",
+            Why::Waiting => "waiting",
+            Why::Unknown => "unknown",
+        }
+    }
+
+    /// How long a task stands still before MUTHUR is woken. Tests cannot wait that long.
+    fn secs(self) -> i64 {
+        let (var, secs) = match self {
+            // a command that ends in the last moment of a turn starts the next one right after it
+            Why::Stopped => ("MU_STALL_STOPPED_SECS", 10),
+            // longer than a usual build or CI run
+            Why::Waiting => ("MU_STALL_WAITING_SECS", 1800),
+            Why::Unknown => ("MU_STALL_SECS", 600),
+        };
+        crate::watch::env(var, secs) as i64
+    }
+}
+
+/// What a look found: the stalls to tell MUTHUR about, and in how many seconds to look again for a worker that just stopped.
+#[derive(Default)]
+pub struct Stalled {
+    pub rows: Vec<Value>,
+    pub again: Option<u64>,
+}
 
 /// One task that stands still right now.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,7 +55,7 @@ struct Still {
     key: String,
     /// When its worker last began a turn: a later one makes a new stall.
     turn_at: String,
-    after: i64,
+    why: Why,
     row: Value,
 }
 
@@ -58,16 +93,24 @@ fn still(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMa
         }
         let prompted = own.iter().filter_map(|s| live_of(live, s)).any(permission) || t.meta("exec_thread").and_then(split_ref).and_then(|(_, id)| get_live(live, id)).is_some_and(permission);
         let worker = if worker == "waiting" && !prompted { "idle".to_string() } else { worker };
-        if !["idle", "parked", "gone"].contains(&worker.as_str()) {
-            continue;
-        }
-        let newest = own.iter().max_by(|a, b| a.started_at.cmp(&b.started_at));
-        let background = worker == "idle" && newest.is_some_and(|s| s.background);
+        // what its hooks said last; a CLI may list a session that waits for its own command as busy
+        let newest = own.iter().max_by(|a, b| a.started_at.cmp(&b.started_at)).filter(|s| s.closed_at.is_empty());
+        let runs = ["idle", "busy"].contains(&worker.as_str());
+        let why = match newest.map(|s| (s.state.as_str(), s.background)) {
+            Some(("idle", Some(true))) if runs => Why::Waiting,
+            Some(("idle", Some(false)) | ("ended", _)) => Why::Stopped,
+            _ => Why::Unknown,
+        };
+        let worker = match why {
+            Why::Waiting => "waiting".to_string(),
+            _ if ["idle", "parked", "gone"].contains(&worker.as_str()) => worker,
+            _ => continue,
+        };
         out.push(Still {
             key: format!("{pid}:{}", t.id),
             turn_at: own.iter().map(|s| s.turn_at.as_str()).max().unwrap_or("").into(),
-            after: if background { BACKGROUND_SECS } else { STALL_SECS },
-            row: json!({"project": pid, "task": t.id, "title": t.title, "task_status": t.status, "worker": worker}),
+            why,
+            row: json!({"project": pid, "task": t.id, "title": t.title, "task_status": t.status, "worker": worker, "why": why.name()}),
         });
     }
     out
@@ -76,13 +119,13 @@ fn still(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMa
 /// The blocked tasks of project `pid` that stand still right now: blocked, and nothing says for what. `mu agent list`
 /// calls them `unasked`, so startup and the briefing name them without waiting for `watch`.
 pub(super) fn unasked(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMap<String, Live>, recorded: &Recorded) -> Vec<String> {
-    still(home, pid, issues, reg, live, recorded).iter().filter(|s| s.row["task_status"] == "blocked").map(|s| s.row["task"].as_str().unwrap_or("").to_string()).collect()
+    still(home, pid, issues, reg, live, recorded).iter().filter(|s| s.why != Why::Waiting && s.row["task_status"] == "blocked").map(|s| s.row["task"].as_str().unwrap_or("").to_string()).collect()
 }
 
-/// Compare with what was seen before and return the stalls to report. One is reported again every `repeat` seconds while it
-/// lasts; after its worker worked in between, or after it was gone (answered, reviewed, closed), it starts anew. `unread`:
+/// Compare with what was seen before and return the stalls to report. A stop and a wait are
+/// reported once; what is not known to be either again every `repeat` seconds while it lasts. After its worker worked in between, or after it was gone (answered, reviewed, closed), it starts anew. `unread`:
 /// projects whose tasks could not be read; what is known about them stays.
-fn due(seen: &mut serde_json::Map<String, Value>, now: &[Still], unread: &[String], at: i64, after: Option<i64>, repeat: i64) -> Vec<Value> {
+fn due(seen: &mut serde_json::Map<String, Value>, now: &[Still], unread: &[String], at: i64, repeat: i64) -> Vec<Value> {
     seen.retain(|k, _| now.iter().any(|s| s.key == *k) || unread.iter().any(|p| k.starts_with(&format!("{p}:"))));
     let mut out = vec![];
     for s in now {
@@ -92,7 +135,12 @@ fn due(seen: &mut serde_json::Map<String, Value>, now: &[Still], unread: &[Strin
             continue;
         };
         let age = at - o["since"].as_i64().unwrap_or(at);
-        if age >= after.unwrap_or(s.after) && o["told_at"].as_i64().is_none_or(|t| at - t >= repeat) {
+        let is_due = match o["told_at"].as_i64() {
+            None => age >= s.why.secs(),
+            Some(_) if o["told_as"] == Why::Stopped.name() => false,
+            Some(told) => s.why == Why::Stopped || s.why == Why::Unknown && at - told >= repeat,
+        };
+        if is_due {
             let mut row = s.row.clone();
             row["minutes"] = json!(age / 60);
             out.push(row);
@@ -102,7 +150,7 @@ fn due(seen: &mut serde_json::Map<String, Value>, now: &[Still], unread: &[Strin
 }
 
 /// The stalls MUTHUR has not been told about. Err: the sessions could not be listed, so nothing is concluded.
-pub fn stalled(ctx: &Ctx) -> Result<Vec<Value>, String> {
+pub fn stalled(ctx: &Ctx) -> Result<Stalled, String> {
     let (mut by, mut unread) = (vec![], vec![]);
     let projects = status::task_projects(ctx);
     let mut read = status::recent(ctx, &projects, None, false).projects;
@@ -124,13 +172,12 @@ pub fn stalled(ctx: &Ctx) -> Result<Vec<Value>, String> {
     let reg = sessions::load(&ctx.home)?;
     let recorded = Recorded::load(&ctx.home)?;
     let now: Vec<Still> = by.iter().flat_map(|(pid, issues)| still(&ctx.home, pid, issues, &reg, &live, &recorded)).collect();
-    // tests cannot wait ten minutes
-    let secs = |name: &str| std::env::var(name).ok().and_then(|s| s.parse().ok());
-    let (after, repeat) = (secs("MU_STALL_SECS"), secs("MU_STALL_REPEAT_SECS").unwrap_or(REPEAT_SECS));
-    let mut out = vec![];
+    let repeat = crate::watch::env("MU_STALL_REPEAT_SECS", REPEAT_SECS as u64) as i64;
+    let mut out = Stalled::default();
     ledger::set_mu_state(&ctx.home, |m| {
         let mut seen = m.get(KEY).and_then(Value::as_object).cloned().unwrap_or_default();
-        out = due(&mut seen, &now, &unread, jiff::Timestamp::now().as_second(), after, repeat);
+        out.rows = due(&mut seen, &now, &unread, jiff::Timestamp::now().as_second(), repeat);
+        out.again = now.iter().any(|s| s.why == Why::Stopped && seen[&s.key]["told_as"] != Why::Stopped.name()).then(|| Why::Stopped.secs() as u64);
         m.insert(KEY.into(), Value::Object(seen));
     })?;
     Ok(out)
@@ -143,6 +190,7 @@ pub fn reported(home: &Path, rows: &[Value]) -> Result<(), String> {
             let key = format!("{}:{}", crate::text(&r["project"]), crate::text(&r["task"]));
             if let Some(o) = m.get_mut(KEY).and_then(|s| s.get_mut(&key)) {
                 o["told_at"] = json!(jiff::Timestamp::now().as_second());
+                o["told_as"] = r["why"].clone();
             }
         }
     })
@@ -193,9 +241,45 @@ mod tests {
         }
         let other = Session { agent: "unheard-of".into(), ..worker("1") };
         assert_eq!(of(t(), &[other], &HashMap::new()), None, "a CLI MUTHUR does not know");
-        let busy_shell = Session { background: true, ..worker("1") };
-        assert_eq!(still(Path::new("no-such-home"), "p", &[t()], std::slice::from_ref(&busy_shell), &live("idle", true), &Recorded::of("p", &["p-1"]))[0].after, BACKGROUND_SECS);
-        assert_eq!(still(Path::new("no-such-home"), "p", &[t()], &[busy_shell], &live("parked", false), &Recorded::of("p", &["p-1"]))[0].after, STALL_SECS, "nothing runs in a parked session");
+    }
+
+    #[test]
+    fn a_worker_that_stopped_is_told_from_one_that_waits_and_from_one_nobody_knows_about() {
+        let why = |background: Option<bool>, session: &str, l: &HashMap<String, Live>| {
+            let w = Session { background, state: session.into(), ..worker("1") };
+            still(Path::new("no-such-home"), "p", &[started_task(json!({}))], &[w], l, &Recorded::of("p", &["p-1"])).first().map(|s| (s.why, s.row["worker"].as_str().unwrap().to_string()))
+        };
+        let is = |w: Why, worker: &str| Some((w, worker.to_string()));
+        // Claude Code lists a session that waits for its own command as busy
+        assert_eq!(why(Some(true), "idle", &live("busy", true)), is(Why::Waiting, "waiting"));
+        assert_eq!(why(Some(true), "idle", &live("idle", true)), is(Why::Waiting, "waiting"));
+        assert_eq!(why(Some(true), "idle", &live("parked", false)), is(Why::Unknown, "parked"), "nothing runs in a parked session");
+        assert_eq!(why(Some(false), "idle", &live("idle", true)), is(Why::Stopped, "idle"));
+        assert_eq!(why(Some(false), "idle", &live("busy", true)), None, "it goes on");
+        assert_eq!(why(None, "ended", &live("stopped", false)), is(Why::Stopped, "gone"));
+        assert_eq!(why(None, "busy", &live("stopped", false)), is(Why::Unknown, "gone"), "it crashed: its CLI may start it again");
+        assert_eq!(why(None, "idle", &live("idle", true)), is(Why::Unknown, "idle"), "a CLI that does not say");
+        assert_eq!(why(None, "busy", &live("busy", true)), None);
+    }
+
+    #[test]
+    fn a_stop_is_reported_soon_and_once_and_a_wait_late_and_once() {
+        let mut seen = serde_json::Map::new();
+        let mut at = |why: Why, turn: &str, t: i64| {
+            let now = [Still { key: "p:p-1".into(), turn_at: turn.into(), why, row: json!({}) }];
+            let told = !due(&mut seen, &now, &[], t, REPEAT_SECS).is_empty();
+            if told {
+                seen["p:p-1"]["told_at"] = json!(t);
+                seen["p:p-1"]["told_as"] = json!(why.name());
+            }
+            told
+        };
+        assert_eq!((at(Why::Stopped, "1", 0), at(Why::Stopped, "1", 9), at(Why::Stopped, "1", 10)), (false, false, true));
+        assert!(!at(Why::Stopped, "1", 90_000) && !at(Why::Unknown, "1", 99_000), "the same stop, also after its session left the registry");
+        assert_eq!((at(Why::Waiting, "2", 100_000), at(Why::Waiting, "2", 101_799), at(Why::Waiting, "2", 101_800)), (false, false, true));
+        assert!(!at(Why::Waiting, "2", 190_000), "the same wait");
+        assert!(at(Why::Stopped, "2", 190_001), "then it ended");
+        assert!(!at(Why::Stopped, "3", 200_000) && at(Why::Stopped, "3", 200_010), "another turn, another stop");
     }
 
     #[test]
@@ -209,9 +293,9 @@ mod tests {
     #[test]
     fn a_stall_is_reported_again_while_it_lasts() {
         let mut seen = serde_json::Map::new();
-        let s = |turn: &str| vec![Still { key: "p:p-1".into(), turn_at: turn.into(), after: STALL_SECS, row: json!({"project": "p", "task": "p-1"}) }];
+        let s = |turn: &str| vec![Still { key: "p:p-1".into(), turn_at: turn.into(), why: Why::Unknown, row: json!({"project": "p", "task": "p-1"}) }];
         let mut at = |now: &[Still], unread: &[&str], t: i64, tell: bool| {
-            let r = due(&mut seen, now, &unread.iter().map(|x| x.to_string()).collect::<Vec<_>>(), t, None, REPEAT_SECS);
+            let r = due(&mut seen, now, &unread.iter().map(|x| x.to_string()).collect::<Vec<_>>(), t, REPEAT_SECS);
             if tell && !r.is_empty() {
                 seen["p:p-1"]["told_at"] = json!(t);
             }
