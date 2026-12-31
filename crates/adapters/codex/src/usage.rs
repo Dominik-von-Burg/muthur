@@ -1,6 +1,7 @@
 //! Codex's log of a session (`rollout-<time>-<id>.jsonl`): where it is, and the token usage in it. Codex does not promise the format
 //! of this file; a line that is no record of usage is only its time.
-use mu_core::agent_cli::{MessageUsage, UsageLine};
+use mu_core::agent_cli::{MessageUsage, StatusLine, UsageLine};
+use mu_core::limits::{Plan, Used, SESSION_SECS, WEEK_SECS};
 use mu_core::usage::Tokens;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -22,13 +23,38 @@ pub fn line(text: &str) -> Option<UsageLine> {
     Some(UsageLine { at: v["timestamp"].as_str().unwrap_or("").into(), usage })
 }
 
-/// (tokens, window) of the session's context after its last answer.
-pub fn context(log: &Path) -> Option<(u64, Option<u64>)> {
-    let text = std::fs::read_to_string(log).ok()?;
-    text.lines().rev().filter(|l| l.contains("\"token_count\"")).find_map(|l| {
-        let info = &serde_json::from_str::<Value>(l).ok()?["payload"]["info"];
-        Some((info["last_token_usage"]["total_tokens"].as_u64()?, info["model_context_window"].as_u64()))
-    })
+/// Latest context and account limit snapshots, which Codex can report in separate events.
+pub fn status(log: &Path) -> StatusLine {
+    let mut status = StatusLine::default();
+    let Ok(text) = std::fs::read_to_string(log) else { return status };
+    for line in text.lines().rev().filter(|l| l.contains("\"token_count\"")) {
+        let Ok(event) = serde_json::from_str::<Value>(line) else { continue };
+        let payload = &event["payload"];
+        if event["type"] != "event_msg" || payload["type"] != "token_count" {
+            continue;
+        }
+        let info = &payload["info"];
+        if status.tokens.is_none() {
+            status.tokens = info["last_token_usage"]["total_tokens"].as_u64();
+            status.window = info["model_context_window"].as_u64();
+        }
+        let limits = &payload["rate_limits"];
+        if status.plan.is_none() && limits.is_object() && (limits["limit_id"].is_null() || limits["limit_id"] == "codex") {
+            let used = |minutes| {
+                [&limits["primary"], &limits["secondary"]].into_iter().find_map(|w| {
+                    (w["window_minutes"].as_i64()? == minutes).then_some(Used {
+                        percent: w["used_percent"].as_f64()?,
+                        resets_at: w["resets_at"].as_i64(),
+                    })
+                })
+            };
+            status.plan = Some(Plan { session: used(SESSION_SECS / 60), week: used(WEEK_SECS / 60) });
+        }
+        if status.tokens.is_some() && status.plan.is_some() {
+            break;
+        }
+    }
+    status
 }
 
 /// The log of `session` below `<home>/sessions/<year>/<month>/<day>`, the newest folders first.
@@ -65,9 +91,33 @@ mod tests {
         let answer = |all: u64, last: u64| json!({"type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {"total_tokens": all}, "last_token_usage": {"total_tokens": last}, "model_context_window": 475000}}});
         let limits = json!({"type": "event_msg", "payload": {"type": "token_count", "info": null}});
         std::fs::write(&log, format!("{}\n{}\n{limits}\n{{half \"token_count\"", answer(100, 100), answer(400, 300))).unwrap();
-        assert_eq!(context(&log), Some((300, Some(475_000))));
+        assert_eq!(status(&log), StatusLine { tokens: Some(300), window: Some(475_000), plan: None });
         std::fs::write(&log, "").unwrap();
-        assert_eq!(context(&log), None);
+        assert_eq!(status(&log), StatusLine::default());
+        std::fs::remove_file(&log).unwrap();
+    }
+
+    #[test]
+    fn plan_usage_uses_the_latest_account_snapshot() {
+        use std::io::Write;
+        let log = std::env::temp_dir().join(format!("mu-codex-plan-{}.jsonl", std::process::id()));
+        let mut file = std::fs::File::create(&log).unwrap();
+        let mut count = |limits: Value| {
+            writeln!(file, "{}", json!({"type": "event_msg", "payload": {"type": "token_count", "info": null, "rate_limits": limits}})).unwrap();
+        };
+        let window = |minutes, percent, reset| json!({"window_minutes": minutes, "used_percent": percent, "resets_at": reset});
+        count(json!({"limit_id": "codex", "primary": window(10080, 17.0, Some(200)), "secondary": window(300, 56.5, Some(100))}));
+        count(json!({"limit_id": "model-only", "primary": window(300, 99.0, Some(100))}));
+        count(Value::Null);
+        assert_eq!(status(&log).plan, Some(Plan {
+            session: Some(Used { percent: 56.5, resets_at: Some(100) }),
+            week: Some(Used { percent: 17.0, resets_at: Some(200) }),
+        }));
+        count(json!({"primary": window(10080, 20.0, None), "secondary": null}));
+        assert_eq!(status(&log).plan, Some(Plan { session: None, week: Some(Used { percent: 20.0, resets_at: None }) }));
+        count(json!({"limit_id": "codex", "primary": null, "secondary": null}));
+        assert_eq!(status(&log).plan, Some(Plan::default()));
+        drop(file);
         std::fs::remove_file(&log).unwrap();
     }
 

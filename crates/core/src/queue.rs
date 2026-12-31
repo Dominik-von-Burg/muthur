@@ -336,9 +336,9 @@ fn held_back(paused: bool, mu: &Value, windows: &[Window], now: i64) -> Option<S
     if set("rotate") {
         return Some("MUTHUR's context is full, its session is renewed first".into());
     }
-    windows.iter().find(|w| w.used_pct >= PLAN_FULL_PCT).map(|w| {
+    windows.iter().filter(|w| w.used_pct >= PLAN_FULL_PCT).find_map(|w| {
         let name = if w.name == "Weekly" { "weekly" } else { "5-hour" };
-        format!("{:.0}% of the {name} plan limit is used, it resets in {}", w.used_pct, w.resets_in(now))
+        Some(format!("{:.0}% of the {name} plan limit is used, it resets in {}", w.used_pct, w.resets_in(now)?))
     })
 }
 
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn nothing_starts_while_paused_shutting_down_or_at_a_limit() {
-        let w = |name: &'static str, used: f64| Window { name, used_pct: used, resets_at: 7200, len_secs: 18000 };
+        let w = |name: &'static str, used: f64| Window { name, used_pct: used, resets_at: Some(7200), len_secs: 18000 };
         let ok = json!({"context_tokens": 100, "rotate": "", "shutdown": ""});
         assert_eq!(held_back(false, &ok, &[w("Session", 94.9), w("Weekly", 10.0)], 0), None);
         assert_eq!(held_back(true, &ok, &[], 0).unwrap(), "Paused");

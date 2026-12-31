@@ -54,9 +54,9 @@ fn k(n: u64) -> String {
 }
 
 /// Session (5-hour) and Week (7-day) from the plan windows, Context from MUTHUR's own context window. All show what is
-/// left; numbers are what the agent CLI reported to the statusline, nothing estimated.
+/// left; numbers are what the agent CLI reported, nothing estimated.
 pub fn meters(ctx_used: Option<u64>, ctx_limit: Option<u64>, limits: &[Window], now: i64) -> [Meter; 3] {
-    let window = |label: &'static str, name: &str| match limits.iter().find(|w| w.name == name) {
+    let window = |label: &'static str, name: &str| match limits.iter().find(|w| w.name == name && w.active(now)) {
         Some(w) => Meter { label, left: Some(w.left_pct() / 100.0), text: format!("{:.0}% left", w.left_pct()), tip: w.line(now) },
         None => Meter { label, left: None, text: "–".into(), tip: format!("{label}: no limit reported yet (it comes with MUTHUR's first answer, if the plan has one)") },
     };
@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn meters_show_what_is_left_and_turn_orange_below_a_fifth() {
         let now = 1_000_000;
-        let w = |name: &'static str, used: f64| Window { name, used_pct: used, resets_at: now + 3600, len_secs: 5 * 3600 };
+        let w = |name: &'static str, used: f64| Window { name, used_pct: used, resets_at: Some(now + 3600), len_secs: 5 * 3600 };
         let [s, wk, c] = meters(Some(136_000), Some(150_000), &[w("Session", 18.4), w("Weekly", 84.1)], now);
         assert_eq!((s.label, s.text.as_str(), s.low()), ("Session", "82% left", false));
         assert_eq!((wk.label, wk.text.as_str(), wk.low()), ("Week", "16% left", true));
@@ -437,6 +437,20 @@ mod tests {
         let [s, _, c] = meters(None, None, &[], now);
         assert_eq!((s.text.as_str(), s.left, c.text.as_str()), ("–", None, "–"));
         assert!(!s.low() && !c.low(), "unknown is not low");
+    }
+
+    #[test]
+    fn plan_meters_follow_updates_and_independent_missing_values() {
+        let session = Window { name: "Session", used_pct: 62.0, resets_at: Some(8200), len_secs: 18_000 };
+        let week = Window { name: "Weekly", used_pct: 25.0, resets_at: Some(173_800), len_secs: 604_800 };
+        let [s, w, _] = meters(None, None, &[session.clone(), week], 1000);
+        assert_eq!((s.text.as_str(), w.text.as_str()), ("38% left", "75% left"));
+        assert!(s.tip.ends_with("resets in 2h 0m") && w.tip.ends_with("resets in 2d 0h"));
+
+        let [s, w, _] = meters(None, None, &[session.clone()], 8200);
+        assert_eq!((s.left, w.left), (None, None));
+        let [s, w, _] = meters(None, None, &[Window { used_pct: 80.0, resets_at: None, ..session }], 8200);
+        assert_eq!((s.text.as_str(), s.tip.as_str(), w.text.as_str()), ("20% left", "Session: 20% left", "–"));
     }
 
     #[test]
