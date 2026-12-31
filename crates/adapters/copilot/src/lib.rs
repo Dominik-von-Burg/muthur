@@ -77,8 +77,7 @@ const SETTINGS: &[Field] = &[
         "What a worker may do without asking, besides what you allowed for good in Copilot itself for the project's repository. ask: only read. edits: also change files in its folder. all: everything, nothing is asked.",
         Kind::Choice { options: &["ask", "edits", "all"], other: false },
     )
-    .default("ask")
-    .per_project(),
+    .default("ask"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Copilot, from its next start on. Not set: the one chosen in Copilot.", MODELS).check(model_id),
     Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the model's own default.", LEVELS),
     Field::new(PATH, "Program", "The full path of Copilot's program. Not set: the one WinGet installed, else the copilot found on PATH.", Kind::File),

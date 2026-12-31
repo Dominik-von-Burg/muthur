@@ -112,11 +112,11 @@ pub fn start(home: &Path, host: u32, renew: Option<&str>) -> Result<Launch, Stri
     // a stored value that cannot be used never keeps MUTHUR from starting
     let (values, warning) = match cfg {
         Ok(cfg) => {
-            let v = provider::values(cli, &cfg, None);
+            let v = provider::values(cli, &cfg);
             let problems: Vec<String> = [COORDINATOR_MODEL, COORDINATOR_EFFORT].into_iter().filter_map(|f| problem(&v, f)).collect();
             (v, (!problems.is_empty()).then(|| problems.join(". ")))
         }
-        Err(e) => (provider::values(cli, &json!({}), None), Some(format!("MUTHUR started with the default model and thinking level: {}", e.trim_start_matches('\u{2}')))),
+        Err(e) => (provider::values(cli, &json!({})), Some(format!("MUTHUR started with the default model and thinking level: {}", e.trim_start_matches('\u{2}')))),
     };
     let spec = CoordinatorSpec { session_id: &session_id, name: NAME, cwd: home, settings: &settings, prompt, values: &values };
     let mut cmd = cli.coordinator(&spec)?;

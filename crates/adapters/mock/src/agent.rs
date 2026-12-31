@@ -44,11 +44,11 @@ fn set(id: &str, state: &str) -> Result<(), AgentError> {
 const SETTINGS: &[Field] = &[
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session.", Kind::Choice { options: &["tiny-1", "tiny-2"], other: true }).check(known_model),
     Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session.", Kind::Choice { options: &["low", "high"], other: false }),
-    Field::new("greeting", "Greeting", "The first words of a run.", Kind::Text).per_project(),
+    Field::new("greeting", "Greeting", "The first words of a run.", Kind::Text),
     Field::new("key", "Key", "Signs in.", Kind::Secret),
-    Field::new("retries", "Retries", "How often a run is tried again.", Kind::Choice { options: &["0", "1", "2", "3", "4", "5"], other: false }).default("2").per_project(),
+    Field::new("retries", "Retries", "How often a run is tried again.", Kind::Choice { options: &["0", "1", "2", "3", "4", "5"], other: false }).default("2"),
     Field::new("mood", "Mood", "How it answers.", Kind::Choice { options: &["calm", "brisk"], other: false }).default("calm"),
-    Field::new("tools", "Tools", "What a run may use.", Kind::Choices { options: &["read", "write", "shell"], other: false }).default("read,write").per_project(),
+    Field::new("tools", "Tools", "What a run may use.", Kind::Choices { options: &["read", "write", "shell"], other: false }).default("read,write"),
     Field::new(PATH, "Program", "The full path of its program.", Kind::File),
 ];
 

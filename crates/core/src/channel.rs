@@ -356,7 +356,7 @@ fn accept(home: &Path, ch: &'static dyn RequestChannel, head: impl Fn(&str) -> O
         return Err(refuse(format!("{} is switched off in MUTHUR. Nothing was recorded.", ch.name())));
     }
     // an answer without a name is nobody's, whatever the list says
-    if a.who.trim().is_empty() || !ch.answerers(&provider::values(ch, &ctx.cfg, None)).contains(&a.who) {
+    if a.who.trim().is_empty() || !ch.answerers(&provider::values(ch, &ctx.cfg)).contains(&a.who) {
         hook::log(home, &format!("{}: refused an answer from somebody who may not answer", ch.id()));
         return Err(refuse("You are not among those whose answers count. Nothing was recorded."));
     }

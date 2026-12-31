@@ -671,12 +671,11 @@ const PROVIDER: &[Cmd] = &[
         "Read-only. --json: what provider show gives, for all of them.",
     ),
     (
-        "provider show <provider> [--project ID]",
+        "provider show <provider>",
         "one provider: what it can do, what needs it, its settings and their values",
         "Read-only. {id, name, category, enabled, choosable, needed_by, sessions, capabilities, connection, settings: [{id, label, description, kind, options, other,
-required, per_project, stored, value, saved, problem}]}. stored: what is set here; value: what counts. enabled of an agent CLI: it is the one in use;
-choosable: it can be. connection: how a request channel stands (Off, Connecting, Connected, or why it is not connected: Unusable waits for other settings, Trouble is tried again). With --project: the settings a
-project can have for itself, as they are there. A secret shows no value, only whether one is saved; the user enters it in the app.
+required, stored, value, saved, problem}]}. The settings count for all projects. stored: what is set; value: what counts. enabled of an agent CLI: it is the one in use;
+choosable: it can be. connection: how a request channel stands (Off, Connecting, Connected, or why it is not connected: Unusable waits for other settings, Trouble is tried again). A secret shows no value, only whether one is saved; the user enters it in the app.
 example: mu provider show claude",
     ),
     (
@@ -691,15 +690,15 @@ example: mu provider show claude",
 (mu.agent_provider says which one is used) and while a project needs it: the reason names each one with its setting. Change those first, on the user's word.",
     ),
     (
-        "provider set <provider> <setting> <value> [--project ID] [--dry-run]",
-        "change one setting of a provider, for all projects or one",
+        "provider set <provider> <setting> <value> [--dry-run]",
+        "change one setting of a provider, for all projects",
         "WRITES projects.yaml. The same as mu config set with the key providers.<provider>.<setting>; output as there. Several values are typed with
 commas between them. A value the provider does not accept is refused with the reason.
-example: mu provider set claude model opus --project web-dashboard",
+example: mu provider set claude permission_mode acceptEdits",
     ),
     (
-        "provider unset <provider> <setting> [--project ID] [--dry-run]",
-        "remove a setting, so that the one for all projects or the default counts",
+        "provider unset <provider> <setting> [--dry-run]",
+        "remove a setting, so that the default counts",
         "WRITES projects.yaml like mu config unset. One that is not set stays so.",
     ),
 ];
@@ -713,9 +712,9 @@ entry. With KEY: {setting, project, value, set}.
 keys without --project: timezone, attention_labels, mu_repo, mu.context_limit,
   mu.context_hard_limit, mu.agent_provider, mu.worktree_folder, providers.<provider>.<setting>
 keys with --project ID: name, workspace, pr, attention_labels, worktree, worktree_folder, max_parallel,
-  workflows (the id never changes), and those of the provider settings that a project can have for itself
+  workflows (the id never changes). Providers are set up once for all projects, so there is no providers.* key here
 providers.<provider>.<setting>: a setting of an agent CLI, task system or code host, e.g. providers.claude.coordinator_model. A wrong name is
-  answered with the known ones. Without --project it counts for every project that has no value of its own
+  answered with the known ones. It counts for all projects
 example: mu config get --project web-dashboard max_parallel",
     ),
     (
@@ -743,7 +742,8 @@ example: mu config set --project web-dashboard max_parallel 4",
         "config unset [--project ID] KEY [--dry-run]",
         "remove a setting from projects.yaml so its default applies",
         "WRITES projects.yaml like mu config set. Removes the key. The key must be set. This also removes a key of a
-project, of mu: or of a provider that is still in the file although MUTHUR no longer knows it.
+project, of mu: or of a provider that is still in the file although MUTHUR no longer knows it, and, with --project ID
+providers, the provider settings an entry holds from when a project could have its own.
 flags and output: as mu config set.
 example: mu config unset --project web-dashboard max_parallel",
     ),

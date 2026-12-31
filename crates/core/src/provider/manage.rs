@@ -156,7 +156,7 @@ pub struct View {
     pub settings: Vec<Setting>,
 }
 
-/// One setting of a provider, for all projects or for the one that was asked for.
+/// One setting of a provider.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Setting {
     pub id: String,
@@ -168,8 +168,7 @@ pub struct Setting {
     /// A value that is not among the options is possible too.
     pub other: bool,
     pub required: bool,
-    pub per_project: bool,
-    /// What is stored here, null when nothing is. Never a secret.
+    /// What is stored, null when nothing is. Never a secret.
     pub stored: Value,
     /// What counts, null when nothing does. Never a secret.
     pub value: Value,
@@ -179,7 +178,7 @@ pub struct Setting {
     pub problem: Option<String>,
 }
 
-fn setting(home: &Path, p: &dyn Provider, f: &Field, cfg: &Value, project: Option<&Value>, values: &Values) -> Setting {
+fn setting(home: &Path, p: &dyn Provider, f: &Field, cfg: &Value, values: &Values) -> Setting {
     let (kind, options, other): (_, &[&str], _) = match f.kind {
         Kind::Text => ("text", &[], true),
         Kind::Secret => ("secret", &[], true),
@@ -187,7 +186,7 @@ fn setting(home: &Path, p: &dyn Provider, f: &Field, cfg: &Value, project: Optio
         Kind::Choices { options, other } => ("choices", options, other),
         Kind::File => ("file", &[], true),
     };
-    let stored = if f.secret() { &Value::Null } else { &project.unwrap_or(cfg)["providers"][p.id()][f.id] };
+    let stored = if f.secret() { &Value::Null } else { &cfg["providers"][p.id()][f.id] };
     let secret = f.secret().then(|| crate::credentials::secret(home, p, f.id).map(|s| s.is_some()));
     let (saved, store) = match secret {
         Some(Ok(there)) => (Some(there), None),
@@ -202,7 +201,6 @@ fn setting(home: &Path, p: &dyn Provider, f: &Field, cfg: &Value, project: Optio
         options: options.iter().map(|o| o.to_string()).collect(),
         other,
         required: f.required,
-        per_project: f.per_project,
         stored: stored.clone(),
         value: values.get(f.id).cloned().unwrap_or(Value::Null),
         saved,
@@ -210,16 +208,15 @@ fn setting(home: &Path, p: &dyn Provider, f: &Field, cfg: &Value, project: Optio
     }
 }
 
-/// Every provider in the order of the list; with `project`, only the settings that a project can have, as they are there.
-pub fn views(home: &Path, project: Option<&str>) -> Result<Vec<View>, String> {
+/// Every provider in the order of the list.
+pub fn views(home: &Path) -> Result<Vec<View>, String> {
     let cfg = config::load(home)?;
-    let entry = project.map(|id| config::entry(&cfg, id)).transpose()?;
     let running = sessions::load(home)?;
     let stand = channel::standings(home);
     Ok(adapters::providers()
         .map(|r| {
             let p = r.provider();
-            let values = values(p, &cfg, entry);
+            let values = values(p, &cfg);
             View {
                 id: p.id().into(),
                 name: p.name().into(),
@@ -230,7 +227,7 @@ pub fn views(home: &Path, project: Option<&str>) -> Result<Vec<View>, String> {
                 sessions: if r.category() == Category::Agent { running.iter().filter(|s| !s.ended() && s.agent_id() == p.id()).count() } else { 0 },
                 capabilities: r.capabilities().iter().map(|c| (c.label.to_string(), c.has)).collect(),
                 connection: (r.category() == Category::RequestChannel).then(|| stand.iter().find(|(id, _)| *id == p.id()).map_or(Connection::Off, |(_, s)| s.connection.clone())),
-                settings: p.settings().iter().filter(|f| entry.is_none() || f.per_project).map(|f| setting(home, p, f, &cfg, entry, &values)).collect(),
+                settings: p.settings().iter().map(|f| setting(home, p, f, &cfg, &values)).collect(),
             }
         })
         .collect())
@@ -248,11 +245,11 @@ pub fn switch(home: &Path, id: &str, on: bool, dry: bool) -> Result<Value, Strin
     Ok(out)
 }
 
-/// Store one setting (None: back to what counts without it), for all projects or for one.
-pub fn put(home: &Path, id: &str, field: &str, value: Option<&str>, project: Option<&str>, dry: bool) -> Result<Value, String> {
+/// Store one setting (None: back to what counts without it).
+pub fn put(home: &Path, id: &str, field: &str, value: Option<&str>, dry: bool) -> Result<Value, String> {
     let p = find(id)?;
     let k = super::field(p, field).map_or_else(|| format!("providers.{id}.{field}"), |f| key(p, f));
-    config::put(home, project, &k, value, dry)
+    config::put(home, None, &k, value, dry)
 }
 
 fn usage(command: &str, args: &str) -> String {
@@ -261,7 +258,7 @@ fn usage(command: &str, args: &str) -> String {
 
 /// `mu provider list`
 pub fn list(c: &cmd::ProviderList) -> Result<Value, String> {
-    let all = views(&status::find_home(), None)?;
+    let all = views(&status::find_home())?;
     if c.json {
         return serde_json::to_value(all).map_err(|e| e.to_string());
     }
@@ -290,7 +287,7 @@ pub fn list(c: &cmd::ProviderList) -> Result<Value, String> {
 pub fn show(c: &cmd::ProviderShow) -> Result<Value, String> {
     let Some(id) = c.id.as_deref() else { return Err(usage("show", "<provider>")) };
     find(id)?;
-    let view = views(&status::find_home(), c.project.as_deref())?.into_iter().find(|v| v.id == id);
+    let view = views(&status::find_home())?.into_iter().find(|v| v.id == id);
     serde_json::to_value(view).map_err(|e| e.to_string())
 }
 
@@ -305,11 +302,11 @@ pub fn set(c: &cmd::ProviderSet) -> Result<Value, String> {
     let (Some(id), Some(field), Some(value)) = (c.id.as_deref(), c.setting.as_deref(), c.value.as_deref()) else {
         return Err(usage("set", "<provider> <setting> <value>"));
     };
-    put(&status::find_home(), id, field, Some(value), c.project.as_deref(), c.dry_run)
+    put(&status::find_home(), id, field, Some(value), c.dry_run)
 }
 
 /// `mu provider unset`
 pub fn unset(c: &cmd::ProviderUnset) -> Result<Value, String> {
     let (Some(id), Some(field)) = (c.id.as_deref(), c.setting.as_deref()) else { return Err(usage("unset", "<provider> <setting>")) };
-    put(&status::find_home(), id, field, None, c.project.as_deref(), c.dry_run)
+    put(&status::find_home(), id, field, None, c.dry_run)
 }

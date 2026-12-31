@@ -182,17 +182,16 @@ commands! {
     ConfigUnset("config" "unset") { project: Option<String> = ["--project"], dry_run: bool = ["--dry-run"], key: Option<String> = [] }
     ConfigRestore("config" "restore") { empty: bool = ["--empty"], dry_run: bool = ["--dry-run"] }
     ProviderList("provider" "list") { json: bool = ["--json"] }
-    ProviderShow("provider" "show") { project: Option<String> = ["--project"], id: Option<String> = [] }
+    ProviderShow("provider" "show") { id: Option<String> = [] }
     ProviderEnable("provider" "enable") { dry_run: bool = ["--dry-run"], id: Option<String> = [] }
     ProviderDisable("provider" "disable") { dry_run: bool = ["--dry-run"], id: Option<String> = [] }
     ProviderSet("provider" "set") {
-        project: Option<String> = ["--project"],
         dry_run: bool = ["--dry-run"],
         id: Option<String> = [],
         setting: Option<String> = [],
         value: Option<String> = [],
     }
-    ProviderUnset("provider" "unset") { project: Option<String> = ["--project"], dry_run: bool = ["--dry-run"], id: Option<String> = [], setting: Option<String> = [] }
+    ProviderUnset("provider" "unset") { dry_run: bool = ["--dry-run"], id: Option<String> = [], setting: Option<String> = [] }
     RecurringAdd("recurring" "add") {
         title: Option<String> = ["--title"],
         schedule: Option<String> = ["--schedule"],

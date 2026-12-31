@@ -12,7 +12,6 @@
 #   worktree_folder  optional: the folder inside the project for its worktrees; else mu.worktree_folder, else .mu/worktrees
 #   max_parallel  workers of this project that may run at once, however they are started, 1 to 10 (else 2); the queue fills
 #                 every free slot
-#   providers     optional: settings of a provider for this project alone, as in the providers: block below
 #   (recurring duties live among each project's tasks, labeled `duty`; see `mu recurring --help`)
 #   workflows     on-request procedures the coordinator may route to (paths are in the project)
 
@@ -40,14 +39,13 @@ attention_labels: []
 # mu:
 #   context_limit: 200000
 
-# Settings of the providers (agent CLIs, task systems, code hosts), only those that differ from the default. Claude Code has:
-#   model              of a worker when MUTHUR did not choose one; else sonnet
+# Settings of the providers (agent CLIs, task systems, code hosts), for all projects, only those that differ from the default.
+# Claude Code has:
 #   permission_mode    what a new worker may do without asking (--permission-mode); else auto. Where Claude Code has no auto mode, it
 #                      starts the worker in default, which asks
 #   coordinator_model, coordinator_effort   model and thinking level of the MUTHUR session itself, from its next start on
 #                      (Integrations in the app); else Claude Code's own default
 #   path               full path of its program; else the one on PATH
-# model and permission_mode can also be set for one project: a `providers:` block in its entry.
 # providers:
 #   claude:
 #     model: sonnet

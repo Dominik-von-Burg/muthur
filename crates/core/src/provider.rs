@@ -3,8 +3,8 @@
 //! What a provider does is in the interface of its category (`AgentCli`, `TaskSystem`, `CodeHost`); the list of all is
 //! in `adapters`.
 //!
-//! Saved in projects.yaml, only what differs from the default: `providers: {<id>: {<field>: <value>}}` for all projects, and the
-//! same block in a project's entry for that project alone. Nothing is kept twice: a value is resolved each time it is used.
+//! Saved in projects.yaml, only what differs from the default: `providers: {<id>: {<field>: <value>}}`, once for all projects.
+//! Nothing is kept twice: a value is resolved each time it is used.
 use crate::refuse;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -112,24 +112,19 @@ pub struct Field {
     pub default: Option<&'static str>,
     /// The provider cannot be used without it.
     pub required: bool,
-    /// A project can have a value of its own.
-    pub per_project: bool,
     /// What only the provider knows about a valid value (for `Choices`: about each). It must not repeat a secret.
     pub check: Option<fn(&str) -> Result<(), String>>,
 }
 
 impl Field {
     pub const fn new(id: &'static str, label: &'static str, description: &'static str, kind: Kind) -> Field {
-        Field { id, label, description, kind, default: None, required: false, per_project: false, check: None }
+        Field { id, label, description, kind, default: None, required: false, check: None }
     }
     pub const fn default(self, value: &'static str) -> Field {
         Field { default: Some(value), ..self }
     }
     pub const fn required(self) -> Field {
         Field { required: true, ..self }
-    }
-    pub const fn per_project(self) -> Field {
-        Field { per_project: true, ..self }
     }
     pub const fn check(self, check: fn(&str) -> Result<(), String>) -> Field {
         Field { check: Some(check), ..self }
@@ -236,8 +231,7 @@ const RESERVED: [&str; 1] = [ENABLED];
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Values {
     set: BTreeMap<&'static str, Value>,
-    /// Stored values that cannot be used, by field, and why: the next one in line counts instead (the project's, the one for all
-    /// projects, the default).
+    /// Stored values that cannot be used, by field, and why: the default counts instead.
     pub problems: Vec<(&'static str, String)>,
     /// Required fields without a value, except secrets.
     pub missing: Vec<&'static str>,
@@ -266,22 +260,19 @@ impl Values {
     }
 }
 
-/// The settings of `p` in the document `cfg`, for `project` (its entry there) or for all.
-pub fn values(p: &(impl Provider + ?Sized), cfg: &Value, project: Option<&Value>) -> Values {
+/// The settings of `p` in the document `cfg`.
+pub fn values(p: &(impl Provider + ?Sized), cfg: &Value) -> Values {
     let mut out = Values::default();
     for f in p.settings() {
-        let own = project.filter(|_| f.per_project).map(|e| (&e["providers"][p.id()][f.id], of(project)));
-        let all = (&cfg["providers"][p.id()][f.id], String::new());
-        let mut value = None;
-        for (v, whose) in own.into_iter().chain([all]).filter(|(v, _)| !v.is_null()) {
-            match f.stored(v) {
-                Ok(v) => {
-                    value = Some(v);
-                    break;
-                }
-                Err(e) => out.problems.push((f.id, format!("{}{whose} {e}", key(p, f)))),
+        let stored = Some(&cfg["providers"][p.id()][f.id]).filter(|v| !v.is_null()).map(|v| f.stored(v));
+        let value = match stored {
+            Some(Ok(v)) => Some(v),
+            Some(Err(e)) => {
+                out.problems.push((f.id, format!("{} {e}", key(p, f))));
+                None
             }
-        }
+            None => None,
+        };
         match value.or_else(|| f.default.and_then(|d| f.parse(d).ok())) {
             Some(v) => {
                 out.set.insert(f.id, v);
@@ -298,75 +289,82 @@ pub fn key(p: &(impl Provider + ?Sized), f: &Field) -> String {
     format!("providers.{}.{}", p.id(), f.id)
 }
 
-/// `values` for all projects, from the settings in use. For a provider that needs its own; without readable settings the defaults.
+/// `values` from the settings in use. For a provider that needs its own; without readable settings the defaults.
 pub fn saved(p: &(impl Provider + ?Sized)) -> Values {
     let held = crate::config::held(&crate::status::find_home());
-    values(p, held.as_ref().map_or(&Value::Null, |h| &h.cfg), None)
+    values(p, held.as_ref().map_or(&Value::Null, |h| &h.cfg))
 }
 
 /// What is wrong with the saved settings of any provider: (what, what to do about it).
 pub fn problems(cfg: &Value) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = check_agent(cfg).err().into_iter().collect();
-    let projects = cfg["projects"].as_array().into_iter().flatten().map(|p| (Some(p), format!("--project {} ", p["id"].as_str().unwrap_or("?"))));
-    for (project, flag) in std::iter::once((None, String::new())).chain(projects) {
-        let by_hand = || "correct it by hand while MUTHUR is closed: `<setting>: <value>` lines under `providers:` and the provider's id".to_string();
-        let blocks = &project.unwrap_or(cfg)["providers"];
-        if !blocks.is_null() && !blocks.is_object() {
-            out.push((format!("providers{} in projects.yaml has no effect: it holds no blocks of providers", of(project)), by_hand()));
-        }
-        let blocks = blocks.as_object();
-        for (id, block) in blocks.into_iter().flatten() {
-            let Some(p) = crate::adapters::provider(id) else {
-                out.push((format!("providers.{id}{} in projects.yaml: this MUTHUR has no such provider", of(project)), "update MUTHUR, or remove the block by hand while MUTHUR is closed".into()));
-                continue;
-            };
-            let p = p.provider();
-            if !block.is_null() && !block.is_object() {
-                out.push((format!("providers.{id}{} in projects.yaml has no effect: it holds no settings", of(project)), by_hand()));
-            }
-            let agent = crate::adapters::agent(id).is_some();
-            for key in block.as_object().into_iter().flatten().map(|(k, _)| k) {
-                let remove = format!("mu config unset {flag}providers.{id}.{key}");
-                match field(p, key) {
-                    None if RESERVED.contains(&key.as_str()) => {}
-                    None if agent && matches!(key.as_str(), "model" | "effort") => {} // obsolete worker defaults
-                    Some(f) if project.is_none() || f.per_project => {}
-                    Some(_) => out.push((format!("providers.{id}.{key}{} in projects.yaml has no effect: it is the same for all projects", of(project)), remove)),
-                    None => out.push((format!("providers.{id}.{key}{} in projects.yaml: {} has no such setting", of(project), p.name()), remove)),
-                }
-            }
-            let switch = &block[ENABLED];
-            if agent {
-                if !switch.is_null() {
-                    out.push((
-                        format!("providers.{id}.{ENABLED}{} in projects.yaml has no effect: {AGENT_KEY} says which agent program MUTHUR uses", of(project)),
-                        format!("mu config unset {flag}providers.{id}.{ENABLED}"),
-                    ));
-                }
-            } else if project.is_some() && !switch.is_null() {
-                out.push((
-                    format!("providers.{id}.{ENABLED}{} in projects.yaml has no effect: a provider is on or off for all projects", of(project)),
-                    "remove it by hand while MUTHUR is closed".into(),
-                ));
-            } else if !switch.is_null() && !switch.is_boolean() {
-                out.push((format!("providers.{id}.{ENABLED} in projects.yaml must be true or false"), format!("mu provider enable {id}, or disable")));
-            }
-            // those of all projects are reported once, not again with every project that has a block
-            let wrong = values(p, cfg, project).problems.into_iter().filter(|(_, why)| project.is_none() || why.contains(&of(project)));
-            if project.is_none() && !agent && !enabled(p, cfg) {
-                let r = crate::adapters::provider(id).map(|r| needed_by(r, cfg)).unwrap_or_default();
-                if !r.is_empty() {
-                    out.push((format!("{} is switched off, but {}", p.name(), r.join("; ")), format!("mu provider enable {id}, or choose another provider there")));
-                }
-            }
-            out.extend(wrong.map(|(f, why)| (why, format!("mu config set {flag}providers.{id}.{f} <value>, or unset it"))));
-        }
+    let by_hand = || "correct it by hand while MUTHUR is closed: `<setting>: <value>` lines under `providers:` and the provider's id".to_string();
+    let blocks = &cfg["providers"];
+    if !blocks.is_null() && !blocks.is_object() {
+        out.push(("providers in projects.yaml has no effect: it holds no blocks of providers".into(), by_hand()));
     }
+    for (id, block) in blocks.as_object().into_iter().flatten() {
+        let Some(p) = crate::adapters::provider(id) else {
+            out.push((format!("providers.{id} in projects.yaml: this MUTHUR has no such provider"), "update MUTHUR, or remove the block by hand while MUTHUR is closed".into()));
+            continue;
+        };
+        let p = p.provider();
+        if !block.is_null() && !block.is_object() {
+            out.push((format!("providers.{id} in projects.yaml has no effect: it holds no settings"), by_hand()));
+        }
+        let agent = crate::adapters::agent(id).is_some();
+        for key in block.as_object().into_iter().flatten().map(|(k, _)| k) {
+            match field(p, key) {
+                None if RESERVED.contains(&key.as_str()) => {}
+                None if agent && matches!(key.as_str(), "model" | "effort") => {} // obsolete worker defaults
+                Some(_) => {}
+                None => out.push((format!("providers.{id}.{key} in projects.yaml: {} has no such setting", p.name()), format!("mu config unset providers.{id}.{key}"))),
+            }
+        }
+        let switch = &block[ENABLED];
+        if agent {
+            if !switch.is_null() {
+                out.push((format!("providers.{id}.{ENABLED} in projects.yaml has no effect: {AGENT_KEY} says which agent program MUTHUR uses"), format!("mu config unset providers.{id}.{ENABLED}")));
+            }
+        } else if !switch.is_null() && !switch.is_boolean() {
+            out.push((format!("providers.{id}.{ENABLED} in projects.yaml must be true or false"), format!("mu provider enable {id}, or disable")));
+        }
+        if !agent && !enabled(p, cfg) {
+            let r = crate::adapters::provider(id).map(|r| needed_by(r, cfg)).unwrap_or_default();
+            if !r.is_empty() {
+                out.push((format!("{} is switched off, but {}", p.name(), r.join("; ")), format!("mu provider enable {id}, or choose another provider there")));
+            }
+        }
+        out.extend(values(p, cfg).problems.into_iter().map(|(f, why)| (why, format!("mu config set providers.{id}.{f} <value>, or unset it"))));
+    }
+    out.extend(of_projects(cfg));
     out
 }
 
-fn of(project: Option<&Value>) -> String {
-    project.map_or_else(String::new, |p| format!(" of project {}", p["id"].as_str().unwrap_or("?")))
+/// The provider settings that entries of projects still hold, from when a project could have its own. They no longer count,
+/// and that must not go unnoticed: a project may have allowed its workers less than all do.
+fn of_projects(cfg: &Value) -> Vec<(String, String)> {
+    let shown = without_secrets(cfg);
+    let text = |v: &Value| v.as_str().map_or_else(|| v.to_string(), String::from);
+    let mut out = vec![];
+    for p in shown["projects"].as_array().into_iter().flatten().filter(|p| !p["providers"].is_null()) {
+        let project = p["id"].as_str().unwrap_or("?");
+        let mut held = vec![];
+        for (id, block) in p["providers"].as_object().into_iter().flatten() {
+            let provider = crate::adapters::provider(id).map(|r| r.provider());
+            let now = provider.map(|p| values(p, cfg));
+            for (k, v) in block.as_object().into_iter().flatten() {
+                let now = now.as_ref().and_then(|n| n.get(k)).map_or_else(String::new, |n| format!(" (what counts: {})", text(n)));
+                held.push(format!("providers.{id}.{k}: {}{now}", text(v)));
+            }
+        }
+        let held = if held.is_empty() { String::new() } else { format!(" Not used: {}", held.join(", ")) };
+        out.push((
+            format!("providers of project {project} in projects.yaml has no effect: providers are set up once for all projects.{held}"),
+            format!("for a value wanted everywhere: mu config set providers.<provider>.<setting> <value>; then: mu config unset --project {project} providers"),
+        ));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -384,8 +382,8 @@ mod tests {
     const FIELDS: &[Field] = &[
         Field::new("text", "Text", "", Kind::Text).required().check(short),
         Field::new("token", "Token", "", Kind::Secret).required().check(short),
-        Field::new("count", "Count", "", Kind::Choice { options: &["3", "5", "7"], other: false }).default("3").per_project(),
-        Field::new("one", "One", "", Kind::Choice { options: &["a", "b"], other: false }).per_project(),
+        Field::new("count", "Count", "", Kind::Choice { options: &["3", "5", "7"], other: false }).default("3"),
+        Field::new("one", "One", "", Kind::Choice { options: &["a", "b"], other: false }),
         Field::new("open", "Open", "", Kind::Choice { options: &["a"], other: true }).check(short),
         Field::new("some", "Some", "", Kind::Choices { options: &["a", "b"], other: false }).default("a, b"),
         Field::new("users", "Users", "", Kind::Choices { options: &[], other: true }).check(short),
@@ -447,44 +445,52 @@ mod tests {
     }
 
     #[test]
-    fn a_project_comes_before_all_projects_and_they_before_the_default() {
-        let cfg = json!({"providers": {"made": {"text": "t", "count": 5, "one": null}}, "projects": [{"id": "a", "providers": {"made": {"count": 7, "one": "b", "text": "no"}}}, {"id": "b"}]});
-        let of = |n: usize| values(&P, &cfg, Some(&cfg["projects"][n]));
-        let (all, a, b) = (values(&P, &cfg, None), of(0), of(1));
-        assert_eq!((all.text("count"), a.text("count"), b.text("count")), (Some("5"), Some("7"), Some("5")));
-        assert_eq!((all.text("one"), a.text("one"), b.text("one")), (None, Some("b"), None), "null is not set");
-        assert_eq!(a.text("text"), Some("t"), "not a setting of one project");
-        assert_eq!(all.list("some"), ["a", "b"], "the defaults");
-        assert_eq!(all.usable(&P, &[]), Ok(()), "a missing secret is not known here");
-        let none = values(&P, &Value::Null, None);
+    fn what_is_stored_comes_before_the_default() {
+        let cfg = json!({"providers": {"made": {"text": "t", "count": 5, "one": null}}, "projects": [{"id": "a", "providers": {"made": {"count": 7, "one": "b"}}}]});
+        let v = values(&P, &cfg);
+        assert_eq!((v.text("count"), v.text("one")), (Some("5"), None), "null is not set, and what a project's entry holds does not count");
+        assert_eq!(v.list("some"), ["a", "b"], "the defaults");
+        assert_eq!(v.usable(&P, &[]), Ok(()), "a missing secret is not known here");
+        let none = values(&P, &Value::Null);
         assert_eq!((none.missing.as_slice(), none.text("count")), (&["text"][..], Some("3")));
         assert!(none.usable(&P, &[]).unwrap_err().contains("text is not set"));
     }
 
     #[test]
     fn a_stored_value_that_cannot_be_used_is_said_and_not_used() {
-        let cfg = json!({"providers": {"made": {"text": "t", "count": 5, "token": "abc", "one": "perhaps"}}, "projects": [{"id": "a", "providers": {"made": {"count": 70}}}]});
-        let v = values(&P, &cfg, Some(&cfg["projects"][0]));
-        assert_eq!((v.text("count"), v.text("one"), v.get("token")), (Some("5"), None, None));
+        let cfg = json!({"providers": {"made": {"text": "t", "count": 70, "token": "abc", "one": "perhaps"}}});
+        let v = values(&P, &cfg);
+        assert_eq!((v.text("count"), v.text("one"), v.get("token")), (Some("3"), None, None));
         assert_eq!(v.usable(&P, &["count", "one", "token"]), Ok(()));
         let e = v.usable(&P, &[]).unwrap_err();
-        assert!(e.contains("providers.made.count of project a must be") && e.contains("providers.made.one must be") && e.contains("providers.made.token is a secret") && !e.contains("abc"), "{e}");
+        assert!(e.contains("providers.made.count must be") && e.contains("providers.made.one must be") && e.contains("providers.made.token is a secret") && !e.contains("abc"), "{e}");
     }
 
     #[test]
     fn what_is_wrong_in_the_file_is_reported_once_with_a_way_out() {
         let agent = crate::adapters::default_agent().id();
         let block = json!({"model": "no such; model", "effort": false, "colour": "red"});
-        let cfg = json!({"providers": {agent: block, "gone": {}}, "projects": [{"id": "a", "providers": {agent: {"model": "opus", "coordinator_model": "opus"}}}]});
+        let cfg = json!({"providers": {agent: block, "gone": {}}, "projects": [{"id": "a"}]});
         let all = problems(&cfg);
-        assert_eq!(all.len(), 3, "{all:#?}");
+        assert_eq!(all.len(), 2, "{all:#?}");
         let has = |what: &str, fix: &str| all.iter().any(|(w, f)| w.contains(what) && f.contains(fix));
         assert!(has("no such provider", "remove"), "{all:#?}");
         assert!(has(".colour in", &format!("unset providers.{agent}.colour")), "{all:#?}");
-        assert!(has(".coordinator_model of project a", &format!("unset --project a providers.{agent}.coordinator_model")), "{all:#?}");
         assert!(problems(&json!({"projects": [{"id": "a"}]})).is_empty());
-        let no_blocks = problems(&json!({"providers": {agent: "opus"}, "projects": [{"id": "a", "providers": "x"}, {"id": "b", "providers": {agent: null}}]}));
-        let said: Vec<&str> = no_blocks.iter().map(|(w, _)| w.split(" in projects.yaml").next().unwrap()).collect();
-        assert_eq!(said, [format!("providers.{agent}").as_str(), "providers of project a"]);
+        let no_blocks = problems(&json!({"providers": {agent: "opus"}}));
+        assert!(no_blocks.len() == 1 && no_blocks[0].0.contains("holds no settings"), "{no_blocks:#?}");
+    }
+
+    #[test]
+    fn what_a_project_still_holds_is_named_with_its_values_and_no_secret() {
+        let agent = crate::adapters::default_agent().id();
+        let mine = json!({"permission_mode": "plan", "tokn": "hush"});
+        let cfg = json!({"projects": [{"id": "a", "providers": {agent: mine}}, {"id": "b", "providers": "hush"}, {"id": "c"}]});
+        let all = problems(&cfg);
+        assert_eq!(all.len(), 2, "{all:#?}");
+        let (says, fix) = &all[0];
+        assert!(says.contains("providers of project a ") && says.contains(&format!("providers.{agent}.permission_mode: plan (what counts: ")), "{says}");
+        assert!(fix.contains("mu config unset --project a providers"), "{fix}");
+        assert!(all[1].0.contains("providers of project b ") && !format!("{all:?}").contains("hush"), "{all:#?}");
     }
 }

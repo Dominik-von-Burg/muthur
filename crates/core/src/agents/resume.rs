@@ -28,7 +28,7 @@ pub(super) fn wake(agents: &Agents, ctx: &Ctx, db: &TaskDb, s: &Session, live: &
     }
     let prompt = format!("{FROM_MU} {text}");
     let settings = crate::hook::write_settings(&ctx.home, cli).map_err(AgentError::NothingChanged)?.worker;
-    let values = crate::provider::values(cli, &ctx.cfg, project(ctx, &s.project).ok());
+    let values = crate::provider::values(cli, &ctx.cfg);
     // from here on its hooks speak for it again
     let set = |closed_at: &str, acting: &str| {
         sessions::update(&ctx.home, |list| {

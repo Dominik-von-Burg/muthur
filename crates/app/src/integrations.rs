@@ -18,15 +18,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const DIALOG_W: f32 = 480.0;
 
-/// None: all projects.
-type Project = Option<String>;
-type Key = (Project, String);
-
 /// What the core said last.
 pub struct State {
     all: Vec<View>,
-    /// The providers as they are for the project the dialog shows.
-    of_project: Option<(String, Result<Vec<View>, String>)>,
 }
 
 /// What a change was about, to show what became of it in its place.
@@ -35,7 +29,7 @@ pub enum About {
     Provider(String),
     /// Another agent program for all of MUTHUR.
     Agent(String),
-    Setting(Key),
+    Setting(String),
 }
 
 pub struct Answer {
@@ -69,12 +63,11 @@ pub struct Panel {
 /// The dialog of one provider. Nothing in it is saved before Save.
 pub struct Dialog {
     provider: String,
-    project: Project,
     /// Settings the user changed: the new value as typed, None to go back to what counts without one.
-    edits: BTreeMap<Key, Option<String>>,
-    errors: BTreeMap<Key, String>,
+    edits: BTreeMap<String, Option<String>>,
+    errors: BTreeMap<String, String>,
     /// Lists whose value was typed: the field keeps the text, also while it is the same as one of the list.
-    typed: BTreeSet<Key>,
+    typed: BTreeSet<String>,
     /// Text fields the user typed in, to forget what they hold when the dialog closes.
     fields: Vec<Id>,
 }
@@ -86,7 +79,6 @@ enum Act {
     /// Say what depends on this provider; None: no more.
     Ask(Option<String>),
     Configure(String),
-    Project(Project),
     /// This agent program for all of MUTHUR; true: also after what was said about it.
     Use(String, bool),
     Save,
@@ -95,27 +87,27 @@ enum Act {
 
 impl Dialog {
     fn new(provider: String) -> Dialog {
-        Dialog { provider, project: None, edits: BTreeMap::new(), errors: BTreeMap::new(), typed: BTreeSet::new(), fields: vec![] }
+        Dialog { provider, edits: BTreeMap::new(), errors: BTreeMap::new(), typed: BTreeSet::new(), fields: vec![] }
     }
 
     /// The requests that save the edits.
     fn changes(&self, all: &[View]) -> Vec<(About, client::Instruction)> {
         let settings = all.iter().find(|v| v.id == self.provider).map_or(&[][..], |v| &v.settings);
-        let change = |((project, setting), value): (&Key, &Option<String>)| {
+        let change = |(setting, value): (&String, &Option<String>)| {
             let provider = self.provider.clone();
             let secret = settings.iter().any(|s| s.id == *setting && s.kind == "secret");
             let request = if secret {
                 client::SetSecret { provider, setting: setting.clone(), value: value.clone().map(Secret::new) }
             } else {
-                client::SetForProvider { provider, setting: setting.clone(), value: value.clone(), project: project.clone() }
+                client::SetForProvider { provider, setting: setting.clone(), value: value.clone() }
             };
-            (About::Setting((project.clone(), setting.clone())), request)
+            (About::Setting(setting.clone()), request)
         };
         self.edits.iter().map(change).collect()
     }
 
     /// What became of one saved setting: one that was refused stays as it was typed, with the reason.
-    fn saved(&mut self, key: Key, result: Result<(), String>) {
+    fn saved(&mut self, key: String, result: Result<(), String>) {
         match result {
             Ok(()) => {
                 self.edits.remove(&key);
@@ -174,14 +166,9 @@ impl Panel {
 }
 
 /// In the background: carry the changes out one after the other, then read everything again.
-fn carry_out(n: u64, changes: Vec<(About, client::Instruction)>, shown: Project) -> Answer {
+fn carry_out(n: u64, changes: Vec<(About, client::Instruction)>) -> Answer {
     let done = changes.into_iter().map(|(about, what)| (about, client::submit(what))).collect();
-    let read = || {
-        let all = client::read(client::Providers(None))?;
-        let of_project = shown.map(|p| (p.clone(), client::read(client::Providers(Some(p))).map_err(|e: String| clean(&e))));
-        Ok(State { all, of_project })
-    };
-    Answer { n, done, state: read() }
+    Answer { n, done, state: client::read(client::Providers).map(|all| State { all }) }
 }
 
 impl App {
@@ -192,12 +179,7 @@ impl App {
         panel.asks += 1;
         panel.seen = self.seen;
         let n = panel.asks;
-        let shown = panel.dialog.as_ref().and_then(|d| d.project.clone());
-        self.spawn(move || Msg::Integrations(Box::new(carry_out(n, changes, shown))));
-    }
-
-    fn project_ids(&self) -> Vec<String> {
-        self.snap.iter().filter_map(|s| s.data["projects"].as_object()).flatten().map(|(id, _)| id.clone()).collect()
+        self.spawn(move || Msg::Integrations(Box::new(carry_out(n, changes))));
     }
 
     pub(crate) fn integrations_open(&mut self) {
@@ -221,10 +203,9 @@ impl App {
 
     /// The open dialog, over everything else.
     pub(crate) fn integrations_dialog(&mut self, ctx: &egui::Context, p: &Pal) {
-        let projects = self.project_ids();
         let panel = &mut self.integrations;
         let Some(d) = &mut panel.dialog else { return };
-        let act = dialog(ctx, p, panel.state.as_ref(), d, &projects, !panel.saving);
+        let act = dialog(ctx, p, panel.state.as_ref(), d, !panel.saving);
         self.integrations_act(act);
     }
 
@@ -242,10 +223,6 @@ impl App {
                 (panel.asked, panel.change, panel.refused) = (None, None, None);
                 panel.dialog = Some(Dialog::new(id));
                 return;
-            }
-            Act::Project(project) => {
-                let Some(d) = &mut panel.dialog else { return };
-                d.project = project;
             }
             Act::Save => {
                 let Some((d, s)) = panel.dialog.as_ref().zip(panel.state.as_ref()) else { return };
@@ -430,9 +407,8 @@ fn consequences(c: &Change, name: &str) -> Vec<String> {
 }
 
 /// What counts where nothing is chosen, with its value when that is known.
-fn without(project: &Project, value: Option<&str>) -> String {
-    let word = if project.is_some() { "As for all projects" } else { "Default" };
-    value.map_or(word.into(), |v| format!("{word}: {v}"))
+fn without(value: Option<&str>) -> String {
+    value.map_or("Default".into(), |v| format!("Default: {v}"))
 }
 
 /// Buttons beside each other, those that are on filled. Returns the one that was clicked; one that is on only with `toggles`.
@@ -448,13 +424,6 @@ fn buttons(ui: &mut Ui, p: &Pal, options: &[(String, bool)], enabled: bool, togg
         }
     });
     picked
-}
-
-/// "All projects" and the projects: the one that was clicked.
-fn projects_bar<'a>(ui: &mut Ui, p: &Pal, list: impl Iterator<Item = &'a Project>, shown: &Project) -> Option<Project> {
-    let list: Vec<&Project> = list.collect();
-    let options: Vec<(String, bool)> = list.iter().map(|w| ((*w).clone().unwrap_or("All projects".into()), *w == shown)).collect();
-    buttons(ui, p, &options, true, false).map(|i| list[i].clone())
 }
 
 /// A value as it would be typed. None: there is none.
@@ -479,20 +448,12 @@ fn items(text: &str) -> Vec<String> {
     text.split(',').map(str::trim).filter(|i| !i.is_empty()).map(String::from).collect()
 }
 
-fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, projects: &[String], ready: bool) -> Option<Act> {
+fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, ready: bool) -> Option<Act> {
     let mut act = None;
     let modal = egui::Modal::new(Id::unique("provider-dialog")).frame(card_frame(p).inner_margin(egui::Margin::same(22))).show(ctx, |ui| {
         ui.set_width(DIALOG_W);
         ui.spacing_mut().item_spacing.y = 0.0;
         let all = state.and_then(|s| s.all.iter().find(|v| v.id == d.provider));
-        let view = match &d.project {
-            None => Ok(all),
-            Some(p) => match state.and_then(|s| s.of_project.as_ref()).filter(|(whose, _)| whose == p) {
-                Some((_, Ok(l))) => Ok(l.iter().find(|v| v.id == d.provider)),
-                Some((_, Err(e))) => Err(e.as_str()),
-                None => Ok(None),
-            },
-        };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             icons::show(ui, p, Some(&d.provider), 18.0, "");
@@ -501,20 +462,13 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, p
         if let Some(v) = all {
             about(ui, p, v);
         }
-        // only where a project can have a value of its own
-        if all.is_some_and(|v| v.settings.iter().any(|s| s.per_project)) && !projects.is_empty() {
-            ui.add_space(14.0);
-            let list: Vec<Project> = std::iter::once(None).chain(projects.iter().cloned().map(Some)).collect();
-            act = projects_bar(ui, p, list.iter(), &d.project).map(Act::Project);
-        }
         ui.add_space(16.0);
-        // what the title, the projects and the buttons leave of the window
+        // what the title and the buttons leave of the window
         let height = (ctx.content_rect().height() - 330.0).max(160.0);
-        egui::ScrollArea::vertical().id_salt(("provider", &d.provider, &d.project)).max_height(height).min_scrolled_height(height).auto_shrink([false, true]).show(ui, |ui| match view {
-            Err(e) => drop(ui.add(Label::new(RichText::new(e).size(SMALL).color(p.danger)).wrap())),
-            Ok(None) => muted(ui, p, "Reading\u{2026}"),
-            Ok(Some(v)) if v.settings.is_empty() => muted(ui, p, "There is nothing to set."),
-            Ok(Some(v)) => {
+        egui::ScrollArea::vertical().id_salt(("provider", &d.provider)).max_height(height).min_scrolled_height(height).auto_shrink([false, true]).show(ui, |ui| match all {
+            None => muted(ui, p, "Reading\u{2026}"),
+            Some(v) if v.settings.is_empty() => muted(ui, p, "There is nothing to set."),
+            Some(v) => {
                 // keeps the scrollbar off the fields
                 egui::Frame::new().inner_margin(egui::Margin { right: 12, ..Default::default() }).show(ui, |ui| {
                     for s in &v.settings {
@@ -532,7 +486,6 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, p
                 }
                 return;
             }
-            // changes of other projects are saved with these, so it says how many there are
             if big_button(ui, p, &if n == 1 { "Save".into() } else { format!("Save {n} changes") }, true, ready).clicked() {
                 act = Some(Act::Save);
             }
@@ -563,7 +516,7 @@ fn about(ui: &mut Ui, p: &Pal, v: &View) {
 
 /// One setting: its name, what it does, and the control its kind asks for.
 fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
-    let key = (d.project.clone(), s.id.clone());
+    let key = s.id.clone();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.label(semi(&s.label).size(SMALL).color(p.text));
@@ -581,7 +534,7 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
     let mut edit = d.edits.remove(&key);
     let before = edit.clone();
     let mut own = d.typed.remove(&key);
-    ui.add_enabled_ui(ready, |ui| control(ui, p, s, &d.project, id, &mut edit, &mut own));
+    ui.add_enabled_ui(ready, |ui| control(ui, p, s, id, &mut edit, &mut own));
     if own {
         d.typed.insert(key.clone());
     }
@@ -600,7 +553,7 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
 }
 
 /// The control of one setting. `edit`: None while it is as stored; `own`: the user typed the value instead of picking it.
-fn control(ui: &mut Ui, p: &Pal, s: &Setting, project: &Project, id: Id, edit: &mut Option<Option<String>>, own: &mut bool) {
+fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<String>>, own: &mut bool) {
     if s.kind == "secret" {
         return secret(ui, p, s, id, edit);
     }
@@ -608,9 +561,9 @@ fn control(ui: &mut Ui, p: &Pal, s: &Setting, project: &Project, id: Id, edit: &
     let mut now = edit.clone().unwrap_or(stored.clone());
     // what counts without a value of its own is known only while there is none
     let inherited = s.stored.is_null().then(|| shown(&s.value)).flatten();
-    let unset = without(project, inherited.as_deref());
+    let unset = without(inherited.as_deref());
     // one that is required and has no default cannot go back to it
-    let can_unset = !s.required || inherited.is_some() || project.is_some();
+    let can_unset = !s.required || inherited.is_some();
     let mut options: Vec<(String, bool)> = can_unset.then(|| (unset.clone(), now.is_none())).into_iter().collect();
     let skip = options.len();
     let field = |ui: &mut Ui, text: &mut String, hint: String| ui.add(TextEdit::singleline(text).id(id).desired_width(f32::INFINITY).hint_text(hint)).changed();
@@ -709,18 +662,18 @@ mod tests {
     use serde_json::json;
 
     /// What the core says with these settings saved.
-    fn view_of(name: &str, cfg: &str, project: Project) -> Vec<View> {
+    fn view_of(name: &str, cfg: &str) -> Vec<View> {
         crate::install_adapters();
         let home = std::env::temp_dir().join(format!("mu-integrations-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join(["projects", "yaml"].join(".")), cfg).unwrap();
-        let all = mu_core::provider::views(&home, project.as_deref());
+        let all = mu_core::provider::views(&home);
         std::fs::remove_dir_all(&home).ok();
         all.unwrap()
     }
 
     fn state(all: Vec<View>) -> State {
-        State { all, of_project: None }
+        State { all }
     }
 
     type Draw<'a> = Box<dyn FnMut(&mut Ui) -> Option<Act> + 'a>;
@@ -785,20 +738,20 @@ mod tests {
     }
 
     fn edits(d: &std::cell::RefCell<Dialog>) -> Vec<(String, Option<String>)> {
-        d.borrow().edits.iter().map(|((_, s), v)| (s.clone(), v.clone())).collect()
+        d.borrow().edits.iter().map(|(s, v)| (s.clone(), v.clone())).collect()
     }
 
     /// The provider that only the tests have declares every kind of setting there is, and this dialog was not written for it.
     #[test]
     fn one_dialog_sets_every_kind_of_setting() {
-        let s = state(view_of("kinds", "projects: []\n", None));
+        let s = state(view_of("kinds", "projects: []\n"));
         let view = s.all.iter().find(|v| v.id == "mock").unwrap();
         let mut kinds: Vec<&str> = view.settings.iter().map(|s| s.kind.as_str()).collect();
         kinds.sort_unstable();
         kinds.dedup();
         assert_eq!(kinds, ["choice", "choices", "file", "secret", "text"]);
         let d = std::cell::RefCell::new(Dialog::new("mock".into()));
-        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), &[], true));
+        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), true));
         for f in &view.settings {
             assert!(w.shows(&f.label) && w.shows(&f.description), "{}: {:?}", f.id, w.all());
         }
@@ -838,9 +791,9 @@ mod tests {
 
     #[test]
     fn typing_through_a_listed_value_loses_nothing() {
-        let s = state(view_of("letters", "projects: []\n", None));
+        let s = state(view_of("letters", "projects: []\n"));
         let d = std::cell::RefCell::new(Dialog::new("mock".into()));
-        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), &[], true));
+        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), true));
         let model = |t: &str| vec![("coordinator_model".to_string(), Some(t.to_string()))];
         w.click("MUTHUR's model", "Another value");
         for (i, c) in "tiny-1-mini".char_indices() {
@@ -862,7 +815,7 @@ mod tests {
     /// MUTHUR's terminal takes the keyboard while the pointer is over it. A token typed into the dialog must not go there.
     #[test]
     fn the_terminal_beside_the_dialog_does_not_take_the_keyboard() {
-        let s = state(view_of("keyboard", "projects: []\n", None));
+        let s = state(view_of("keyboard", "projects: []\n"));
         let d = std::cell::RefCell::new(Dialog::new("pager".into()));
         let (terminal, open, took) = (Id::unique("terminal"), std::cell::Cell::new(true), std::cell::Cell::new(0));
         let mut w = Screen::new(|ui| {
@@ -873,7 +826,7 @@ mod tests {
                 took.set(took.get() + 1);
                 ui.memory_mut(|m| m.request_focus(terminal));
             }
-            open.get().then(|| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), &[], true)).flatten()
+            open.get().then(|| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), true)).flatten()
         });
         w.click("App token", "Not entered");
         for (i, c) in "app-hush".chars().enumerate() {
@@ -893,11 +846,11 @@ mod tests {
     #[test]
     fn a_stored_value_shows_and_can_be_taken_back() {
         let cfg = "providers:\n  mock:\n    mood: angry\n    greeting: Hi\n    tools: [shell]\nprojects: []\n";
-        let mut s = state(view_of("stored", cfg, None));
+        let mut s = state(view_of("stored", cfg));
         let key = s.all.iter_mut().find(|v| v.id == "mock").unwrap().settings.iter_mut().find(|s| s.kind == "secret").unwrap();
         key.saved = Some(true);
         let d = std::cell::RefCell::new(Dialog::new("mock".into()));
-        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(true), Some(&s), &mut d.borrow_mut(), &[], true));
+        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(true), Some(&s), &mut d.borrow_mut(), true));
         assert!(w.shows("Hi") && w.shows("providers.mock.mood must be one of calm, brisk"), "{:?}", w.all());
         assert!(w.shows("Saved. Type a new one to replace it"));
         w.click("Mood", "Default");
@@ -911,31 +864,9 @@ mod tests {
     }
 
     #[test]
-    fn a_project_has_its_own_values() {
-        let cfg = "providers:\n  mock:\n    retries: 3\nprojects:\n  - id: beta\n    workspace: C:/beta\n    providers:\n      mock:\n        greeting: Hi\n";
-        let beta = Some("beta".to_string());
-        let s = State { of_project: Some(("beta".into(), Ok(view_of("project", cfg, beta.clone())))), ..state(view_of("everywhere", cfg, None)) };
-        let d = std::cell::RefCell::new(Dialog::new("mock".into()));
-        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), &["beta".into(), "gone".into()], true));
-        assert_eq!(w.click("Mock Agent", "beta"), Some(Act::Project(beta.clone())));
-        w.type_in("Greeting", "Default", "all");
-        d.borrow_mut().project = beta.clone();
-        w.frame(vec![]);
-        w.frame(vec![]);
-        assert!(w.shows("Hi") && w.shows("As for all projects: 3") && !w.shows("Mood"), "{:?}", w.all());
-        w.click("Retries", "5");
-        let keys: Vec<Key> = d.borrow().edits.keys().cloned().collect();
-        assert_eq!(keys, [(None, "greeting".to_string()), (beta, "retries".to_string())], "both are saved, each in its place");
-        d.borrow_mut().project = Some("gone".into());
-        w.frame(vec![]);
-        w.frame(vec![]);
-        assert!(w.shows("Reading"));
-    }
-
-    #[test]
     fn a_refused_value_stays_with_its_reason_and_the_rest_is_saved() {
         let ctx = egui::Context::default();
-        let key = |s: &str| (None, s.to_string());
+        let key = |s: &str| s.to_string();
         let mut d = Dialog::new("mock".into());
         d.edits = [(key("retries"), Some("9".into())), (key("greeting"), Some("Hi".into()))].into();
         let mut panel = Panel { dialog: Some(d), saving: true, asks: 2, ..Default::default() };
@@ -961,7 +892,7 @@ mod tests {
 
     #[test]
     fn every_provider_has_a_row_in_its_group() {
-        let mut views = view_of("rows", "providers:\n  pager:\n    enabled: true\nprojects:\n  - id: beta\n    workspace: C:/beta\n", None);
+        let mut views = view_of("rows", "providers:\n  pager:\n    enabled: true\nprojects:\n  - id: beta\n    workspace: C:/beta\n");
         // Exercise the missing-settings row independently of the machine's credential store.
         let pager = views.iter_mut().find(|v| v.id == "pager").unwrap();
         for setting in pager.settings.iter_mut().filter(|s| s.kind == "secret") {
@@ -988,7 +919,7 @@ mod tests {
 
     #[test]
     fn a_channel_says_whether_it_is_connected_and_why_not() {
-        let mut v = view_of("connection", "providers:\n  pager:\n    enabled: true\n", None).into_iter().find(|v| v.id == "pager").unwrap();
+        let mut v = view_of("connection", "providers:\n  pager:\n    enabled: true\n").into_iter().find(|v| v.id == "pager").unwrap();
         v.settings.clear();
         for (connection, says, bad) in [
             (Connection::Off, "On   connecting\u{2026}", false),
@@ -1006,7 +937,7 @@ mod tests {
 
     #[test]
     fn disabling_says_what_depends_on_it_and_stops_nothing() {
-        let mut all = view_of("needed", "projects:\n  - id: beta\n    workspace: C:/beta\n    pr: forge web main\n", None);
+        let mut all = view_of("needed", "projects:\n  - id: beta\n    workspace: C:/beta\n    pr: forge web main\n");
         let s = |asked: &str| Panel { state: Some(state(all.clone())), asked: Some(asked.into()), ..Default::default() };
         let host = s("forge");
         let mut w = Screen::new(|ui| overview(ui, &Pal::get(false), &host));
@@ -1023,7 +954,7 @@ mod tests {
     /// One agent program for everything: the row says so, and another one is used only after the user knows what that means.
     #[test]
     fn one_agent_program_is_used_for_everything() {
-        let mut all = view_of("agents", "projects: []\n", None);
+        let mut all = view_of("agents", "projects: []\n");
         all.iter_mut().find(|v| v.id == "claude").unwrap().sessions = 2;
         let mock = |can: bool| {
             let mut all = all.clone();
@@ -1058,9 +989,9 @@ mod tests {
 
     #[test]
     fn escape_closes_the_dialog_and_what_was_typed_is_forgotten() {
-        let s = state(view_of("escape", "projects: []\n", None));
+        let s = state(view_of("escape", "projects: []\n"));
         let d = std::cell::RefCell::new(Dialog::new("pager".into()));
-        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), &[], true));
+        let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), true));
         w.type_in("App token", "Not entered", "app-hush");
         // a click beside it does not throw the text away
         let at = pos2(5.0, 5.0);
