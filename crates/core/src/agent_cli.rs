@@ -86,9 +86,9 @@ pub trait AgentCli: Provider + Sync {
     fn prompt_in_log(&self, _log: &Path) -> bool {
         false
     }
-    /// How full the session's context is.
-    fn context_in_log(&self, _log: &Path) -> Option<Context> {
-        None
+    /// The latest context and plan usage reported in the session log.
+    fn status_in_log(&self, _log: &Path) -> StatusLine {
+        StatusLine::default()
     }
 
     // ---- token usage (only with `Abilities::usage`; MUTHUR adds it up in `usage`) ----
@@ -166,15 +166,7 @@ pub struct Wording {
     pub attach: &'static str,
 }
 
-/// How full a session's context is, in tokens.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Context {
-    pub tokens: u64,
-    /// The most the model takes, where the CLI says it.
-    pub window: Option<u64>,
-}
-
-/// What a status line call told. None: not told.
+/// What the agent reported in its status line or transcript. None: not told.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StatusLine {
     pub tokens: Option<u64>,

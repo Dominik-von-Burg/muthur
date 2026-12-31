@@ -265,7 +265,8 @@ fn turn(d: &Path, flags: &Flags, id: &str, text: &str) {
     let tokens = std::fs::read_to_string(d.join("codex-tokens")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(100u64);
     let usage = json!({"input_tokens": tokens, "cached_input_tokens": 40, "cache_write_input_tokens": 0, "output_tokens": 7});
     log(id, "token_usage_record", json!({"response_id": format!("r-{}", now_iso()), "model": "gpt-6-luna", "usage": usage}));
-    log(id, "event_msg", json!({"type": "token_count", "info": {"last_token_usage": {"total_tokens": tokens + 7}, "model_context_window": 200000}}));
+    let rate_limits = std::fs::read_to_string(d.join("codex-rate-limits")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    log(id, "event_msg", json!({"type": "token_count", "info": {"last_token_usage": {"total_tokens": tokens + 7}, "model_context_window": 200000}, "rate_limits": rate_limits}));
     // a hook that keeps it working is heard, and the turn ends again
     for _ in 0..5 {
         let said = flags.fire(d, id, "Stop", json!({"stop_hook_active": false})).unwrap_or_default();

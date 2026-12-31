@@ -345,7 +345,7 @@ flags:
   --task P:ID   only the sessions of that task
   --mu       only MUTHUR's own (coordinator) sessions
   --json        machine output (default: a text table)
-  --limits      instead: the plan limits (session = 5 hours, weekly = 7 days) as last reported by MUTHUR's agent CLI to its statusline: percent left, pace (where usage should be by now) and reset countdown
+  --limits      instead: the plan limits (session = 5 hours, weekly = 7 days) as last reported by MUTHUR's agent CLI: percent left, plus pace and reset countdown when available
 output (--json): {scope, sessions: [{session_id, project, task, role, state, source, complete}], by_model: {model: {input, output,
   cache_read, cache_write_5m, cache_write_1h, requests}}, incomplete}
   source: live | transcript | snapshot | missing | not available (its agent CLI reports no usage: never counted as zero).

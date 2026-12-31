@@ -6282,6 +6282,41 @@ fn codex_is_not_asked_about_the_trust_once_the_user_has_left() {
     wait_for("it ends with the yes", || !mu_core::process::runs(server()));
 }
 
+#[test]
+fn codex_updates_plan_usage_from_the_coordinator_transcript() {
+    let e = on_codex("codex-plan-usage");
+    e.install_cli();
+    let window = Proc::window();
+    trust_codex_hooks(&e, &window);
+    let (id, _term) = run_mu_until(&e, &start_mu(&e, &window, None), "idle", &[]);
+    let usage = || e.text(&["usage", "--limits"]);
+    assert!(usage().contains("none reported yet"));
+
+    let file = e.mock.join("codex-rate-limits");
+    let now = jiff::Timestamp::now().as_second();
+    std::fs::write(&file, json!({
+        "limit_id": "codex",
+        "primary": {"window_minutes": 300, "used_percent": 62.0, "resets_at": now + 7200},
+        "secondary": {"window_minutes": 10080, "used_percent": 25.0, "resets_at": now + 172800}
+    }).to_string()).unwrap();
+    type_to_codex(&e, &id, "check both limits");
+    wait_for("both windows are reported", || {
+        let text = usage();
+        text.contains("Session: 38% left") && text.contains("Weekly: 75% left") && text.matches("resets in").count() == 2
+    });
+
+    std::fs::write(&file, json!({
+        "limit_id": "codex",
+        "primary": {"window_minutes": 300, "used_percent": 80.0, "resets_at": null},
+        "secondary": null
+    }).to_string()).unwrap();
+    type_to_codex(&e, &id, "check the updated limit");
+    wait_for("unavailable data is cleared", || {
+        let text = usage();
+        text.contains("Session: 20% left") && !text.contains("Weekly:") && !text.contains("resets in")
+    });
+}
+
 /// The whole life of a MUTHUR session on Codex, with a worker there too.
 #[test]
 fn codex_runs_the_mu_session() {

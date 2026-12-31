@@ -115,7 +115,7 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
 
     // what it does not know, it does not make up
     assert_eq!(cli.read_status(&Value::Null), StatusLine::default(), "{who}");
-    assert!(cli.context_in_log(&dir.join("no.log")).is_none(), "{who}");
+    assert_eq!(cli.status_in_log(&dir.join("no.log")), StatusLine::default(), "{who}");
 
     // hooks: who calls, what it wants to do, and answers that cannot be confused
     let event = |name: &str, v: Value| {

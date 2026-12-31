@@ -528,7 +528,7 @@ impl MuPane {
         }
     }
 
-    /// (context tokens used, context limit, plan limit windows) as the statusline last reported them.
+    /// (context tokens used, context limit, plan limit windows) last reported by MUTHUR's agent CLI.
     pub fn meters(&self) -> (Option<u64>, Option<u64>, Vec<mu_core::limits::Window>) {
         let w = &self.watch;
         (w.ctx_tokens, w.ctx_limit, w.limits.clone())
