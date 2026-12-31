@@ -4,7 +4,7 @@ use crate::board::{Entry, Group};
 use crate::icons;
 use crate::live::{self, TaskLive};
 use crate::motion;
-use crate::theme::{semi, text_on_line, tint, Pal, META, ROW_TITLE, SMALL};
+use crate::theme::{semi, text_on_line, tint, Pal, META, ROW_TITLE, SMALL, TEXT_GAP};
 use eframe::egui::{self, Color32, FontId, Id, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2};
 
 pub const SECTION_H: f32 = 40.0;
@@ -104,7 +104,7 @@ pub fn row(ui: &mut Ui, p: &Pal, e: &Entry, selected: bool, flash: f32, third: T
         // a button's height, leaving extra space above the title inside the highlight.
         icons::line(ui, META, 6.0, |ui| {
             icons::show(ui, p, e.system, icons::SMALL, "Task in");
-            let from = if e.source.is_empty() { e.repo.clone() } else { format!("{} \u{b7} {}", e.repo, e.source) };
+            let from = if e.source.is_empty() { e.repo.clone() } else { format!("{}{TEXT_GAP}{}", e.repo, e.source) };
             ui.add(egui::Label::new(egui::RichText::new(from).size(META).color(p.weak)).truncate());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(egui::RichText::new(&e.tag).size(META).color(if e.warn { p.warn } else { p.weak }));

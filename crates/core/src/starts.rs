@@ -2,8 +2,8 @@
 //! (chief-gx9, `queue`). Also starts that no longer matter.
 //!
 //! `run_waiting` is the only place that decides it (`kick`: from the service's readings (`observe`) and a change to the
-//! queue), one run at a time. A start asked for with `max_parallel` workers busy is recorded as open with how to start it (`waits_for_slot`) and goes
-//! once a slot is free. A Ready task goes while fewer than `queue::limit` workers run in its project. Either one leaves
+//! queue), one run at a time. A start asked for with `max_parallel` workers running is recorded as open with how to start it (`waits_for_slot`) and goes
+//! once a slot is free. A Ready task goes while fewer than that run in its project. Either one leaves
 //! its list in the same locked write that claims it, so two runs cannot start it twice, and a start that failed or whose
 //! outcome is unknown is never repeated by itself.
 use crate::action::CLEARED;
@@ -40,7 +40,7 @@ pub(crate) fn find<'a>(all: &'a [Request], project: &str, task: &str) -> Option<
 }
 
 fn busy_note(running: usize, max: usize) -> String {
-    format!("{running} of {max} busy. It starts by itself when one is free.")
+    format!("{running} of {max} workers running. It starts by itself when one is free.")
 }
 
 /// Record that `draft` (a start) waits for a slot, or keep the one that already does. `how`: the note, model and replace flag.
@@ -66,7 +66,7 @@ pub(crate) fn queue(ctx: &Ctx, mut draft: Request, how: Value, running: usize, m
         st.requests.push(draft.clone());
         Ok(draft)
     })?;
-    Ok(json!({"task": r.reference, "project": r.project, "waiting": true, "reason": format!("waiting for a free worker slot, {running} of {max} busy"),
+    Ok(json!({"task": r.reference, "project": r.project, "waiting": true, "reason": format!("waiting for a free worker slot: {running} of {max} workers running"),
         "request": {"id": r.id, "status": r.status(), "phase": r.phase.key()}}))
 }
 

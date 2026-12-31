@@ -53,7 +53,7 @@ enum By<'a> {
     Queue,
 }
 
-/// Start a Ready task (`starts::run_waiting`). `waiting: true` when the project has no slot for the queue now.
+/// Start a Ready task (`starts::run_waiting`). `waiting: true` when the project has no free slot now.
 pub(crate) fn start_ready(agents: &Agents, ctx: &Ctx, project: &str, task: &str) -> Result<Value, String> {
     start_as(agents, ctx, &StartArgs { project, task, note: None, model: None, effort: None, replace: false, restart: false }, By::Queue)
 }
@@ -212,11 +212,11 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         ..Default::default()
     };
     let running = slots_taken(&reg, &live, a.project);
-    let max = p["max_parallel"].as_u64().unwrap_or(1) as usize;
-    if by == By::Queue && running >= crate::queue::limit(p) {
-        return later();
-    }
+    let max = crate::queue::limit(p);
     if running >= max {
+        if by == By::Queue {
+            return later();
+        }
         let v = crate::starts::queue(ctx, draft, json!({"note": a.note.or(how["note"].as_str()), "model": asked, "effort": asked_effort, "replace": replace}), running, max)?;
         // it goes before the Ready tasks now, and only once
         crate::queue::forget(&ctx.home, a.project, id)?;

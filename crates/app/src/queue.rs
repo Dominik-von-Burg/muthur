@@ -5,7 +5,7 @@ use crate::client;
 use crate::columns::{padded, POPUP_PAD};
 use crate::sync::{clean, Msg};
 use crate::tasks::{start_tip, task_tip};
-use crate::theme::{danger_text, muted, secondary_button, semi, spinner, task_title, text_button, text_w, tint, Pal, BODY, BTN_H, META};
+use crate::theme::{danger_text, muted, secondary_button, semi, spinner, task_title, text_button, text_w, tint, Pal, BODY, BTN_H, META, TEXT_GAP, TEXT_GAP_W};
 use crate::App;
 use eframe::egui::{self, RichText, Sense, Stroke};
 use mu_core::desktop::{Instruction, Target};
@@ -145,10 +145,15 @@ pub fn workers_text(n: Option<u64>, limit: u64) -> String {
     }
 }
 
+/// "3 of 3 workers running": why the next one waits, when the project has no free slot.
+pub fn full_text(n: Option<u64>, limit: u64) -> Option<String> {
+    n.filter(|n| *n >= limit).map(|n| format!("{n} of {limit} workers running"))
+}
+
 /// The line under a waiting task's title, and whether it is a problem. `next`: it is the next one to start.
-pub fn line(t: &MuTask, q: &Place, next: bool) -> Option<(String, bool)> {
+pub fn line(t: &MuTask, q: &Place, next: bool, full: Option<&str>) -> Option<(String, bool)> {
     if q.asked {
-        return Some(("Starts as soon as a worker is free".into(), false));
+        return Some((full.map_or_else(|| "Starts as soon as a worker is free".into(), |f| format!("{f}: starts when one is free")), false));
     }
     if !q.reason.is_empty() {
         return Some((q.reason.clone(), true));
@@ -157,7 +162,7 @@ pub fn line(t: &MuTask, q: &Place, next: bool) -> Option<(String, bool)> {
         return Some((format!("Waits {what}"), false));
     }
     if next {
-        return Some(("Up next".into(), false));
+        return Some((full.map_or_else(|| "Up next".into(), |f| format!("Up next: {f}")), false));
     }
     if q.duty {
         return Some(("Recurring duty: it starts only when you start it".into(), false));
@@ -199,14 +204,14 @@ impl App {
         s.data["queue"]["held_back"].as_str().filter(|_| s.data["queue"]["paused"] != true && !self.queue_paused(s))
     }
 
-    /// "Queue · N", whether tasks start by themselves, and Pause all: the popup's fixed top.
+    /// "Queue N", whether tasks start by themselves, and Pause all: the popup's fixed top.
     pub fn queue_header(&mut self, ui: &mut egui::Ui, s: &Snapshot, n: usize, p: &Pal) {
         let paused = self.queue_paused(s);
         let held = self.queue_held_back(s);
         let mut press = false;
         ui.add_space(12.0);
         ui.horizontal(|ui| {
-            ui.label(semi(format!("Queue · {n}")).size(BODY).color(p.text));
+            ui.label(semi(format!("Queue {n}")).size(BODY).color(p.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (word, tip) = if paused {
                     ("Resume", "Start Ready tasks by themselves again")
@@ -277,13 +282,14 @@ impl App {
     #[allow(clippy::too_many_arguments)]
     fn lane(&self, ui: &mut egui::Ui, p: &Pal, s: &Snapshot, l: &Lane, runs: bool, act: &mut Option<Act>) {
         let fresh = self.extras.workers.as_ref().filter(|w| !w.contains_key(&(String::new(), String::new()))).map(|w| running(w, &l.project) as u64);
+        let full = full_text(fresh.or(l.workers), l.limit);
         ui.add_space(12.0);
         padded(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(semi(&l.name).size(BODY).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let tip = format!(
-                        "The queue starts the next task when fewer than {} run here. To change that, tell MUTHUR how many tasks of {} may run at a time (setting queue_parallel).",
+                        "At most {} workers run here at once, however they are started. To change that, tell MUTHUR how many workers of {} may run at once (setting max_parallel).",
                         l.limit, l.name
                     );
                     ui.label(RichText::new(workers_text(fresh.or(l.workers), l.limit)).size(META).color(p.weak)).on_hover_text(tip);
@@ -292,7 +298,7 @@ impl App {
         });
         let section = |ui: &mut egui::Ui, name: &str, n: usize| {
             ui.add_space(8.0);
-            padded(ui, |ui| ui.label(semi(format!("{name} · {n}")).size(META).color(p.weak)));
+            padded(ui, |ui| ui.label(semi(format!("{name} {n}")).size(META).color(p.weak)));
             ui.add_space(2.0);
         };
         if !l.ready.is_empty() {
@@ -302,7 +308,7 @@ impl App {
             let mut rects = vec![];
             let mut drag = None;
             for (i, (t, q)) in l.ready.iter().enumerate() {
-                let r = self.row(ui, p, t, q, source_of(&s.data, &t.project, &t.id), i > 0, next == Some(i), runs, act);
+                let r = self.row(ui, p, t, q, source_of(&s.data, &t.project, &t.id), i > 0, next == Some(i), full.as_deref(), runs, act);
                 rects.push(r.rect);
                 if !q.asked && (r.dragged() || r.drag_stopped()) {
                     drag = Some((i, r));
@@ -315,7 +321,7 @@ impl App {
         if !l.hold.is_empty() {
             section(ui, "On hold", l.hold.len());
             for (i, (t, q)) in l.hold.iter().enumerate() {
-                self.row(ui, p, t, q, source_of(&s.data, &t.project, &t.id), i > 0, false, runs, act);
+                self.row(ui, p, t, q, source_of(&s.data, &t.project, &t.id), i > 0, false, None, runs, act);
             }
         }
         ui.add_space(6.0);
@@ -356,7 +362,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn row(&self, ui: &mut egui::Ui, p: &Pal, t: &MuTask, q: &Place, from: Option<Source>, divide: bool, next: bool, runs: bool, act: &mut Option<Act>) -> egui::Response {
+    fn row(&self, ui: &mut egui::Ui, p: &Pal, t: &MuTask, q: &Place, from: Option<Source>, divide: bool, next: bool, full: Option<&str>, runs: bool, act: &mut Option<Act>) -> egui::Response {
         let key = key_of(t);
         let progress = self.row_actions(t);
         // how its last start ended is not known: that is answered under Needs you first
@@ -394,14 +400,14 @@ impl App {
                         let text = if unknown {
                             Some(("Nobody knows yet whether its last start worked: see Needs you".to_string(), true))
                         } else {
-                            line(t, q, next).filter(|(_, bad)| *bad).or(failed.map(|f| (f, true))).or_else(|| line(t, q, next))
+                            line(t, q, next, full).filter(|(_, bad)| *bad).or(failed.map(|f| (f, true))).or_else(|| line(t, q, next, full))
                         };
                         let said = text.map(|(text, bad)| {
                             (
                                 text,
                                 if bad {
                                     p.warn
-                                } else if next && runs {
+                                } else if next && runs && full.is_none() {
                                     p.ok
                                 } else {
                                     p.weak
@@ -412,9 +418,8 @@ impl App {
                             (Some(from), Some((text, c))) => {
                                 ui.spacing_mut().interact_size.y = 0.0;
                                 ui.horizontal_wrapped(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    ui.spacing_mut().item_spacing.x = TEXT_GAP_W;
                                     crate::theme::source_mark(ui, p, Some(&from));
-                                    ui.label(RichText::new(" \u{b7} ").size(META).color(p.weak));
                                     ui.label(RichText::new(text).size(META).color(c));
                                 });
                             }
@@ -424,7 +429,7 @@ impl App {
                             }
                         }
                         for r in progress.iter().filter(|r| r.kind == "rework") {
-                            ui.label(RichText::new(format!("{} · {} · {}", r.id, r.response, r.phase.label())).size(META).color(p.weak));
+                            ui.label(RichText::new(format!("{}{TEXT_GAP}{}{TEXT_GAP}{}", r.id, r.response, r.phase.label())).size(META).color(p.weak));
                         }
                         if let Some(e) = self.queue_errors.get(&key) {
                             ui.label(RichText::new(e).size(META).color(p.danger));
@@ -627,12 +632,15 @@ mod tests {
             q
         };
         let queued = t("a", None);
-        assert_eq!(line(&queued, &q(|q| q.ready = true), true).unwrap().0, "Up next");
-        assert_eq!(line(&queued, &q(|q| q.ready = true), false), None);
+        assert_eq!(line(&queued, &q(|q| q.ready = true), true, None).unwrap().0, "Up next");
+        let full = full_text(Some(3), 3);
+        assert_eq!(line(&queued, &q(|q| q.ready = true), true, full.as_deref()).unwrap().0, "Up next: 3 of 3 workers running");
+        assert_eq!(full_text(Some(2), 3), None);
+        assert_eq!(line(&queued, &q(|q| q.ready = true), false, None), None);
         let blocked = MuTask { waits: Some(Waits::Tasks { ids: vec!["p-1".into(), "p-2".into()] }), ..t("a", None) };
-        assert_eq!(line(&blocked, &Place::default(), false).unwrap().0, "Waits for p-1, p-2");
-        assert_eq!(line(&queued, &q(|q| q.reason = "Could not start: no trust".into()), false), Some(("Could not start: no trust".into(), true)));
-        assert!(line(&MuTask { state: TaskState::InProgress, ..t("b", None) }, &Place::default(), false).unwrap().1);
+        assert_eq!(line(&blocked, &Place::default(), false, None).unwrap().0, "Waits for p-1, p-2");
+        assert_eq!(line(&queued, &q(|q| q.reason = "Could not start: no trust".into()), false, None), Some(("Could not start: no trust".into(), true)));
+        assert!(line(&MuTask { state: TaskState::InProgress, ..t("b", None) }, &Place::default(), false, None).unwrap().1);
         assert_eq!((workers_text(Some(2), 2), workers_text(Some(3), 1), workers_text(None, 1)), ("2/2 workers".into(), "3 workers, limit 1".into(), "?/1 workers".into()));
     }
 }

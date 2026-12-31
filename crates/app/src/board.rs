@@ -12,6 +12,7 @@
 //!
 //! A start the user asked for never sits in Needs you while it runs or waits: it is Running (Starting), or in the Queue
 //! until a worker slot is free. One whose outcome is unknown comes back, because only the user can check it.
+use crate::theme::TEXT_GAP;
 use crate::Local;
 use mu_core::done::DoneItem;
 use mu_core::inbox::{Item, Kind};
@@ -382,7 +383,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
             tag: if refused { "Not recorded" } else { tag }.into(),
             warn: refused,
             title: entry_title(it, pr(it)),
-            detail: if it.kind == Kind::PrReview { format!("{reference} · {}", pr_title(it, pr(it).map(|(head, _)| head))) } else { format!("{reference} · {}", it.reference) },
+            detail: if it.kind == Kind::PrReview { format!("{reference}{TEXT_GAP}{}", pr_title(it, pr(it).map(|(head, _)| head))) } else { format!("{reference}{TEXT_GAP}{}", it.reference) },
             what: What::Item(it.clone()),
         });
     }
@@ -432,7 +433,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
                 tag: "Failed".into(),
                 warn: true,
                 title: action_title(r),
-                detail: format!("{reference} · {}", r.id),
+                detail: format!("{reference}{TEXT_GAP}{}", r.id),
                 what: What::Blocked(Arc::new((*r).clone())),
             });
         } else {
@@ -671,7 +672,7 @@ mod tests {
         let b = build(&snap(Inbox { items: vec![re, plain], ..Default::default() }), &Input { prs: Some(&prs), ..Default::default() });
         // the row is named by the PR's title; until the PR has loaded, by the item's (its task's)
         let rows: Vec<_> = b.need.iter().map(|e| (e.title.as_str(), e.detail.as_str(), e.tag.as_str())).collect();
-        assert_eq!(rows, [("Add the export", "PR #213 · Re-approve merge at 8128e8c", "Merge"), ("Clear the open issue backlog", "PR #223 · Approve merge", "Merge")]);
+        assert_eq!(rows, [("Add the export", "PR #213   Re-approve merge at 8128e8c", "Merge"), ("Clear the open issue backlog", "PR #223   Approve merge", "Merge")]);
     }
 
     #[test]
