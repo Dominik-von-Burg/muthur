@@ -135,8 +135,7 @@ impl Updater {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let done = stage(&i, &r).map(|()| *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = Some(i));
-            let _ = tx.send(done);
+            let _ = tx.send(stage(&i, &r));
             ctx.request_repaint();
         });
         self.step = Step::Loading(rx);
@@ -148,6 +147,8 @@ impl Updater {
             if let Ok(done) = rx.try_recv() {
                 match done {
                     Ok(()) => {
+                        // only now, by the window that is about to close: a download that ends while it closes installs nothing
+                        *PENDING.lock().unwrap_or_else(|e| e.into_inner()) = self.installed.clone();
                         self.step = Step::Idle;
                         return true;
                     }
@@ -158,7 +159,7 @@ impl Updater {
         let (head, text, buttons): (&str, String, &[&str]) = match &self.step {
             Step::Asking(r) => (
                 "Update MUTHUR?",
-                format!("MUTHUR downloads the new version ({}), closes, replaces its program files and starts again. Workers are stopped as when you close the window; you are asked first if one is busy. Settings and tasks stay. AGENTS.md and skills in the workspace are replaced; copies that differ are kept in the folder {KEPT}.", r.tag),
+                format!("MUTHUR downloads the new version ({}), closes, replaces its program files and starts again. Workers are stopped as when you close the window; you are asked first if MUTHUR or a worker is busy. Settings and tasks stay. AGENTS.md and skills in the workspace are replaced; copies that differ are kept in the folder {KEPT}.", r.tag),
                 &["Update and restart", "Not now"],
             ),
             Step::Failed(why) => ("The update did not work", format!("{why}\n\nMUTHUR is still the version it was."), &["OK"]),
