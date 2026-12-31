@@ -14,8 +14,11 @@ use serde_json::{json, Value};
 pub const REMOVE_REASON: &str = "Removed from the queue by the user.";
 const MAX_TITLE: usize = 300;
 
-fn new_task<'a>(title: &'a str, description: Option<&'a str>, acceptance: Option<&'a str>, parent: Option<&'a str>, model: Option<&str>) -> NewTask<'a> {
-    let metadata = model.map_or(json!({}), |m| json!({"model": m}));
+fn new_task<'a>(title: &'a str, description: Option<&'a str>, acceptance: Option<&'a str>, parent: Option<&'a str>, model: Option<&str>, effort: Option<&str>) -> NewTask<'a> {
+    let mut metadata = model.map_or(json!({}), |m| json!({"model": m}));
+    if let Some(effort) = effort {
+        metadata["effort"] = json!(effort);
+    }
     NewTask { title, description, acceptance, parent, inherit_labels: true, metadata, ..Default::default() }
 }
 
@@ -31,8 +34,25 @@ pub fn check_model<'a>(ctx: &Ctx, m: &'a str) -> Result<&'a str, String> {
 
 /// Create the task. Returns {project, id}. `model`: the worker model MUTHUR chose for it (task metadata `model`).
 #[allow(clippy::too_many_arguments)]
-pub fn add_with(r: &dyn Runner, ctx: &Ctx, project: &str, title: &str, description: Option<&str>, acceptance: Option<&str>, parent: Option<&str>, model: Option<&str>) -> Result<Value, String> {
+pub fn add_with(
+    r: &dyn Runner,
+    ctx: &Ctx,
+    project: &str,
+    title: &str,
+    description: Option<&str>,
+    acceptance: Option<&str>,
+    parent: Option<&str>,
+    model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<Value, String> {
     let model = clean(model).map(|m| check_model(ctx, m)).transpose()?;
+    let effort = effort.map(str::trim);
+    if let Some(effort) = effort {
+        if model.is_none() {
+            return Err(refuse("--effort needs --model"));
+        }
+        crate::agent_cli::check_effort(crate::provider::chosen_agent(&ctx.cfg)?, effort).map_err(refuse)?;
+    }
     let title = title.trim();
     if title.is_empty() {
         return Err(refuse("a task needs a title"));
@@ -41,7 +61,7 @@ pub fn add_with(r: &dyn Runner, ctx: &Ctx, project: &str, title: &str, descripti
         return Err(refuse(format!("the title is longer than {MAX_TITLE} characters - put the detail in --description")));
     }
     let db = exec::tasks(ctx, project)?;
-    let new = new_task(title, clean(description), clean(acceptance), clean(parent), model);
+    let new = new_task(title, clean(description), clean(acceptance), clean(parent), model, effort);
     r.may_create(&db, &new)?;
     let create = || {
         let id = r.create(&db, &new)?;
@@ -81,7 +101,7 @@ fn line_up(ctx: &Ctx, project: &str, out: &mut Value, hold: bool) -> Result<(), 
 /// Start a worker for an existing (for example queued) task: the same checks as `mu agent start`
 /// (shutdown, closed task, live worker, trust). With no free worker slot the start waits (`starts`). Uses the real agent CLI.
 pub fn start_worker(ctx: &Ctx, project: &str, id: &str, note: Option<&str>) -> Result<Value, String> {
-    agents::start_with(&agents::Agents::in_use(&ctx.home, &ctx.cfg), ctx, &StartArgs { project, task: id, note, model: None, replace: false, restart: false })
+    agents::start_with(&agents::Agents::in_use(&ctx.home, &ctx.cfg), ctx, &StartArgs { project, task: id, note, model: None, effort: None, replace: false, restart: false })
 }
 
 /// Close a queued task (`status::is_queued`) without doing it.
@@ -121,7 +141,7 @@ pub fn add(c: &cmd::TaskAdd, call: &Call) -> Result<Value, String> {
     if c.start && c.hold {
         return Err(refuse("usage: --hold and --start exclude each other - see mu task add --help"));
     }
-    let mut out = add_with(&Real, &ctx, project, title, c.description.as_deref(), c.acceptance.as_deref(), c.parent.as_deref(), c.model.as_deref())?;
+    let mut out = add_with(&Real, &ctx, project, title, c.description.as_deref(), c.acceptance.as_deref(), c.parent.as_deref(), c.model.as_deref(), c.effort.as_deref())?;
     if !c.start {
         line_up(&ctx, project, &mut out, c.hold)?;
         return Ok(out);
@@ -232,11 +252,11 @@ mod tests {
 
     #[test]
     fn what_a_new_task_says() {
-        let a = new_task("Do it", Some("why"), Some("done when"), Some("p-1"), None);
+        let a = new_task("Do it", Some("why"), Some("done when"), Some("p-1"), None, None);
         assert_eq!((a.title, a.description, a.acceptance, a.parent, a.labels.len(), a.inherit_labels), ("Do it", Some("why"), Some("done when"), Some("p-1"), 0, true));
         assert_eq!(a.metadata, json!({}), "nothing on the task says that it is MUTHUR's");
-        let b = new_task("T", None, None, None, Some("haiku"));
-        assert_eq!(b.metadata, json!({"model": "haiku"}));
+        let b = new_task("T", None, None, None, Some("haiku"), Some("low"));
+        assert_eq!(b.metadata, json!({"model": "haiku", "effort": "low"}));
         let check = |m| check_model(&ctx(), m);
         assert_eq!(check(" sonnet "), Ok("sonnet"));
         assert_eq!(check("claude-haiku-5-5"), Ok("claude-haiku-5-5"));
@@ -246,11 +266,11 @@ mod tests {
     #[test]
     fn add_returns_the_id_and_refuses_empty_titles() {
         let f = Fake::default();
-        let v = add_with(&f, &ctx(), "p", "  Title ", Some("  "), None, None, None).unwrap();
+        let v = add_with(&f, &ctx(), "p", "  Title ", Some("  "), None, None, None, None).unwrap();
         assert_eq!(v["id"], "p-9");
         assert_eq!(*f.made.borrow(), [("Title".to_string(), None)], "trimmed title, blank description left out");
-        assert!(add_with(&f, &ctx(), "p", " ", None, None, None, None).is_err());
-        assert!(add_with(&f, &ctx(), "nope", "T", None, None, None, None).is_err());
+        assert!(add_with(&f, &ctx(), "p", " ", None, None, None, None, None).is_err());
+        assert!(add_with(&f, &ctx(), "nope", "T", None, None, None, None, None).is_err());
     }
 
     #[test]

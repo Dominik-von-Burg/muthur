@@ -1,6 +1,6 @@
 //! `mu agent start`: launch one worker session for a task, register it and wait for its first turn.
 use super::*;
-use crate::agent_cli::{check_model, COORDINATOR_EFFORT, COORDINATOR_MODEL, MODEL};
+use crate::agent_cli::{check_effort, check_model, COORDINATOR_EFFORT, COORDINATOR_MODEL};
 use crate::provider;
 
 /// The default branch of a project with pull requests (its `pr:` setting), None without.
@@ -28,6 +28,7 @@ pub struct StartArgs<'a> {
     pub task: &'a str,
     pub note: Option<&'a str>,
     pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
     pub replace: bool,
     /// stop the task's running worker first (a stuck one, or one to begin afresh)
     pub restart: bool,
@@ -54,12 +55,12 @@ enum By<'a> {
 
 /// Start a Ready task (`starts::run_waiting`). `waiting: true` when the project has no slot for the queue now.
 pub(crate) fn start_ready(agents: &Agents, ctx: &Ctx, project: &str, task: &str) -> Result<Value, String> {
-    start_as(agents, ctx, &StartArgs { project, task, note: None, model: None, replace: false, restart: false }, By::Queue)
+    start_as(agents, ctx, &StartArgs { project, task, note: None, model: None, effort: None, replace: false, restart: false }, By::Queue)
 }
 
 /// Start a request that waited for a worker slot (`starts::run_waiting`), as it was asked for. Refused once it no longer waits.
 pub(crate) fn start_queued(agents: &Agents, ctx: &Ctx, r: &ledger::Request) -> Result<Value, String> {
-    start_as(agents, ctx, &StartArgs { project: &r.project, task: &r.reference, note: None, model: None, replace: false, restart: false }, By::Waited(&r.id))
+    start_as(agents, ctx, &StartArgs { project: &r.project, task: &r.reference, note: None, model: None, effort: None, replace: false, restart: false }, By::Waited(&r.id))
 }
 
 fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, String> {
@@ -79,6 +80,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
     }
     let how = waited.as_ref().map_or(Value::Null, |r| r.binding["queued"].clone());
     let (note, asked, replace) = (a.note.or(how["note"].as_str()), a.model.or(how["model"].as_str()), a.replace || how["replace"] == true);
+    let asked_effort = a.effort.or(how["effort"].as_str());
     let ws = p["workspace"].as_str().ok_or("project has no workspace")?.to_string();
     let db = TaskDb::of(&ctx.cfg, p)?;
     let t = show_task(&db, id)?;
@@ -177,15 +179,27 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         })
         .max_by(|x, y| x.started_at.cmp(&y.started_at))
         .cloned();
-    if parked.is_some() && a.model.is_some() {
-        return Err(refuse(format!("the parked worker of {id} keeps its model - leave out --model to go on with it, or begin afresh with --restart")));
+    if parked.is_some() && (asked.is_some() || asked_effort.is_some()) {
+        return Err(refuse(format!("the parked worker of {id} keeps its model and thinking level - leave out --model and --effort to go on with it, or begin afresh with --restart")));
     }
     let values = provider::values(cli, &ctx.cfg, Some(p));
     values.usable(cli, &[COORDINATOR_MODEL, COORDINATOR_EFFORT])?;
-    // the model MUTHUR chose: --model, else the one stored on the task (mu task add --model), else the configured default
-    let model = match asked.or_else(|| t.meta("model")) {
-        Some(m) => check_model(cli, m.trim()).map(|()| m.trim().to_string()).map_err(refuse)?,
-        None => values.text(MODEL).unwrap_or("").to_string(),
+    let (model, effort) = if parked.is_some() {
+        ("", None)
+    } else {
+        let model = asked.or_else(|| t.meta("model")).map(str::trim);
+        let task_effort = if asked.is_none() { t.meta("effort") } else { None };
+        let effort = asked_effort.or(task_effort).map(str::trim);
+        if let Some(effort) = effort {
+            if model.is_none() {
+                return Err(refuse("--effort needs --model or a model stored on the task"));
+            }
+            check_effort(cli, effort).map_err(refuse)?;
+        }
+        if let Some(model) = model {
+            check_model(cli, model).map_err(refuse)?;
+        }
+        (model.unwrap_or_else(|| cli.default_worker_model()), effort)
     };
     let draft = ledger::Request {
         id: waited.as_ref().map(|r| r.id.clone()).unwrap_or_default(),
@@ -193,7 +207,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         project: a.project.into(),
         reference: id.into(),
         task: Some(id.into()),
-        subject: json!({"title":t.title,"model":model,"run_id":execution.as_ref().map(|r| &r.id)}),
+        subject: json!({"title":t.title,"model":model,"effort":effort,"run_id":execution.as_ref().map(|r| &r.id)}),
         response: "Start worker".into(),
         ..Default::default()
     };
@@ -203,7 +217,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         return later();
     }
     if running >= max {
-        let v = crate::starts::queue(ctx, draft, json!({"note": a.note.or(how["note"].as_str()), "model": asked, "replace": replace}), running, max)?;
+        let v = crate::starts::queue(ctx, draft, json!({"note": a.note.or(how["note"].as_str()), "model": asked, "effort": asked_effort, "replace": replace}), running, max)?;
         // it goes before the Ready tasks now, and only once
         crate::queue::forget(&ctx.home, a.project, id)?;
         return Ok(v);
@@ -278,7 +292,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
                 Ok(())
             })
         };
-        let spec = StartSpec { register: &register, name: id, prompt: &prompt, cwd: &cwd, workspace: &ws, model: &model, values: &values, settings: &settings, shared: &attach };
+        let spec = StartSpec { register: &register, name: id, prompt: &prompt, cwd: &cwd, workspace: &ws, model, effort, values: &values, settings: &settings, shared: &attach };
         let started = cli.start(&spec).map_err(|e| {
             sessions::update(&ctx.home, |l| {
                 l.retain(|x| x.session_id != pending && registered.get() != Some(&x.session_id));
@@ -318,7 +332,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
             return Err(format!("the session was started but the task could not be bound, so it was stopped again: {e}"));
         }
         Ok(json!({"task": id, "project": a.project, "session_id": uuid, "short_id": short, "name": id, "cwd": cwd_s,
-        "worktree": if use_wt { json!(cwd_s) } else { Value::Null }, "model": model, "agent": cli.id()}))
+        "worktree": if use_wt { json!(cwd_s) } else { Value::Null }, "model": model, "effort": effort, "agent": cli.id()}))
     });
     // a failed start is never tried again by itself: the task goes to On hold with the reason
     if let Err(e) = crate::queue::settled(&ctx.home, a.project, id, done.as_ref().err().map(String::as_str)) {

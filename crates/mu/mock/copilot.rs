@@ -183,7 +183,9 @@ impl Server {
                 json!({"ok": true, "protocolVersion": 4, "version": version.trim()})
             }
             "auth.getStatus" => json!({"isAuthenticated": true}),
-            "models.list" => json!({"models": [{"id": "auto"}, {"id": "gpt-6-luna", "policy": {"state": "enabled"}}, {"id": "claude-haiku-5.5", "policy": {"state": "disabled"}}]}),
+            "models.list" => {
+                json!({"models": [{"id": "auto"}, {"id": "gpt-6-luna", "supportedReasoningEfforts": ["low", "high"], "policy": {"state": "enabled"}}, {"id": "claude-haiku-5.5", "policy": {"state": "disabled"}}]})
+            }
             "permissions.folderTrust.checkTrust" => {
                 let same = |a: &Value| a.as_str().unwrap_or("").replace('\\', "/") == p["path"].as_str().unwrap_or("").replace('\\', "/");
                 json!({"trusted": !self.state.lock().unwrap()["untrusted"].as_array().into_iter().flatten().any(same)})

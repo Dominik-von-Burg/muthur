@@ -816,10 +816,10 @@ mod tests {
         for f in &view.settings {
             assert!(w.shows(&f.label) && w.shows(&f.description), "{}: {:?}", f.id, w.all());
         }
-        assert!(w.shows("Default: tiny-1") && w.shows("Default: Off") && w.shows("Default: 2") && w.shows("Default: read, write"), "what counts now: {:?}", w.all());
+        assert!(w.shows("Default: Off") && w.shows("Default: 2") && w.shows("Default: read, write"), "what counts now: {:?}", w.all());
         assert!(!w.shows("Save"), "nothing to save");
 
-        w.type_in("Worker model", "Another value", "tiny-9");
+        w.type_in("MUTHUR's model", "Another value", "tiny-9");
         w.type_in("Greeting", "Default", "Hello, you");
         w.type_in("Key", "Not entered", "hush");
         w.click("Verbose", "On");
@@ -830,10 +830,10 @@ mod tests {
         w.type_in("Log folder", "Its full path", "C:/logs");
         let some = |id: &str, v: &str| (id.to_string(), Some(v.to_string()));
         let all = [
+            some("coordinator_model", "tiny-9"),
             some("greeting", "Hello, you"),
             some("key", "hush"),
             some("logs", "C:/logs"),
-            some("model", "tiny-9"),
             some("mood", "brisk"),
             some("path", "C:/x.exe"),
             some("retries", "4"),
@@ -860,8 +860,8 @@ mod tests {
         let s = state(view_of("letters", "projects: []\n", None));
         let d = std::cell::RefCell::new(Dialog::new("mock".into()));
         let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), &[], true));
-        let model = |t: &str| vec![("model".to_string(), Some(t.to_string()))];
-        w.click("Worker model", "Another value");
+        let model = |t: &str| vec![("coordinator_model".to_string(), Some(t.to_string()))];
+        w.click("MUTHUR's model", "Another value");
         for (i, c) in "tiny-1-mini".char_indices() {
             w.frame(vec![Event::Text(c.into())]);
             assert_eq!(edits(&d), model(&"tiny-1-mini"[..=i]));
@@ -873,7 +873,7 @@ mod tests {
         w.frame(vec![Event::Text("0".into())]);
         assert_eq!(edits(&d), model("tiny-10"));
         // one that is picked leaves the field
-        w.click("Worker model", "tiny-2");
+        w.click("MUTHUR's model", "tiny-2");
         w.frame(vec![]);
         assert!(edits(&d) == model("tiny-2") && w.shows("Another value"), "{:?}", w.all());
     }

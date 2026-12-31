@@ -134,6 +134,7 @@ fn run(request: &Request, call: &Call) -> Result<Value, String> {
         ActionDone(c) => action::done(c),
         ActionClear(c) => only_mu(call, RECORDS).and_then(|()| action::clear_entry(c)),
         AgentStart(c) => agents::start_worker(c),
+        AgentModels(_) => agents::models(),
         AgentList(c) => agents::show(c),
         AgentStop(c) => agents::stop(c, call),
         AgentTell(c) => only_mu(call, "messages workers.").and_then(|()| agents::tell_worker(c)),

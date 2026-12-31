@@ -85,6 +85,9 @@ pub fn start(cli: &dyn Cli, spec: &StartSpec) -> Result<Started, AgentError> {
         // the prompt (chief#32: workers started with an empty prompt and sat idle)
         args.push(format!("--add-dir={shared}"));
     }
+    if let Some(effort) = spec.effort {
+        args.extend(["--effort".into(), effort.into()]);
+    }
     args.push(spec.prompt.into());
     let out = match cli.launch(spec.cwd, &args) {
         Ok(o) | Err(o) if o.to_lowercase().contains("added folder not trusted") => return Err(AgentError::Refused(format!("Claude Code refused a folder MUTHUR adds: {}", o.trim()))),

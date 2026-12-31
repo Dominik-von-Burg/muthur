@@ -249,23 +249,26 @@ refused (2): a card the user has not answered, a request that is being sent, a r
 
 const AGENT: &[Cmd] = &[
     (
-        "agent start <project> <task-id> [--note \"...\"] [--model M] [--replace] [--restart]",
+        "agent start <project> <task-id> [--note \"...\"] [--model M] [--effort LEVEL] [--replace] [--restart]",
         "put a background worker on a task: wake its parked one, or start a new one",
-        "A parked worker (its agent CLI ended the idle process and kept the conversation) is woken with its conversation: same session, model, settings and folder; a task
+        "A parked worker (its agent CLI ended the idle process and kept the conversation) is woken with its conversation: same session, model, thinking level, settings and folder; a task
 note 'agent resumed: ...'; output {task, project, session_id, short_id, resumed: true}. Otherwise, or with --restart, a new one starts:
 WRITES: a background session of the agent CLI in use (mu.agent_provider, the same as MUTHUR's own) in the project workspace (or its git worktree), state/sessions.json, and the task (in_progress, assigned to the user,
 metadata exec_thread=<agent CLI>:<session id>, e.g. claude:<uuid>, one note line). The task is MUTHUR's from then on; refused (2) when it is assigned to somebody else. Projects with worktree: true get a worktree
 <workspace>/.mu/worktrees/<task-id> (another folder: worktree_folder) on branch mu/<task-id> from origin/<default branch> (an existing worktree of the task is reused, wherever in the project it is; refused (2) when that branch is checked out outside the project; a plain leftover folder is renamed <task-id>.stale-<time> and a fresh worktree is created).
-Model: --model, else the task's metadata `model` (mu task add --model), else the setting `model` of its agent CLI
-(providers.<agent CLI>.model: the project's, else the general one, else the CLI's default). Its other settings, such as the permission mode, come from there too (not set: the default that mu provider show <agent CLI> names). The worker prompt only names the task, plus --note: how to work, report, branch and merge is not in it.
+Choose a model and thinking level for the task using the active provider's supported combinations (mu agent models).
+The model comes from --model, then the task's model metadata (mu task add --model), then the provider's launch default.
+The thinking level comes from --effort, then the task's effort metadata when using its model. Otherwise the provider chooses. Worker permissions come from the provider settings. See mu provider show <agent CLI> for the default.
+The worker prompt names the task and includes any --note.
 flags:
   --note T     what the worker hears first: a line in a new worker's prompt, or the message a parked one wakes up with. Before it always stands that it
                is from MUTHUR, not typed by the user and not the user's approval; no option leaves that out
-  --model M    model for a new worker (haiku, sonnet, opus, fable or a full id)
+  --model M    model for a new worker, using the active provider's model ID or alias
+  --effort L   thinking level for a new worker. Requires --model or the task's model metadata.
   --replace    rebind the task when it is bound to an unknown kind of reference
   --restart    end the task's worker first, running or parked (stuck, or to begin afresh; it gets a note on its task), then start a new one.
                Implies --replace. Without it a task with a live worker is refused.
-output: {task, session_id, short_id, name, cwd, worktree, model, agent}
+output: {task, session_id, short_id, name, cwd, worktree, model, effort, agent}
 Before it binds the task, it waits (up to 90 s) until the worker has begun its first turn; a session that does not is stopped again and
   the command fails (exit 1) with the task unchanged. The worker shows as `starting` in mu status and the app meanwhile.
 With max_parallel live workers in the project nothing is started: the start waits (output {task, project, waiting: true, reason, request}; the task
@@ -274,6 +277,11 @@ The queue starts tasks without this command (mu task add --help): use it for wor
   the task is on hold in the queue, with the reason.
 refused (2): shutdown in progress, task closed, a live session is already bound to the task (use --restart), or the folder is not trusted by the agent CLI yet (the refusal says how the user accepts it).
 example: mu agent start web-dashboard web-12 --note \"Start with the failing test\"",
+    ),
+    (
+        "agent models",
+        "show worker model and thinking-level options",
+        "Reads the active agent provider. If it publishes a catalog, returns {agent, models: [{model, efforts}]}. An empty efforts list means the model advertises no selectable thinking levels. Otherwise returns model examples and the provider's guide.",
     ),
     (
         "agent list [--json] [--fresh]",
@@ -528,7 +536,7 @@ example: mu statusline",
 
 const TASK: &[Cmd] = &[
     (
-        "task add <project> --title T [--description D] [--acceptance A] [--parent ID] [--model M] [--hold | --start]",
+        "task add <project> --title T [--description D] [--acceptance A] [--parent ID] [--model M] [--effort LEVEL] [--hold | --start]",
         "record a MUTHUR task; it goes to the bottom of the queue and starts by itself when it is its turn",
         "WRITES: one task, assigned to the user and open until a worker starts; that it is MUTHUR's, and its place, in state/queue.json.
 The normal way to get work done. Write the description so a worker can start from cold (goal, where, constraints).
@@ -541,8 +549,10 @@ flags:
   --description D   what to do and what a worker needs to know
   --acceptance A    how to tell it is done
   --parent ID       make it a child of an existing task
-  --model M         the worker model chosen for this task (haiku, sonnet, opus, fable or a full id).
-                    Stored as task metadata `model`; mu agent start and the app's Start button use it.
+  --model M         the worker model chosen for this task from the active provider.
+                    Stored as task metadata `model`. See mu agent models for the provider's options.
+  --effort L        optional thinking level for that model, stored as task metadata `effort`. Requires --model.
+                    Queued launches and the app's Start button use the task's choices.
   --hold            on hold: it does not start by itself (the user said later, or not yet)
   --start           do not queue: create it and start a worker now (mu agent start); the start error, if any, is in start_error
 output: {project, id, queue: ready|on hold}; with --start also started: the mu agent start output
@@ -734,7 +744,7 @@ keys without --project: timezone, attention_labels, mu_repo, mu.context_limit,
   mu.context_hard_limit, mu.agent_provider, mu.worktree_folder, providers.<provider>.<setting>
 keys with --project ID: name, workspace, pr, attention_labels, worktree, worktree_folder, max_parallel, queue_parallel,
   workflows (the id never changes), and those of the provider settings that a project can have for itself
-providers.<provider>.<setting>: a setting of an agent CLI, task system or code host, e.g. providers.claude.model. A wrong name is
+providers.<provider>.<setting>: a setting of an agent CLI, task system or code host, e.g. providers.claude.coordinator_model. A wrong name is
   answered with the known ones. Without --project it counts for every project that has no value of its own
 example: mu config get --project web-dashboard max_parallel",
     ),

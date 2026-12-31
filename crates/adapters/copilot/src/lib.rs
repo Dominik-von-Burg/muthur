@@ -65,28 +65,12 @@ const COORDINATOR_TOOLS: &[&str] = &[
     "ask_user",
     "send_session_message",
 ];
-const EFFORT: &str = "effort";
 const PERMISSIONS: &str = "permissions";
 
 const MODELS: Kind = Kind::Choice { options: &["auto", "claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5", "gpt-6-luna", "gpt-6-sol"], other: true };
 const LEVELS: Kind = Kind::Choice { options: &["none", "low", "medium", "high", "xhigh", "max"], other: false };
 
 const SETTINGS: &[Field] = &[
-    Field::new(
-        MODEL,
-        "Worker model",
-        "The model of a worker when MUTHUR chose none for its task, by its id in Copilot. Which ones there are depends on the account. Not set: the one chosen in Copilot.",
-        MODELS,
-    )
-    .per_project()
-    .check(model_id),
-    Field::new(
-        EFFORT,
-        "Worker thinking level",
-        "How long a new worker's model thinks; not every model has every level. Not set: the model's own default.",
-        LEVELS,
-    )
-    .per_project(),
     Field::new(
         PERMISSIONS,
         "Worker permissions",
@@ -99,6 +83,14 @@ const SETTINGS: &[Field] = &[
     Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the model's own default.", LEVELS),
     Field::new(PATH, "Program", "The full path of Copilot's program. Not set: the one WinGet installed, else the copilot found on PATH.", Kind::File),
 ];
+
+fn available_models(v: &Value) -> impl Iterator<Item = &Value> {
+    v["models"].as_array().into_iter().flatten().filter(|m| m["policy"]["state"] != "disabled")
+}
+
+fn model_efforts(m: &Value) -> impl Iterator<Item = &str> {
+    m["supportedReasoningEfforts"].as_array().into_iter().flatten().filter_map(Value::as_str)
+}
 
 fn model_id(m: &str) -> Result<(), String> {
     if m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/".contains(c)) {
@@ -134,7 +126,7 @@ impl Copilot {
     }
 
     /// Err: a new session cannot run as asked. Nothing was started, and it may be tried again.
-    fn check(&self, c: &Connection, folder: &str, model: &str) -> Result<(), AgentError> {
+    fn check(&self, c: &Connection, folder: &str, model: &str, effort: Option<&str>) -> Result<(), AgentError> {
         // Copilot itself would start there, and run the hooks a repository brings along
         if !trusts(c, folder).map_err(|e| AgentError::NothingChanged(e.text()))? {
             return Err(AgentError::NothingChanged(format!("{NAME} does not trust {folder} - the user does this once: {}", self.trust_help(folder))));
@@ -144,12 +136,18 @@ impl Copilot {
         }
         // Copilot starts with any name and fails in the first turn
         let v = c.call("models.list", json!({})).map_err(|e| AgentError::NothingChanged(format!("{NAME} could not say which models it has (signed in? run `copilot login`): {}", e.text())))?;
-        let ids: Vec<&str> = v["models"].as_array().into_iter().flatten().filter(|m| m["policy"]["state"] != "disabled").filter_map(|m| m["id"].as_str()).collect();
-        if ids.contains(&model) {
-            Ok(())
-        } else {
-            Err(AgentError::NothingChanged(format!("this account's {NAME} has no model '{model}' - it has {}", ids.join(", "))))
+        let Some(chosen) = available_models(&v).find(|m| m["id"] == model) else {
+            let ids: Vec<_> = available_models(&v).filter_map(|m| m["id"].as_str()).collect();
+            return Err(AgentError::NothingChanged(format!("this account's {NAME} has no model '{model}' - it has {}", ids.join(", "))));
+        };
+        if let Some(effort) = effort {
+            let levels: Vec<_> = model_efforts(chosen).collect();
+            if !levels.contains(&effort) {
+                let supported = if levels.is_empty() { "no configurable levels".into() } else { levels.join(", ") };
+                return Err(AgentError::NothingChanged(format!("the model '{model}' has no thinking level '{effort}' - it has {supported}")));
+            }
         }
+        Ok(())
     }
 }
 
@@ -181,7 +179,7 @@ fn trusts(c: &Connection, folder: &str) -> Result<bool, CallError> {
 /// (seen with gpt-6-luna).
 
 /// What a session is opened with, at its start and again when it is resumed: Copilot keeps none of it.
-fn options(session: &str, cwd: &Path, settings: &Path, shared: &Path, values: &Values) -> Value {
+fn options(session: &str, cwd: &Path, settings: &Path, shared: &Path, effort: Option<&str>) -> Value {
     let mut v = json!({
         "sessionId": session,
         "clientName": CLIENT,
@@ -194,7 +192,7 @@ fn options(session: &str, cwd: &Path, settings: &Path, shared: &Path, values: &V
         "systemMessage": {"mode": "append", "content": WORKER_CONTEXT},
         "filesystem": {"additionalDirectories": [shared.to_string_lossy()]},
     });
-    if let Some(e) = values.text(EFFORT) {
+    if let Some(e) = effort {
         v["inference"] = json!({"reasoningEffort": e});
     }
     v
@@ -287,9 +285,16 @@ impl AgentCli for Copilot {
     fn abilities(&self) -> Abilities {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
     }
+    fn worker_models(&self) -> Result<Option<Vec<WorkerModel>>, String> {
+        let c = self.server()?;
+        let catalog = c.call("models.list", json!({})).map_err(|e| e.text())?;
+        Ok(Some(available_models(&catalog).filter_map(|m| Some(WorkerModel { model: m["id"].as_str()?.into(), efforts: model_efforts(m).map(str::to_string).collect() })).collect()))
+    }
+
     fn wording(&self) -> Wording {
         Wording {
             models: "claude-haiku-5.5|claude-sonnet-5.5|claude-opus-5.5|gpt-6-luna|gpt-6-sol",
+            model_help: "Use mu agent models for the signed-in account’s model and thinking-level combinations.",
             message: "mu agent tell",
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
             idle_notice: "`mu agent list` shows it as idle",
@@ -335,9 +340,9 @@ impl AgentCli for Copilot {
     fn start(&self, spec: &StartSpec) -> Result<Started, AgentError> {
         let c = self.server().map_err(AgentError::NothingChanged)?;
         let own = hooks::own(spec.settings).map_err(AgentError::NothingChanged)?;
-        self.check(&c, &spec.cwd.to_string_lossy(), spec.model)?;
+        self.check(&c, &spec.cwd.to_string_lossy(), spec.model, spec.effort)?;
         let id = mu_core::sessions::new_uuid();
-        let mut o = options(&id, spec.cwd, spec.settings, spec.shared, spec.values);
+        let mut o = options(&id, spec.cwd, spec.settings, spec.shared, spec.effort);
         o["name"] = json!(spec.name);
         if !spec.model.is_empty() {
             o["model"] = json!(spec.model);
@@ -373,11 +378,11 @@ impl AgentCli for Copilot {
             return Err(AgentError::Refused(format!("session {id} runs already")));
         }
         let own = hooks::own(spec.settings).map_err(AgentError::NothingChanged)?;
-        self.check(&c, &spec.cwd.to_string_lossy(), "")?;
+        self.check(&c, &spec.cwd.to_string_lossy(), "", None)?;
         let v = c.call("sessions.list", json!({})).map_err(|e| AgentError::NothingChanged(e.text()))?;
         let name = v["sessions"].as_array().into_iter().flatten().find(|s| s["sessionId"] == id).and_then(|s| s["name"].as_str()).unwrap_or("").to_string();
         let opened = Opened { name, cwd: spec.cwd.into(), own };
-        c.call("session.resume", options(id, spec.cwd, spec.settings, spec.shared, spec.values)).map(|_| ()).and_then(|()| begin(&c, id, opened, spec.values, spec.prompt)).map_err(|e| undo(&c, id, e))
+        c.call("session.resume", options(id, spec.cwd, spec.settings, spec.shared, None)).map(|_| ()).and_then(|()| begin(&c, id, opened, spec.values, spec.prompt)).map_err(|e| undo(&c, id, e))
     }
 
     fn send(&self, s: &SessionRef, text: &str) -> Result<(), AgentError> {

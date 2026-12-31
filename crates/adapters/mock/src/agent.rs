@@ -42,10 +42,8 @@ fn set(id: &str, state: &str) -> Result<(), AgentError> {
 
 /// Every kind of setting there is.
 const SETTINGS: &[Field] = &[
-    Field::new(MODEL, "Worker model", "The model of a worker when MUTHUR chose none for its task.", Kind::Choice { options: &["tiny-1", "tiny-2"], other: true })
-        .default("tiny-1")
-        .per_project()
-        .check(known_model),
+    Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session.", Kind::Choice { options: &["tiny-1", "tiny-2"], other: true }).check(known_model),
+    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session.", Kind::Choice { options: &["low", "high"], other: false }),
     Field::new("greeting", "Greeting", "The first words of a run.", Kind::Text).per_project(),
     Field::new("key", "Key", "Signs in.", Kind::Secret),
     Field::new("verbose", "Verbose", "Write more into the log.", Kind::Bool).default("false").per_project(),
@@ -87,9 +85,18 @@ impl AgentCli for MockAgent {
         let has = |what: &str| !v["lacks"].as_array().is_some_and(|l| l.iter().any(|x| x == what));
         Abilities { coordinator: v["coordinates"] == true, resume: has("resume"), messages: has("messages"), usage: has("usage") }
     }
+    fn default_worker_model(&self) -> &str {
+        "tiny-1"
+    }
+
+    fn worker_models(&self) -> Result<Option<Vec<WorkerModel>>, String> {
+        Ok(Some(self.wording().models.split('|').map(|model| WorkerModel { model: model.into(), efforts: vec!["low".into(), "high".into()] }).collect()))
+    }
+
     fn wording(&self) -> Wording {
         Wording {
             models: "tiny-1|tiny-2",
+            model_help: "Both mock models support low and high.",
             message: "mu agent tell",
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
             idle_notice: "`mu agent list` shows it",
@@ -123,7 +130,7 @@ impl AgentCli for MockAgent {
     fn start(&self, spec: &StartSpec) -> Result<Started, AgentError> {
         let id = change(|l| {
             let id = format!("run-{}", l.len() + 1);
-            l.push(json!({"id": id, "name": spec.name, "cwd": spec.cwd.to_string_lossy(), "model": spec.model, "prompt": spec.prompt, "retries": spec.values.number("retries"), "tools": spec.values.list("tools"), "state": "busy"}));
+            l.push(json!({"id": id, "name": spec.name, "cwd": spec.cwd.to_string_lossy(), "model": spec.model, "effort": spec.effort, "prompt": spec.prompt, "retries": spec.values.number("retries"), "tools": spec.values.list("tools"), "state": "busy"}));
             Ok(id)
         })?;
         Ok(Started { session_id: id, short_id: String::new() })
