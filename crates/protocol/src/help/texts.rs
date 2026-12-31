@@ -1,16 +1,16 @@
 //! What each command of `mu` does, in the order of the commands: (usage, one line, details).
 use super::Cmd;
 
-pub(super) const ALL: &[&[Cmd]] = &[STATUS, CHECKIN, INBOX, ASK, SHUTDOWN, ACTION, AGENT, USAGE, DELIVERABLE, ATTACH, RECURRING, REMIND, LEARN, HOOK, TASK, ISSUE, PROJECT, CONFIG, PROVIDER];
+pub(super) const ALL: &[&[Cmd]] = &[STATUS, CHECKIN, INBOX, ASK, SHUTDOWN, ACTION, AGENT, USAGE, DELIVERABLE, ATTACH, RECURRING, LEARN, HOOK, TASK, ISSUE, PROJECT, CONFIG, PROVIDER];
 
 const STATUS: &[Cmd] = &[(
     "status [--since ISO] [--days N] [--project ID] [--fresh]",
-    "everything a check-in needs: tasks by bucket per project, duties due, reminders, workers, the user's responses to relay, MUTHUR's repo, learnings",
+    "everything a check-in needs: tasks by bucket per project, duties due, workers, the user's responses to relay, MUTHUR's repo, learnings",
     "read-only, apart from ending registry entries whose worker session is gone (as mu agent list does). One reading of the tasks per project (and at most
 once a minute one 'gh issue list' per repository with issues), in parallel with the agent CLIs' session lists. mu briefing turns this into the briefing.
 flags:
   --since ISO    window start; default: 'Briefing-at:' on line 1 of state/last-briefing.md, else now minus 1 day
-  --days N       look-ahead (0-366) for recurring occurrences and reminders, default 7; the window ends at the end of the local day N days ahead
+  --days N       look-ahead (0-366) for recurring occurrences, default 7; the window ends at the end of the local day N days ahead
   --project ID   only this project
   --fresh        ask every task system and agent CLI again (seconds) instead of answering from the last readings, see read
 read: {tasks_at, seconds (age of the oldest project's reading), sessions_seconds, old: [..]}: MUTHUR reads every project every 20 seconds and holds the
@@ -46,7 +46,6 @@ output: {generated_at, since, projects: {<id>: {review_ready, in_progress, block
   sources: {name, tasks: {<id>: {name, label, url}}}: which system a task is from (only when some project has tasks in more than a database of its own); a task not
     listed is from `name`} | {error}: the project's tasks could not be read. That is unknown, never 'none'},
   questions: [{ref: the request, kind: question|approval, project, task, title, context, task_title, options, recommended, files}]: what waits for the user's answer,
-  reminders: [{index, when, what, project, next_due, overdue}], reminders_error (only if state/reminders.yaml is unreadable),
   save_errors (only while a change could not be saved to disk; MUTHUR tries again),
   requests_error (only if the requests in state/actions.json could not be read: what the user answered is then unknown),
   workers: the JSON of mu agent list --json ({agents, problems, reaped, errors}),
@@ -58,7 +57,6 @@ output: {generated_at, since, projects: {<id>: {review_ready, in_progress, block
   learnings: {open, proposed, applied, dismissed} counts,
   maintenance: {last_summary, age_days, due}: due = Friday or later and state/maintenance-summary.md missing or older than 6 days,
   handoff: state/handoff.md exists}
-  reminders come from state/reminders.yaml (index = 1-based position there, for mu remind done).
 nothing starts an occurrence by itself, the user starts each one (mu recurring due|start|skip).
 duties: open adopted tasks with a recurrence schedule.
 refused (2): unknown flag, bad --days/--since, unknown --project.
@@ -414,30 +412,6 @@ Output includes run_id. A task can have only one unfinished execution. Never sta
         "If registering files for an execution, use deliverable add --run ID before completing it. Delivered results require user acceptance; no_work_needed does not.
 A retry of the same outcome and message can finish a partially recorded completion. A task closed externally is never reopened.
 Use --outcome cancelled only after stopping the worker and cancelling any queued start to resolve an abandoned execution.",
-    ),
-];
-
-const REMIND: &[Cmd] = &[
-    (
-        "remind add --when W --what TEXT [--project ID]",
-        "add a reminder to state/reminders.yaml",
-        "WRITES: appends an entry to state/reminders.yaml (local; state dir override: env MU_STATE_DIR), under an exclusive
-lock, via temp file and rename. Values are quoted as needed so they always read back as text.
-flags:
-  --when W     YYYY-MM-DD, 'weekly Fri' or 'monthly 1'
-  --what TEXT  plain-English reminder
-  --project ID optional project id (must exist in projects.yaml)
-output: {index (1-based), when, what, project}
-refused (2): missing or invalid --when/--what, unknown project.
-example: mu remind add --when 2026-12-20 --what 'Call vendor' --project plan",
-    ),
-    (
-        "remind done <n|text>",
-        "remove a one-off (dated) reminder",
-        "WRITES: removes the entry from state/reminders.yaml. Recurring reminders (weekly/monthly) are refused; edit the file while MUTHUR is closed.
-args: 1-based index (the index field in mu status reminders), or text matching exactly one reminder.
-output: {removed: {when, what, project}}
-example: mu remind done 'call vendor'",
     ),
 ];
 

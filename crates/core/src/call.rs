@@ -3,7 +3,7 @@
 use crate::cmd::help;
 use crate::cmd::ipc::Answer;
 use crate::cmd::Request;
-use crate::{action, agents, ask, attach, checkin, config, deliverable, edit, guide, hook, inbox, issue, learn, ledger, process, project, provider, rec, sessions, status, task, usage};
+use crate::{action, agents, ask, attach, checkin, config, deliverable, guide, hook, inbox, issue, learn, ledger, process, project, provider, rec, sessions, status, task, usage};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -183,8 +183,6 @@ fn run(request: &Request, call: &Call) -> Result<Value, String> {
         DeliverableAdd(c) => deliverable::run_add(c, call),
         DeliverableList(c) => deliverable::run_list(c),
         Attach(c) => attach::run(c, call),
-        RemindAdd(c) => edit::add(c),
-        RemindDone(c) => edit::done(c),
         LearnAdd(c) => learn::run_add(c),
         LearnList(c) => learn::run_list(c),
         LearnSet(c) => learn::run_set(c),

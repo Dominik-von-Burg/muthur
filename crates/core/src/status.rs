@@ -1,6 +1,6 @@
 //! `mu status` and the shared context every command loads: the projects registry, the clock and the time zone.
 //! Split by responsibility: `home` (MUTHUR home, state folder, locks), `tasks` (task state, worker join, PR refs),
-//! `schedule` (duty schedules, occurrences, reminders); the public API is re-exported here.
+//! `schedule` (duty schedules, occurrences); the public API is re-exported here.
 mod home;
 mod schedule;
 mod tasks;
@@ -420,12 +420,6 @@ pub fn put_together(ctx: &Ctx, c: &cmd::Status, readings: &Readings) -> Result<V
     let workers = readings.sessions.as_ref().map(|s| crate::agents::joined(home, s)).unwrap_or_default();
     join_workers(&mut out, &workers);
     crate::queue::overlay(&mut out, home, cfg, &workers);
-    let mut entries: Vec<(Value, Value)> = vec![];
-    match crate::edit::load(ctx) {
-        Ok(list) => entries.extend(list.into_iter().enumerate().map(|(i, r)| (json!(i + 1), r))),
-        Err(e) => out["reminders_error"] = json!(e),
-    }
-    out["reminders"] = json!(reminders(&entries, now, days, local));
     let unsaved = crate::store::failures(home);
     if !unsaved.is_empty() {
         out["save_errors"] = json!(unsaved);

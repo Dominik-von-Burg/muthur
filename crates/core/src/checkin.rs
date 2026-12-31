@@ -228,11 +228,6 @@ pub fn build(st: &Value) -> Briefing {
     if let Some(e) = workers["error"].as_str() {
         b.for_mu.push(format!("Workers could not be read: {}", short(e, 200)));
     }
-    for r in arr(&st["reminders"]) {
-        let over = if r["overdue"] == true { ", overdue" } else { "" };
-        let proj = r["project"].as_str().map(|p| format!("{p}: ")).unwrap_or_default();
-        due.push(format!("- {proj}Reminder: {} (due {}{over})", s(r, "what"), s(r, "next_due")));
-    }
     if !pending.is_empty() {
         let ids: Vec<String> = pending.iter().map(|r| format!("{} ({} {})", s(r, "id"), s(r, "kind"), r["task"].as_str().unwrap_or(s(r, "ref")))).collect();
         b.for_mu.insert(0, format!("Answered, not resolved: {}.", ids.join(", ")));
@@ -601,7 +596,6 @@ mod tests {
                  "options": [{"key": "A", "label": "keep both"}, {"key": "B", "label": "replace"}], "recommended": "A"},
                 {"ref": "r2", "project": "p", "task": "p-1", "title": "What should happen with each item?", "context": "See notes"}
             ],
-            "reminders": [{"what": "Send report", "next_due": "2026-12-18", "overdue": false, "project": null}],
             "responses": {"pending": [{"id": "r9", "kind": "decision", "ref": "p-1", "task": "p-1"}], "failed": []},
             "workers": {"agents": [], "problems": [{"kind": "waiting_permission", "project": "p", "task": "p-11", "session_id": "s", "detail": crate::permit::PROMPT_SENTENCE}]},
             "mu_repo": {"repo": "o/muthur", "issues": [{"number": 3, "title": "New problem", "createdAt": "2026-12-16T20:00:00Z"}, {"number": 1, "title": "Old", "createdAt": "2026-12-01T00:00:00Z"}],
@@ -635,7 +629,6 @@ mod tests {
             "{t}"
         );
         assert!(t.contains("- p: Morning check due 2026-12-17 08:00: overdue, not started; missed 2026-12-16"), "{t}");
-        assert!(t.contains("- Reminder: Send report (due 2026-12-18)"), "{t}");
         assert!(!t.contains("New problem"), "workflow issues are the MUTHUR session's own gh issue list");
         let fc = b.for_mu.join("\n");
         assert!(b.for_mu[0].starts_with("Answered, not resolved: r9"), "{fc}");

@@ -6948,7 +6948,7 @@ fn a_killed_service_leaves_an_unknown_start_that_is_not_repeated() {
 // ---- chief-dll: memory is the truth, the files are the saved copy ----
 
 /// The files of MUTHUR that hold what is current. The history (actions.jsonl, usage.jsonl) is read when somebody asks.
-const SAVED: [&str; 10] = [
+const SAVED: [&str; 9] = [
     "projects.yaml",
     "state/actions.json",
     "state/sessions.json",
@@ -6956,7 +6956,6 @@ const SAVED: [&str; 10] = [
     "state/mu.json",
     "state/deliverables.json",
     "state/dismissed.json",
-    "state/reminders.yaml",
     "state/learnings.jsonl",
     "state/limits.json",
 ];
@@ -6970,13 +6969,11 @@ fn after_the_start_nothing_reads_a_state_or_settings_file() {
     let short = w["short_id"].as_str().unwrap().to_string();
     let q = e.ok(&["ask", "alpha", &task, "--question", "Ship it under the new name?", "--approval"]);
     let rid = q["id"].as_str().unwrap().to_string();
-    e.ok(&["remind", "add", "--when", "2027-01-01", "--what", "Look again"]);
     e.ok(&["learn", "add", "--project", "alpha", "--source", &rid, "--kind", "decision", "--said", "Lines", "--rule", "Use line charts"]);
 
     let read = |e: &Env| {
         let st = e.ok(&["status"]);
         json!([
-            st["reminders"],
             st["questions"],
             st["projects"]["alpha"]["mu_tasks"],
             e.ok(&["action", "show", &rid])["status"],
@@ -6998,7 +6995,7 @@ fn after_the_start_nothing_reads_a_state_or_settings_file() {
     assert!(view.to_string().contains(&rid), "{view}");
     // the worker's task now shows what its hooks said; everything else is as before
     let but_tasks = |mut v: Value| {
-        v[2] = Value::Null;
+        v[1] = Value::Null;
         v
     };
     assert_eq!(but_tasks(read(&e)), but_tasks(before), "after hooks and a refresh");
@@ -7085,7 +7082,7 @@ fn a_slow_or_failing_save_holds_up_nothing_else_and_is_named() {
     run(&["status"]);
     assert_eq!(desktop_with(&e, json!("look"), slow).code, 0);
     std::thread::scope(|s| {
-        let writer = s.spawn(|| run(&["remind", "add", "--when", "2027-01-01", "--what", "Look again"]));
+        let writer = s.spawn(|| run(&["learn", "add", "--project", "alpha", "--source", &rid, "--kind", "decision", "--said", "Lines", "--rule", "Use line charts"]));
         std::thread::sleep(std::time::Duration::from_millis(500));
         let asked = std::time::Instant::now();
         run(&["action", "list"]);

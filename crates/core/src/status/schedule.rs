@@ -1,5 +1,5 @@
-//! Duty schedules, their occurrences and reminders: when things are due.
-use jiff::civil::{Date, Time};
+//! Duty schedules and their occurrences: when things are due.
+use jiff::civil::Time;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan, Zoned};
 use serde_json::{json, Value};
@@ -148,45 +148,6 @@ pub fn occurrences(duty: &Task, issues: &[Task], since: &Timestamp, now: &Timest
     out
 }
 
-/// Next due date of a reminder 'when' (YYYY-MM-DD, 'weekly Fri', 'monthly 1'), from today on.
-fn next_due(when: &str, today: Date) -> Option<Date> {
-    let lw = when.to_lowercase();
-    if let Ok(d) = when.parse::<Date>() {
-        return Some(d);
-    }
-    if lw.starts_with("weekly") {
-        let wd = when.split_whitespace().nth(1).and_then(day_index)?;
-        let add = (wd as i64 - today.weekday().to_monday_zero_offset() as i64).rem_euclid(7);
-        return today.checked_add(add.days()).ok();
-    }
-    if lw.starts_with("monthly") {
-        let n: i8 = when.chars().filter(char::is_ascii_digit).collect::<String>().parse().ok().filter(|n| (1..=31).contains(n))?;
-        let mut d = today.first_of_month();
-        for _ in 0..2 {
-            let c = d.with().day(n.min(d.days_in_month())).build().ok()?;
-            if c >= today {
-                return Some(c);
-            }
-            d = d.checked_add(1.month()).ok()?;
-        }
-    }
-    None
-}
-
-pub(super) fn reminders(entries: &[(Value, Value)], now: &Timestamp, days: i64, local: &TimeZone) -> Vec<Value> {
-    let today = now.to_zoned(local.clone()).date();
-    let end = today.checked_add(days.days()).unwrap_or(today);
-    let mut out = vec![];
-    for (index, r) in entries {
-        let when = r["when"].as_str().unwrap_or("").trim().to_string();
-        if let Some(n) = next_due(&when, today).filter(|n| *n <= end) {
-            out.push(json!({"index": index, "when": when, "what": r["what"], "project": r["project"],
-                "next_due": n.to_string(), "overdue": n < today}));
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,13 +270,5 @@ mod tests {
         .map(|i| task(&i));
         let ids: Vec<&str> = duties(&issues, &["x-1", "x-1.1", "x-1.2", "x-2"].map(String::from).into()).iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["x-1"]);
-    }
-
-    #[test]
-    fn reminder_next_due() {
-        let today: Date = "2026-12-16".parse().unwrap();
-        assert_eq!(next_due("monthly 0", today), None);
-        assert_eq!(next_due("monthly 31", today).unwrap().to_string(), "2026-12-31");
-        assert_eq!(next_due("weekly Fri", today).unwrap().to_string(), "2026-12-18");
     }
 }

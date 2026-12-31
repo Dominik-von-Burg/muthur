@@ -17,7 +17,6 @@ pub mod credentials;
 pub mod deliverable;
 pub mod desktop;
 pub mod done;
-pub mod edit;
 pub mod exec;
 pub mod guard;
 pub mod guide;

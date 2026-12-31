@@ -28,8 +28,6 @@ attention_labels: []
 # Unset: the repo the release was built from.
 # mu_repo: owner/repo
 
-# Reminders live in state/reminders.yaml (local); use `mu remind add|done`.
-
 # The MUTHUR coordinator session and the workers it launches (read by mu hook / mu agent). Without these the defaults count:
 #   context_limit      context tokens at which the MUTHUR session is renewed at its next turn end: it writes state/handoff.md, then
 #                      restarts fresh; else 250000. Never more than 75% of its model's window

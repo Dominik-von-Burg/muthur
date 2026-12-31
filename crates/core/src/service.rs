@@ -12,7 +12,7 @@ use crate::channel::Channels;
 use crate::cmd::{ipc, Request};
 use crate::desktop::{self, Effect, Instruction};
 use crate::observe::Observer;
-use crate::{agents, checkin, config, deliverable, done, edit, hook, learn, ledger, limits, platform, queue, sessions, starts, status, usage};
+use crate::{agents, checkin, config, deliverable, done, hook, learn, ledger, limits, platform, queue, sessions, starts, status, usage};
 use serde_json::Value;
 use std::fs::File;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -180,7 +180,6 @@ fn read_state(home: &Path) {
     let _ = (learn::counts(home), checkin::last_briefing(home));
     let _ = crate::rec::runs(home);
     done::read_saved(home);
-    edit::read_saved(home);
 }
 
 /// `state/app.lock`, held for as long as the service lives.
