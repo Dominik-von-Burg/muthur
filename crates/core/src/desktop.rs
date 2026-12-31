@@ -49,7 +49,7 @@ pub enum Instruction {
     /// Let one call of a worker through, once: (request id, the digest the user saw). Only this allows it: no command of
     /// `mu` does. Answers `Allowed`.
     AllowOnce(String, String),
-    /// The user's no to such a call: (request id). A worker at a prompt is told; an unused "Allow once" ends. Answers `Allowed`.
+    /// The user's no to such a call: (request id). The answer goes to the waiting provider prompt. Answers `Allowed`.
     Deny(String),
     /// Start the MUTHUR session in the window of process `host`; `renew`: the session it hosts, whose context is full.
     /// Answers `coordinator::Launch`. Refused while another MUTHUR runs, or may run.
@@ -211,8 +211,7 @@ pub(crate) fn identity_only(inbox: &mut inbox::Inbox) {
 /// What became of an "Allow once".
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Allowed {
-    pub expires_at: String,
-    /// The worker was told to run the command again.
+    /// The waiting provider prompt received the answer.
     pub told: bool,
     /// Why it could not be told, when that failed.
     pub error: Option<String>,
@@ -360,20 +359,18 @@ fn asked_about(home: &std::path::Path, spec: &str) -> Option<String> {
 pub(crate) fn allow_once(ctx: &status::Ctx, id: &str, digest: &str) -> Result<Allowed, String> {
     let p = crate::permit::allow(&ctx.home, ctx.by, id, digest)?;
     crate::hook::log(&ctx.home, &format!("the user allowed a call once ({}, {})", p.id, ctx.by.key()));
-    // the allowance stands whatever becomes of telling the worker
-    let told = agents::tell_allowed(&agents::Agents::in_use(&ctx.home, &ctx.cfg), ctx, &p);
-    if let Err(e) = &told {
-        crate::permit::set_told(&ctx.home, &p.id, Some(e.trim_start_matches('\u{2}'))).ok();
-    }
-    Ok(Allowed { expires_at: p.expires_at, told: told == Ok(true), error: told.err().map(|e| e.trim_start_matches('\u{2}').to_string()) })
+    Ok(prompt_delivery(ctx, &p.id))
 }
 
 /// The user's no.
 pub(crate) fn deny(ctx: &status::Ctx, id: &str) -> Result<Allowed, String> {
     let p = crate::permit::deny(&ctx.home, ctx.by, id)?;
-    // only a prompt waits for the answer
-    let told = if p.prompt { agents::tell_allowed(&agents::Agents::in_use(&ctx.home, &ctx.cfg), ctx, &p) } else { Ok(true) };
-    Ok(Allowed { expires_at: String::new(), told: told == Ok(true), error: told.err().map(|e| e.trim_start_matches('\u{2}').to_string()) })
+    Ok(prompt_delivery(ctx, &p.id))
+}
+
+fn prompt_delivery(ctx: &status::Ctx, id: &str) -> Allowed {
+    let told = crate::permit::told(&ctx.home, id);
+    Allowed { told, error: (!told).then(|| "The provider prompt did not confirm receipt of your answer.".into()) }
 }
 
 fn task_detail(ctx: &status::Ctx, project: &str, id: &str) -> Result<TaskDetail, String> {

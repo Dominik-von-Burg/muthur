@@ -30,8 +30,8 @@ fn started(t: &Task, issues: &[Task], own: &crate::queue::Own) -> bool {
 }
 
 fn still(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMap<String, Live>, recorded: &Recorded) -> Vec<Still> {
-    // a call its own safety check refused is the user's, and shown to them
-    let refused = crate::permit::open(home);
+    // A worker waiting on a native permission prompt already has a request.
+    let prompts = crate::permit::open(home);
     let states = worker_states(reg, Some(live));
     // when it cannot be read, `mu status` says so
     let own = recorded.own(pid).unwrap_or_default();
@@ -53,7 +53,7 @@ fn still(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMa
         // `waiting` is a permission prompt (the app shows it), or a worker back at its own prompt after it asked something in its
         // chat: that one stands still
         let permission = |l: &Live| l.waiting_for.contains("permission");
-        if refused.iter().any(|p| own.iter().any(|s| s.session_id == p.session_id && !s.ended())) {
+        if prompts.iter().any(|p| own.iter().any(|s| s.session_id == p.session_id && !s.ended())) {
             continue;
         }
         let prompted = own.iter().filter_map(|s| live_of(live, s)).any(permission) || t.meta("exec_thread").and_then(split_ref).and_then(|(_, id)| get_live(live, id)).is_some_and(permission);

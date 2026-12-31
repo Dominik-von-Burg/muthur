@@ -610,7 +610,6 @@ pub fn settle(ib: &Inbox, ctx: &Ctx, fresh: &[String]) -> Result<(), String> {
     update(home, |st| {
         complete_closed(st, &seen, &ctx.local);
         crate::starts::settle(st, &seen, &sessions, &ctx.local);
-        crate::permit::expire(st, ctx.now);
         withdraw_gone(st, &seen, &cards, &ctx.local);
         crate::action::expire(st);
         ask_for_cards(st, ib.items.iter().filter(|it| fresh.contains(&it.project)));

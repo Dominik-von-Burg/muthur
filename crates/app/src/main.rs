@@ -21,6 +21,7 @@ mod integrations;
 mod live;
 mod motion;
 mod mu;
+mod notice;
 mod platform;
 mod preview;
 mod queue;
@@ -47,8 +48,6 @@ use theme::{muted, Pal};
 
 /// The two side columns.
 const SIDE_W: f32 = 290.0;
-/// Answered, pinned to the bottom of the left column, takes at most this share of it.
-const ANSWERED_MAX: f32 = 0.55;
 
 /// What an item shows locally after the user acted on it.
 #[derive(Clone, PartialEq, Debug)]
@@ -66,6 +65,8 @@ enum Popup {
     Backlog,
     Integrations,
     Warnings,
+    /// What is not up to date (`notice`).
+    Tasks,
 }
 
 struct App {
@@ -100,6 +101,8 @@ struct App {
     /// Done keys dismissed in this window: hidden at once (#25), until a snapshot no longer lists them.
     dismissed: HashSet<String>,
     extras: Arc<Activity>,
+    /// Which tasks are not up to date, as of this frame.
+    notice: notice::Notice,
     /// Loaded PR reviews by `<owner/repo>#<n>`.
     reviews: HashMap<String, Load>,
     /// The checks that keep each loaded review current, and the PR whose preview is open.
@@ -159,7 +162,6 @@ struct App {
     motion: motion::Motion,
     shots: snap::Shots,
     /// Height of Answered's rows last frame: its panel is as tall as them.
-    answered_h: f32,
     /// MU_APP_SELECT (screenshots): open this row's preview once the data is there.
     demo_select: Option<(Group, usize)>,
 }
@@ -200,6 +202,7 @@ impl App {
             drop_asked: None,
             dismissed: HashSet::new(),
             extras: Arc::default(),
+            notice: Default::default(),
             reviews: HashMap::new(),
             watch: HashMap::new(),
             open_pr: None,
@@ -241,7 +244,6 @@ impl App {
             live: live::start(cc.egui_ctx.clone()),
             motion: motion::Motion::default(),
             shots: snap::Shots::from_env(),
-            answered_h: 0.0,
             demo_select: std::env::var("MU_APP_SELECT").ok().and_then(|v| demo_select(&v)),
         }
     }
@@ -295,6 +297,7 @@ impl App {
                 prs: Some(&prs),
                 starting: Some(&starting),
                 activity: Some(x),
+                notice: Some(&self.notice),
             },
         )
     }
@@ -325,59 +328,6 @@ impl App {
                     client::send(client::PullRequestOver(s, r.state == "MERGED"));
                 }
             }
-        }
-    }
-
-    /// One column section: the header, then (when open) its rows.
-    fn section(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, g: Group, count: String, flash: f32, reduced: bool) {
-        let open = self.open[&g];
-        // the header lights up only while the section is closed; open, its new row does
-        if columns::section_head(ui, p, Id::unique(("section", g as u8)), g.title(), &count, open, if open { 0.0 } else { flash }) {
-            self.open.insert(g, !open);
-        }
-        if !open {
-            return;
-        }
-        let list = b.list(g);
-        // never "You're caught up." while a project could not be read
-        let ib = self.snap.as_ref().map(|s| &s.inbox);
-        let unknown = columns::unknown_text(g, b.unknown.as_deref(), ib.is_some_and(|i| i.unread.is_empty() && i.reading.is_empty()));
-        if let Some(u) = &unknown {
-            columns::unknown(ui, p, u, ib.is_some_and(|i| !i.unread.is_empty() || !i.old.is_empty()));
-        }
-        if list.is_empty() && g != Group::Answered {
-            if unknown.is_none() {
-                columns::empty(ui, p, g);
-            }
-            ui.add_space(6.0);
-            return;
-        }
-        if g == Group::Answered {
-            // pinned to the bottom with its header fixed: the rows scroll
-            let out = egui::ScrollArea::vertical().id_salt("answered-rows").auto_shrink([false, true]).show(ui, |ui| {
-                if let Err(e) = &self.retained_answers {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
-                        ui.label(RichText::new(format!("Could not read completed answers: {}", sync::clean(e))).size(theme::SMALL).color(p.danger));
-                    });
-                }
-                if !list.is_empty() {
-                    self.rows(ui, p, list, g, flash, reduced);
-                }
-                // what is over is still being read, or could not be: the list ends there
-                match &self.history {
-                    None => answered_line(ui, "Reading\u{2026}", p.weak),
-                    Some(Err(e)) => answered_line(ui, e, p.danger),
-                    Some(Ok(_)) if list.is_empty() && self.retained_answers.is_ok() => columns::empty(ui, p, g),
-                    Some(Ok(_)) => {}
-                }
-            });
-            let h = out.content_size.y;
-            if (h - self.answered_h).abs() > 0.5 {
-                self.answered_h = h;
-                ui.ctx().request_repaint();
-            }
-        } else {
-            self.rows(ui, p, list, g, flash, reduced);
         }
     }
 
@@ -429,78 +379,108 @@ impl App {
         });
     }
 
-    /// The left column: Needs you on top (scrolls), Answered pinned to the bottom (at most 55 %).
-    fn left(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, reduced: bool) {
-        let flash = self.flash_answered.map_or(0.0, |t| motion::flash_alpha(t.elapsed(), reduced));
-        if flash > 0.0 {
-            ui.ctx().request_repaint();
+    /// A side column: two sections, each list scrolling below its own header. Closed, the lower header sits at the
+    /// bottom. Open, it follows the upper list, which keeps up to half the room however long the lower one is.
+    fn column(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, upper: Group, lower: Group, reduced: bool) {
+        // what the two lists share
+        let room = (ui.available_height() - 2.0 * columns::SECTION_H).max(0.0);
+        let cap = |lower_h: f32| (room - lower_h).max(room / 2.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // how long the lower list was when last laid out
+        let memory = Id::unique(("list-height", lower as u8));
+        let lower_h = if self.open[&lower] { ui.data(|d| d.get_temp::<f32>(memory)).unwrap_or(0.0) } else { 0.0 };
+
+        self.head(ui, p, b, upper, reduced);
+        egui::ScrollArea::vertical().id_salt(("list", upper as u8)).max_height(cap(lower_h)).min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| self.list(ui, p, b, upper, reduced));
+        if !self.open[&lower] {
+            ui.add_space((ui.available_height() - columns::SECTION_H).max(0.0));
         }
-        let h = ui.available_height();
-        let line = egui::Stroke::new(1.0, p.stroke);
-        // as tall as its rows (measured last frame), at most 55 % of the column
-        let rows = if self.open[&Group::Answered] { self.answered_h.max(40.0) } else { 0.0 };
-        egui::Panel::bottom("answered").resizable(false).show_separator_line(false).exact_size((columns::SECTION_H + rows).min(h * ANSWERED_MAX)).frame(egui::Frame::new().fill(p.side)).show(
-            ui,
-            |ui| {
-                let r = ui.max_rect();
-                ui.painter().hline(r.x_range(), r.top(), line);
-                let n = b.answered.len();
-                self.section(ui, p, b, Group::Answered, if n == 0 { String::new() } else { n.to_string() }, flash, reduced);
-            },
-        );
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.side)).show(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt("need").auto_shrink([false; 2]).show(ui, |ui| {
-                let n = b.need.len();
-                self.section(ui, p, b, Group::Need, if n == 0 { String::new() } else { n.to_string() }, 0.0, reduced);
-                let dismiss = self.dismiss_error.as_deref().map(|e| (dismiss_line(e), true));
-                for (text, failed) in refresh_line(self.error.as_deref(), self.snap.is_none()).into_iter().chain(dismiss) {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
-                        ui.label(RichText::new(text).size(theme::SMALL).color(if failed { p.danger } else { p.weak }));
-                    });
-                }
-            });
-        });
-    }
-
-    /// The right column: Running and To verify.
-    fn right(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, reduced: bool) {
-        egui::ScrollArea::vertical().id_salt("right").auto_shrink([false; 2]).show(ui, |ui| {
-            let rates: Vec<f64> = {
-                let l = self.live.lock().unwrap_or_else(|e| e.into_inner());
-                b.running
-                    .iter()
-                    .filter_map(|e| match &e.what {
-                        What::Task(t) => l.get(&(t.project.clone(), t.id.clone())).map(live::TaskLive::rate),
-                        _ => None,
-                    })
-                    .collect()
-            };
-            let rate = if b.running.is_empty() { String::new() } else { columns::running_count(rates.into_iter()) };
-            self.section(ui, p, b, Group::Running, rate, 0.0, reduced);
-            let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(1.0, p.stroke));
-            let n = b.verify.len();
-            self.section(ui, p, b, Group::Verify, if n == 0 { String::new() } else { n.to_string() }, 0.0, reduced);
-        });
-    }
-
-    /// Warnings of the snapshot (and per-project read errors, cached read-only task lists).
-    fn warnings(s: &Snapshot) -> Vec<String> {
-        let mut warns: Vec<String> = s.inbox.warnings.clone();
-        for (id, pr) in s.data["projects"].as_object().into_iter().flatten() {
-            if let Some(e) = pr["error"].as_str() {
-                let last = match (pr["stale_tasks"].as_array(), pr["stale_at"].as_str()) {
-                    (Some(rows), Some(at)) => format!(" Last read {at}: {} tasks then.", rows.len()),
-                    _ => String::new(),
-                };
-                warns.push(format!("Could not read the tasks of {id}. Nothing of it is shown, and what waits there is unknown.{last} Reason: {e}"));
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(1.0, p.stroke));
+        self.head(ui, p, b, lower, reduced);
+        if self.open[&lower] {
+            let out = egui::ScrollArea::vertical().id_salt(("list", lower as u8)).auto_shrink([false; 2]).show(ui, |ui| self.list(ui, p, b, lower, reduced));
+            let h = out.content_size.y;
+            ui.data_mut(|d| d.insert_temp(memory, h));
+            // the upper list was given the wrong height: lay the frame out again before it shows
+            if (cap(h) - cap(lower_h)).abs() > 0.5 {
+                ui.ctx().request_discard("side column");
             }
         }
-        warns
+    }
+
+    /// How brightly Answered lights up right after a decision (0..1).
+    fn flash(&self, ctx: &egui::Context, g: Group, reduced: bool) -> f32 {
+        let flash = self.flash_answered.filter(|_| g == Group::Answered).map_or(0.0, |t| motion::flash_alpha(t.elapsed(), reduced));
+        if flash > 0.0 {
+            ctx.request_repaint();
+        }
+        flash
+    }
+
+    /// A section's header, which opens and closes it.
+    fn head(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, g: Group, reduced: bool) {
+        let count = match g {
+            Group::Running if !b.running.is_empty() => {
+                let l = self.live.lock().unwrap_or_else(|e| e.into_inner());
+                columns::running_count(b.running.iter().filter_map(|e| match &e.what {
+                    What::Task(t) => l.get(&(t.project.clone(), t.id.clone())).map(live::TaskLive::rate),
+                    _ => None,
+                }))
+            }
+            _ => Some(b.list(g).len()).filter(|n| *n > 0).map_or_else(String::new, |n| n.to_string()),
+        };
+        let open = self.open[&g];
+        // the header lights up only while the section is closed; open, its new row does
+        let flash = if open { 0.0 } else { self.flash(ui.ctx(), g, reduced) };
+        if columns::section_head(ui, p, Id::unique(("section", g as u8)), g.title(), &count, open, flash) {
+            self.open.insert(g, !open);
+        }
+    }
+
+    /// What scrolls below a section's header: its rows when open. Needs you ends with what failed, open or not.
+    fn list(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, g: Group, reduced: bool) {
+        let list = b.list(g);
+        if !self.open[&g] {
+        } else if g == Group::Answered {
+            if let Err(e) = &self.retained_answers {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
+                    ui.label(RichText::new(format!("Could not read completed answers: {}", sync::clean(e))).size(theme::SMALL).color(p.danger));
+                });
+            }
+            if !list.is_empty() {
+                let flash = self.flash(ui.ctx(), g, reduced);
+                self.rows(ui, p, list, g, flash, reduced);
+            }
+            // what is over is still being read, or could not be: the list ends there
+            match &self.history {
+                None => answered_line(ui, "Reading\u{2026}", p.weak),
+                Some(Err(e)) => answered_line(ui, e, p.danger),
+                Some(Ok(_)) if list.is_empty() && self.retained_answers.is_ok() => columns::empty(ui, p, g),
+                Some(Ok(_)) => {}
+            }
+        } else if list.is_empty() {
+            // never "You're caught up." while that is not known
+            match &b.unknown {
+                Some(u) => columns::unknown(ui, p, u),
+                None => columns::empty(ui, p, g),
+            }
+            ui.add_space(6.0);
+        } else {
+            self.rows(ui, p, list, g, 0.0, reduced);
+        }
+        if g == Group::Need {
+            let dismiss = self.dismiss_error.as_deref().map(|e| (dismiss_line(e), true));
+            for (text, failed) in refresh_line(self.error.as_deref(), self.snap.is_none()).into_iter().chain(dismiss) {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
+                    ui.label(RichText::new(text).size(theme::SMALL).color(if failed { p.danger } else { p.weak }));
+                });
+            }
+        }
     }
 
     /// The open titlebar popup, under its button. A click outside closes it, as does Escape.
-    fn popup(&mut self, ctx: &egui::Context, p: &Pal, s: &Snapshot, board: &Board, anchors: [egui::Rect; 5]) {
+    fn popup(&mut self, ctx: &egui::Context, p: &Pal, s: &Snapshot, board: &Board, anchors: [egui::Rect; 6]) {
         let Some(which) = self.popup else { return };
         let queued = &board.queue;
         let anchor = anchors[which as usize];
@@ -515,6 +495,7 @@ impl App {
             Popup::Backlog => (572.0, "backlog"),
             Popup::Integrations => (492.0, "integrations"),
             Popup::Warnings => (492.0, "warnings"),
+            Popup::Tasks => (420.0, "tasks"),
         };
         let max_h = ctx.content_rect().height() * 0.7 + 32.0;
         let (rect, _) = columns::popup_window(
@@ -526,7 +507,7 @@ impl App {
             salt,
             self,
             |app, ui| {
-                if app.read_only() && which != Popup::Integrations {
+                if app.read_only() && !matches!(which, Popup::Integrations | Popup::Tasks) {
                     ui.disable();
                 }
                 match which {
@@ -535,11 +516,12 @@ impl App {
                     Popup::Backlog => columns::popup_title(ui, p, "Backlog"),
                     Popup::Integrations => columns::popup_title(ui, p, "Integrations"),
                     Popup::Warnings => columns::popup_title(ui, p, "Warnings"),
+                    Popup::Tasks => columns::popup_title(ui, p, "Tasks not up to date"),
                 }
             },
             |app, ui| {
                 // the providers are read on their own, not with the tasks
-                if app.read_only() && which != Popup::Integrations {
+                if app.read_only() && !matches!(which, Popup::Integrations | Popup::Tasks) {
                     ui.disable();
                 }
                 match which {
@@ -548,9 +530,14 @@ impl App {
                     Popup::Backlog => app.other_work(ui, s, p),
                     Popup::Integrations => app.integrations_section(ui, p),
                     Popup::Warnings => columns::padded(ui, |ui| {
-                        for w in Self::warnings(s) {
+                        for w in &s.inbox.warnings {
                             ui.label(RichText::new(w).size(theme::SMALL).color(p.warn));
                             ui.add_space(4.0);
+                        }
+                    }),
+                    Popup::Tasks => columns::padded(ui, |ui| {
+                        if app.notice.details(ui, p) {
+                            app.refresh();
                         }
                     }),
                 }
@@ -639,6 +626,11 @@ impl eframe::App for App {
         let p = Pal::get(ui.visuals().dark_mode);
         let reduced = self.motion.reduced();
         let snap = self.snap.clone();
+        self.notice = snap.as_deref().map_or_else(Default::default, |s| notice::Notice::of(&s.inbox, &s.data, jiff::Timestamp::now()));
+        // the last project answered
+        if self.notice.projects.is_empty() && self.popup == Some(Popup::Tasks) {
+            self.popup = None;
+        }
         let board = snap.as_deref().map_or_else(|| Board { unknown: Some("Still reading the tasks.".into()), ..Default::default() }, |s| self.board(s));
         self.load_reviews(&board);
         self.watch_reviews(&board);
@@ -656,9 +648,11 @@ impl eframe::App for App {
             Some(r) => format!("{status_tip}\n{r}"),
             None => status_tip,
         };
+        let quiet = snap.as_deref().map(|s| notice::quiet(&s.inbox, &self.notice)).unwrap_or_default();
+        let status_tip = [status_tip].into_iter().chain(quiet).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
         let (cu, cl, limits) = self.mu.meters();
         let now = jiff::Timestamp::now().as_second();
-        let warnings = snap.as_deref().map_or(0, |s| Self::warnings(s).len());
+        let warnings = snap.as_deref().map_or(0, |s| s.inbox.warnings.len());
         let backlog = snap.as_deref().map_or(0, |s| s.inbox.other.iter().map(|(_, l)| l.len()).sum());
         let bar = chrome::Bar {
             unknown: board.unknown.is_some(),
@@ -670,11 +664,12 @@ impl eframe::App for App {
             due: board.due.len(),
             backlog,
             warnings,
+            tasks: (!self.notice.projects.is_empty()).then(|| chrome::Mark { count: self.notice.projects.len(), warning: self.notice.warning(), tip: self.notice.sentence() }),
             meters: chrome::meters(cu, cl, &limits, now),
             can_paste: self.mu.running(),
             update: self.updater.label(),
         };
-        let mut anchors = [egui::Rect::NOTHING; 5];
+        let mut anchors = [egui::Rect::NOTHING; 6];
         egui::Panel::top("titlebar").exact_size(chrome::TITLE_H).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
             let (clicks, a) = chrome::titlebar(ui, &p, ui.max_rect(), &bar);
             anchors = a;
@@ -690,6 +685,7 @@ impl eframe::App for App {
                     chrome::Click::Backlog => Popup::Backlog,
                     chrome::Click::Integrations => Popup::Integrations,
                     chrome::Click::Warnings => Popup::Warnings,
+                    chrome::Click::Tasks => Popup::Tasks,
                     chrome::Click::Refresh => {
                         self.refresh();
                         continue;
@@ -720,7 +716,7 @@ impl eframe::App for App {
                 if self.read_only() && snap.is_some() {
                     ui.disable();
                 }
-                self.left(ui, &p, &board, reduced);
+                self.column(ui, &p, &board, Group::Need, Group::Answered, reduced);
             }
             ui.painter().vline(r.right() - 0.5, r.y_range(), line);
         });
@@ -729,7 +725,7 @@ impl eframe::App for App {
             if self.read_only() && snap.is_some() {
                 ui.disable();
             }
-            self.right(ui, &p, &board, reduced);
+            self.column(ui, &p, &board, Group::Running, Group::Verify, reduced);
             ui.painter().vline(r.left() + 0.5, r.y_range(), line);
         });
         let (bg, _) = term::term_colors(ui.visuals().dark_mode);

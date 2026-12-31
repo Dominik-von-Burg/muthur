@@ -214,7 +214,7 @@ pub fn build(st: &Value) -> Briefing {
     for pb in arr(&workers["problems"]) {
         let (kind, task, pid) = (s(pb, "kind"), s(pb, "task"), s(pb, "project"));
         match kind {
-            "waiting_permission" | "refused" => blockers.push(format!("- **{task}** · {pid}: {}", s(pb, "detail"))),
+            "waiting_permission" => blockers.push(format!("- **{task}** · {pid}: {}", s(pb, "detail"))),
             "dead" if arr(&st["projects"][pid]["mu_tasks"]).any(|t| t["id"] == task && !t["waits"].is_null()) => {}
             "dead" => blockers.push(format!("- **{task}** · {pid}: in progress but no worker is running")),
             // the project's read error is already in this list

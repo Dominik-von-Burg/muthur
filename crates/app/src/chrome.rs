@@ -25,6 +25,7 @@ pub enum Click {
     Backlog,
     Integrations,
     Warnings,
+    Tasks,
     Refresh,
     PasteImage,
     Update,
@@ -92,6 +93,46 @@ fn logo(ui: &mut Ui) {
     }
 }
 
+/// The mark for tasks that are not up to date.
+pub struct Mark {
+    pub count: usize,
+    /// It lasts, or nothing is known: a triangle in the warning colour, else a clock in the text's.
+    pub warning: bool,
+    pub tip: String,
+}
+
+/// The mark and its count. The two differ in shape, not only in colour.
+fn mark(ui: &mut Ui, p: &Pal, m: &Mark) -> Response {
+    let count = m.count.to_string();
+    let w = 8.0 + 14.0 + 5.0 + text_w(ui, &count, SMALL) + 8.0;
+    let (full, r) = ui.allocate_exact_size(Vec2::new(w, TITLE_H), Sense::click());
+    let rect = Rect::from_center_size(full.center(), Vec2::new(w, 28.0));
+    let name = format!("{}: {}", if m.warning { "Warning" } else { "Notice" }, m.tip);
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &name));
+    let focus = r.has_focus() && crate::theme::kb_focus(ui.ctx());
+    if r.hovered() || focus {
+        ui.painter().rect_filled(rect, 3.0, p.hover);
+    }
+    let color = if m.warning { p.warn } else { p.weak };
+    let at = Pos2::new(rect.left() + 15.0, rect.center().y);
+    let line = Stroke::new(1.5, color);
+    if m.warning {
+        let corner = |x: f32, y: f32| at + Vec2::new(x, y);
+        ui.painter().add(egui::Shape::closed_line(vec![corner(0.0, -7.0), corner(7.5, 6.0), corner(-7.5, 6.0)], line));
+        ui.painter().line_segment([corner(0.0, -2.5), corner(0.0, 1.5)], line);
+        ui.painter().circle_filled(corner(0.0, 3.8), 1.0, color);
+    } else {
+        ui.painter().circle_stroke(at, 6.5, line);
+        ui.painter().line_segment([at + Vec2::new(0.0, -3.5), at], line);
+        ui.painter().line_segment([at, at + Vec2::new(3.0, 1.5)], line);
+    }
+    text_on_line(ui, rect.left() + 27.0, rect.center().y, egui::Align::Min, &count, FontId::proportional(SMALL), color);
+    if focus {
+        ui.painter().rect_stroke(rect, 3.0, Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
+    }
+    r.on_hover_text(&m.tip).on_hover_cursor(CursorIcon::PointingHand)
+}
+
 /// What the titlebar shows.
 pub struct Bar<'a> {
     pub status: &'a str,
@@ -106,6 +147,8 @@ pub struct Bar<'a> {
     /// Some project could not be read: the counts are at least that many, and 0 is not known.
     pub unknown: bool,
     pub warnings: usize,
+    /// Projects whose tasks are not up to date (`notice`).
+    pub tasks: Option<Mark>,
     pub meters: [Meter; 3],
     pub can_paste: bool,
     /// A newer version of MUTHUR can be installed: the button's text.
@@ -262,8 +305,8 @@ fn control(ui: &mut Ui, kind: Control) -> Response {
     }
 }
 
-/// The titlebar in `rect`. Returns the buttons clicked and where Queue / Scheduled / Backlog / Integrations / Warnings sit (popups open under them).
-pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Rect; 5]) {
+/// The titlebar in `rect`. Returns the buttons clicked and where Queue / Scheduled / Backlog / Integrations / Warnings / the tasks mark sit (popups open under them).
+pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Rect; 6]) {
     let ctx = ui.ctx().clone();
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
     ui.painter().rect_filled(rect, 0.0, p.bg);
@@ -277,7 +320,7 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
     }
     let mut clicks = vec![];
-    let mut anchors = [Rect::NOTHING; 5];
+    let mut anchors = [Rect::NOTHING; 6];
     // under about 1300 px the meters move closer and "Paste image" shortens to "Image"
     let narrow = rect.width() < 1300.0;
     // near the smallest window the meters drop their bars, so the buttons on the left have room with all of them shown
@@ -336,6 +379,13 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
             anchors[4] = w.rect;
             if w.clicked() {
                 clicks.push(Click::Warnings);
+            }
+        }
+        if let Some(m) = &bar.tasks {
+            let t = mark(ui, p, m);
+            anchors[5] = t.rect;
+            if t.clicked() {
+                clicks.push(Click::Tasks);
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -502,9 +552,9 @@ mod tests {
     }
 
     /// Draw the titlebar headlessly (no window) and return what it reports.
-    fn draw(bar: &Bar, width: f32) -> (Vec<Click>, [Rect; 5]) {
+    fn draw(bar: &Bar, width: f32) -> (Vec<Click>, [Rect; 6]) {
         let ctx = egui::Context::default();
-        let mut out = (vec![], [Rect::NOTHING; 5]);
+        let mut out = (vec![], [Rect::NOTHING; 6]);
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0))), ..Default::default() };
         let _ = ctx.run_ui(input, |ui| {
             let p = Pal::get(false);
@@ -524,6 +574,7 @@ mod tests {
             due: 0,
             backlog: 5,
             warnings,
+            tasks: None,
             meters: meters(Some(1), Some(10), &[], 0),
             can_paste: true,
             update: None,
@@ -533,14 +584,17 @@ mod tests {
     #[test]
     fn titlebar_buttons_sit_on_the_bars_centre_line_and_warnings_show_only_when_there_are_some() {
         for width in [1440.0, 1100.0] {
-            let (clicks, [q, d, b, s, w]) = draw(&bar(0), width);
+            let (clicks, [q, d, b, s, w, t]) = draw(&bar(0), width);
             assert!(clicks.is_empty());
             assert_eq!((q.center().y, b.center().y), (TITLE_H / 2.0, TITLE_H / 2.0), "Queue and Backlog share the titlebar's centre ({width})");
             assert!(q.right() <= d.left() && d.right() <= b.left() && b.right() <= s.left() && [d, s].iter().all(|r| r.center().y == TITLE_H / 2.0), "Queue, Scheduled, Backlog, Integrations");
             assert_eq!(w, Rect::NOTHING, "no Warnings button without warnings");
+            assert_eq!(t, Rect::NOTHING, "no mark while everything is up to date");
         }
         let (_, [_, quiet, ..]) = draw(&bar(0), 1100.0);
-        let (_, [_, d, _, s, w]) = draw(&Bar { due: 1, ..bar(3) }, 1100.0);
+        let mark = Mark { count: 5, warning: true, tip: "Tasks of 5 projects last updated 14:32.".into() };
+        let (_, [_, d, _, s, w, t]) = draw(&Bar { due: 1, tasks: Some(mark), ..bar(3) }, 1100.0);
+        assert!(t.left() >= w.right() && t.center().y == TITLE_H / 2.0);
         assert!(d.width() > quiet.width(), "it says how many are due, not only in red");
         assert!(w.left() >= s.right() && w.center().y == TITLE_H / 2.0);
     }

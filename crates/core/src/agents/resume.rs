@@ -1,5 +1,5 @@
 //! Wake a parked worker, one its CLI retired while it was idle (chief#96), with its conversation: `mu agent start` does
-//! it, and "Allow once" for a refused call. Only a parked session: a CLI may start a second copy of one that still runs.
+//! it. Only a parked session: a CLI may start a second copy of one that still runs.
 use super::*;
 use crate::agent_cli::AgentError;
 
@@ -14,54 +14,6 @@ fn resume_prompt(s: &Session) -> String {
 
 /// How long a resume waits for the resumed session's process.
 const RESUME_SECS: u64 = 30;
-
-/// Wake the parked worker of a task, or refuse.
-pub fn resume_with(agents: &Agents, ctx: &Ctx, project_id: &str, id: &str, note: Option<&str>) -> Result<Value, String> {
-    let _start = crate::status::lock(&crate::status::state_dir(&ctx.home), "worker-launch")?;
-    if !ledger::mu_state(&ctx.home)["shutdown"].as_str().unwrap_or("").is_empty() {
-        return Err(refuse("a shutdown is in progress - no workers are resumed until `mu shutdown clear`"));
-    }
-    let p = project(ctx, project_id)?;
-    let db = TaskDb::of(&ctx.cfg, p)?;
-    let t = show_task(&db, id)?;
-    if t.closed() {
-        return Err(refuse(format!("{id} is closed - MUTHUR never resumes workers of closed tasks")));
-    }
-    let reg = sessions::load(&ctx.home)?;
-    let live = live_map(agents).map_err(|e| format!("cannot check for running workers: {e}"))?;
-    reap(ctx, &reg, &live);
-    let reg = sessions::load(&ctx.home)?;
-    let Some(s) = reg.iter().filter(|s| s.role == "worker" && s.project == project_id && s.task == id && !s.ended()).max_by(|a, b| a.started_at.cmp(&b.started_at)).cloned() else {
-        return Err(refuse(format!("{id} has no registered worker to resume (it was stopped or never started) - start one with mu agent start {project_id} {id}")));
-    };
-    let cli = agents.of(&s)?;
-    if !cli.abilities().resume {
-        return Err(refuse(format!("{} cannot resume a session - mu agent start {project_id} {id} starts a new worker, which continues from the task's notes", cli.name())));
-    }
-    match live_state(&live, &s).as_str() {
-        "parked" => {}
-        st if is_alive(&live, &s) => {
-            return Err(refuse(format!("the worker of {id} still runs ({st}) - {} (its name is {id}); a resume would start a second copy", crate::guide::reach(cli))));
-        }
-        st => return Err(refuse(format!("the worker of {id} is {st}, not parked - start a new one with mu agent start {project_id} {id} --restart"))),
-    }
-    let running = super::start::slots_taken(&reg, &live, project_id);
-    let max = crate::queue::limit(p);
-    if running >= max {
-        return Err(refuse(format!("{project_id} has {running} live worker(s) and max_parallel is {max} - wait for one to finish or stop one")));
-    }
-    let draft = ledger::Request {
-        kind: "resume".into(),
-        project: project_id.into(),
-        reference: id.into(),
-        task: Some(id.into()),
-        // `at`: each retirement may need its own resume of the same session (an identical subject counts as a repeat)
-        subject: json!({"session": s.session_id, "at": now_iso()}),
-        response: "Resume worker".into(),
-        ..Default::default()
-    };
-    crate::action::submit(ctx, draft, true, || wake(agents, ctx, &db, &s, &live, note))
-}
 
 /// Resume the parked session `s` and wait until its process runs. The caller holds the launch lock and has checked the rest.
 pub(super) fn wake(agents: &Agents, ctx: &Ctx, db: &TaskDb, s: &Session, live: &HashMap<String, Live>, note: Option<&str>) -> Result<Value, String> {

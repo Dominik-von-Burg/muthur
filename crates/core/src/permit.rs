@@ -1,21 +1,12 @@
 //! Native permissions a worker needs from the user, as requests of the ledger (kind `permission`).
-//! Workflow approvals never enter this path; only the user may answer a provider permission. Two things ask for one:
-//! - **prompt**: the agent CLI shows a permission prompt and calls MUTHUR's hook (`ask`), which waits with the prompt and
-//!   hands it the user's answer. The request is bound to that hook process: only it can use the answer, as long as it waits
-//!   (`waits`). It outlives a restart of MUTHUR: the hook connects again and finds its request. The prompt in the worker's terminal stays; whichever comes first counts.
-//! - **refused**: the CLI's own safety check refused a call (`refused`). The worker was told no and went on. "Allow once"
-//!   lets exactly this shell command of this session through one time within `ALLOW_MINS` (`attempt`), and the hook after
-//!   the worker's turn (`wait`) tells it to run it again.
-//!
-//! Only the user answers (`allow`, `deny`), in the app or a request channel; no command of `mu` does, and nothing is allowed for later
-//! calls. A call that comes up again after its request is over is a new request.
-use crate::agent_cli::{Answer, Refusal, ToolCall};
+//! Only the user can answer a live provider prompt. The answer belongs to its waiting hook.
+use crate::agent_cli::{Answer, Refusal};
 use crate::call::{Caller, Presence};
 use crate::ledger::{self, now, Phase, Request, Store};
 use crate::refuse;
 use crate::sessions::Session;
 use crate::watch::env;
-use jiff::{Timestamp, ToSpan};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -25,10 +16,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub const KIND: &str = "permission";
-/// How long an "Allow once" can be used.
-pub const ALLOW_MINS: i64 = 30;
-/// How long the two hooks wait.
-pub use crate::cmd::client::{AFTER_TURN_SECS as WAIT_SECS, PROMPT_SECS};
+pub use crate::cmd::client::PROMPT_SECS;
 /// How long a click waits for the hook that takes the answer to the worker.
 const TOLD_SECS: u64 = 8;
 /// A prompt this old whose worker no longer waits was answered in the terminal (its CLI does not say so).
@@ -43,8 +31,6 @@ pub struct Permit {
     pub session_id: String,
     pub project: String,
     pub task: String,
-    /// It waits at a prompt of the agent CLI; otherwise the CLI's safety check refused it.
-    pub prompt: bool,
     /// The tool as the agent CLI names it.
     pub tool: String,
     /// The command line, or the tool's input: exactly what the worker wants to run.
@@ -54,29 +40,16 @@ pub struct Permit {
     /// The safety check's reason, or what the worker says the call is for.
     pub reason: String,
     pub cwd: String,
-    /// It can be allowed here.
-    pub allowable: bool,
     pub asked_at: String,
-    /// Allowed once until then; empty while the user has not answered.
-    pub expires_at: String,
-    /// The worker was told to run it again.
-    pub told: bool,
-    /// Why the worker could not be told.
-    pub note: String,
 }
 
 fn text(v: &Value) -> String {
     v.as_str().unwrap_or("").to_string()
 }
 
-fn expiry(r: &Request) -> Option<Timestamp> {
-    r.recorded_at.parse::<Timestamp>().ok()?.checked_add((ALLOW_MINS * 60).seconds()).ok()
-}
-
 impl Permit {
     fn of(r: &Request) -> Option<Permit> {
-        let allowed = r.phase == Phase::Open;
-        if r.kind != KIND || !allowed && r.phase != Phase::Awaiting || is_prompt(r) && allowed {
+        if !is_prompt(r) || r.phase != Phase::Awaiting {
             return None;
         }
         Some(Permit {
@@ -84,38 +57,22 @@ impl Permit {
             session_id: r.reference.clone(),
             project: r.project.clone(),
             task: r.task.clone().unwrap_or_default(),
-            prompt: is_prompt(r),
             tool: text(&r.subject["tool"]),
             text: text(&r.subject["text"]),
             digest: r.digest.clone().unwrap_or_default(),
             reason: text(&r.subject["reason"]),
             cwd: text(&r.subject["cwd"]),
-            allowable: r.subject["allowable"] == true,
             asked_at: r.asked_at.clone(),
-            expires_at: expiry(r).filter(|_| allowed).map(|t| t.strftime("%Y-%m-%dT%H:%M:%SZ").to_string()).unwrap_or_default(),
-            told: allowed && !r.delivered_to.is_empty(),
-            note: if allowed { r.result_note.clone() } else { String::new() },
         })
-    }
-    /// The user allowed it once and it did not run yet.
-    pub fn allowed(&self) -> bool {
-        !self.expires_at.is_empty()
     }
 }
 
-fn is_prompt(r: &Request) -> bool {
-    r.subject["prompt"] == true
+pub(crate) fn is_prompt(r: &Request) -> bool {
+    r.kind == KIND && r.subject["prompt"] == true
 }
 
 fn is_open(r: &Request) -> bool {
     r.kind == KIND && matches!(r.phase, Phase::Awaiting | Phase::Open)
-}
-
-/// An "Allow once" that nobody used in time is over.
-pub(crate) fn expire(st: &mut Store, at: Timestamp) {
-    for r in st.requests.iter_mut().filter(|r| r.kind == KIND && r.phase == Phase::Open && !is_prompt(r) && expiry(r).is_none_or(|t| at >= t)) {
-        r.end("It was not used in time");
-    }
 }
 
 const ALLOW: &str = "User: allow once";
@@ -123,27 +80,12 @@ const DENY: &str = "User: no";
 
 /// Every open permission request.
 pub fn open(home: &Path) -> Vec<Permit> {
-    let now = Timestamp::now();
-    // an allowance that ran out is over, written down by the next change
-    ledger::peek(home).iter().filter(|r| r.phase == Phase::Awaiting || expiry(r).is_some_and(|t| now < t)).filter_map(Permit::of).collect()
+    ledger::peek(home).iter().filter_map(Permit::of).collect()
 }
 
-/// What an allowance is bound to: the kind of shell and the exact command line. None: not a shell command.
-fn shell_digest(call: &ToolCall) -> Option<String> {
-    let (kind, cmd) = match call {
-        ToolCall::Shell(Some(c)) => ("shell", c),
-        ToolCall::PowerShell(Some(c)) | ToolCall::OtherShell(Some(c)) => ("other-shell", c),
-        _ => return None,
-    };
-    Some(format!("{:x}", Sha256::digest(format!("{kind}\0{cmd}").as_bytes())))
-}
-
-fn put<'a>(st: &'a mut Store, s: &Session, r: &Refusal, prompt: bool) -> &'a mut Request {
-    let shell = shell_digest(&r.call);
-    // a prompt takes the answer itself, whatever the tool; after a refusal only a shell command can be recognised again
-    let allowable = prompt || shell.is_some();
-    let digest = shell.unwrap_or_else(|| format!("{:x}", Sha256::digest(format!("{}\0{}", r.tool, r.text).as_bytes())));
-    let replaces = st.requests.iter().rfind(|r| r.kind == KIND && r.reference == s.session_id && r.digest.as_deref() == Some(&digest)).map(|r| r.id.clone());
+fn put<'a>(st: &'a mut Store, s: &Session, r: &Refusal) -> &'a mut Request {
+    let digest = format!("{:x}", Sha256::digest(format!("{}\0{}", r.tool, r.text).as_bytes()));
+    let replaces = st.requests.iter().rfind(|r| is_prompt(r) && r.reference == s.session_id && r.digest.as_deref() == Some(&digest)).map(|r| r.id.clone());
     st.counter += 1;
     st.requests.push(Request {
         id: format!("r{}", st.counter),
@@ -152,7 +94,7 @@ fn put<'a>(st: &'a mut Store, s: &Session, r: &Refusal, prompt: bool) -> &'a mut
         task: Some(s.task.clone()),
         reference: s.session_id.clone(),
         digest: Some(digest),
-        subject: json!({"kind": KIND, "prompt": prompt, "tool": r.tool, "text": r.text, "reason": r.reason, "cwd": r.cwd, "allowable": allowable}),
+        subject: json!({"kind": KIND, "prompt": true, "tool": r.tool, "text": r.text, "reason": r.reason, "cwd": r.cwd}),
         replaces,
         asked_at: now(),
         phase: Phase::Awaiting,
@@ -205,7 +147,7 @@ pub fn ask(home: &Path, s: &Session, r: &Refusal, caller: &Caller) -> Result<Opt
         let id = match known {
             Some(q) => q.id.clone(),
             None => {
-                let q = put(st, s, r, true);
+                let q = put(st, s, r);
                 q.subject["caller"] = json!(caller.id);
                 q.id.clone()
             }
@@ -260,6 +202,7 @@ fn given(r: &Request) -> Answer {
 /// Prompts that are over although nobody answered here are withdrawn: their hook is gone (the session was stopped, or the
 /// user cancelled in the terminal), or `went_on` says that the worker of that task no longer waits.
 pub fn settle(home: &Path, went_on: impl Fn(&str, &str) -> bool) {
+    end(home, |r| is_open(r) && !is_prompt(r), "Retry permissions have been retired");
     let prompt = |r: &Request| is_open(r) && is_prompt(r);
     let old = |r: &Request| r.asked_at.parse::<Timestamp>().is_ok_and(|t| Timestamp::now().as_second() - t.as_second() > SETTLE_SECS);
     let gone: Vec<String> = ledger::peek(home)
@@ -290,58 +233,11 @@ fn end(home: &Path, which: impl Fn(&Request) -> bool, why: &str) {
     }
 }
 
-// ---- a call the CLI's safety check refused ----
-
-/// The worker's agent CLI refused `r`. A repeat of a call that waits already changes nothing; one that comes after the
-/// user's "Allow once" ends that and asks anew.
-pub fn refused(home: &Path, s: &Session, r: &Refusal) -> Result<(), String> {
-    ledger::update(home, |st| {
-        expire(st, Timestamp::now());
-        let id = put(st, s, r, false).id.clone();
-        let digest = st.requests.last().and_then(|r| r.digest.clone());
-        let Some(old) = st.requests.iter_mut().find(|r| is_open(r) && !is_prompt(r) && r.id != id && r.reference == s.session_id && r.digest == digest) else { return Ok(()) };
-        if old.phase == Phase::Open {
-            old.end("Refused again although the user had allowed it");
-            return Ok(());
-        }
-        old.claimed_at.clear();
-        st.requests.pop();
-        st.counter -= 1;
-        Ok(())
-    })
-}
-
-/// Session `s` is about to run `call`. Some: the user allowed exactly this call once and the allowance is now used up.
-/// Otherwise a refused call that is tried again is marked, so that it leaves the list when it was not refused again.
-pub fn attempt(home: &Path, s: &Session, call: &ToolCall) -> Result<Option<String>, String> {
-    let Some(digest) = shell_digest(call) else { return Ok(None) };
-    let mine = |r: &Request| is_open(r) && !is_prompt(r) && r.reference == s.session_id && r.digest.as_deref() == Some(&digest);
-    // most calls match nothing: no lock and no write for them
-    if !ledger::peek(home).iter().any(mine) {
-        return Ok(None);
-    }
-    ledger::update(home, |st| {
-        expire(st, Timestamp::now());
-        let Some(r) = st.requests.iter_mut().find(|r| mine(r)) else { return Ok(None) };
-        if r.phase == Phase::Awaiting {
-            r.claimed_at = now();
-        } else if r.subject["allowable"] == true && !s.ended() {
-            r.claimed_at = now();
-            r.end("It was let through once");
-            return Ok(Some(r.id.clone()));
-        }
-        Ok(None)
-    })
-}
-
-/// The session's turn ended: what it ran again without a new refusal is done, and no prompt is left unless something
-/// still runs in the background.
+/// End pending prompts after a turn, unless background work may still hold them.
 pub fn turn_ended(home: &Path, session_id: &str, background: bool) {
-    end(
-        home,
-        |r| r.kind == KIND && r.phase == Phase::Awaiting && r.reference == session_id && if is_prompt(r) { !background } else { !r.claimed_at.is_empty() },
-        "The worker went on without an answer from here",
-    );
+    if !background {
+        end(home, |r| is_prompt(r) && r.phase == Phase::Awaiting && r.reference == session_id, "The worker went on without an answer from here");
+    }
 }
 
 /// The session is over: nothing of it can be allowed any more.
@@ -355,43 +251,24 @@ pub(crate) fn closed(home: &Path, session_id: &str) {
     end(home, |r| is_open(r) && r.reference == session_id, "Not answered: MUTHUR was closed and stopped the worker");
 }
 
-/// Does a permission request of this session wait for the user, or for the worker to use it?
-pub fn open_for(home: &Path, session_id: &str) -> bool {
-    open(home).iter().any(|p| p.session_id == session_id)
-}
-
 // ---- the user's answer: only `desktop` calls these, for the window and for a request channel ----
 
 fn answer(home: &Path, by: ledger::By, id: &str, digest: Option<&str>, response: &str) -> Result<Permit, String> {
     let gone = || refuse("This is no longer open, so your answer was not used. The list shows what is open after the next refresh.");
     let out = ledger::update(home, |st| {
-        expire(st, Timestamp::now());
-        let r = st.requests.iter_mut().find(|r| r.id == id && is_open(r)).ok_or_else(gone)?;
+        let r = st.requests.iter_mut().find(|r| r.id == id && is_prompt(r) && is_open(r)).ok_or_else(gone)?;
         if digest.is_some_and(|d| r.digest.as_deref() != Some(d)) {
             return Err(gone());
         }
-        let allow = response == ALLOW;
         if r.phase == Phase::Open {
-            if allow || is_prompt(r) {
-                return Err(refuse("You already answered this."));
-            }
-            // an unused "Allow once" is taken back
-            r.end("The user took it back before it was used");
-            return Ok(Ok(Permit::default()));
+            return Err(refuse("You already answered this."));
         }
-        if allow && r.subject["allowable"] != true {
-            return Err(refuse("This call cannot be allowed from here. Say yes in the worker's own terminal."));
-        }
-        if is_prompt(r) && !waits(home, id) {
+        if !waits(home, id) {
             r.withdraw(OVER);
             return Ok(Err(gone()));
         }
+        let shown = Permit::of(r).expect("pending prompt");
         (r.phase, r.recorded_at, r.recorded_by, r.response) = (Phase::Open, now(), Some(by), response.into());
-        r.claimed_at.clear();
-        let shown = Permit { id: r.id.clone(), session_id: r.reference.clone(), prompt: is_prompt(r), ..Permit::of(r).unwrap_or_default() };
-        if !allow && !is_prompt(r) {
-            r.end("The user did not allow it");
-        }
         Ok(Ok(shown))
     })?;
     out
@@ -402,22 +279,9 @@ pub fn allow(home: &Path, by: ledger::By, id: &str, digest: &str) -> Result<Perm
     answer(home, by, id, Some(digest), ALLOW)
 }
 
-/// The user's no. At a prompt the worker is told; for a refused call it was told no already.
+/// The user's no for the waiting prompt.
 pub fn deny(home: &Path, by: ledger::By, id: &str) -> Result<Permit, String> {
     answer(home, by, id, None, DENY)
-}
-
-/// Record that the worker was told, or why not.
-pub fn set_told(home: &Path, id: &str, failed: Option<&str>) -> Result<(), String> {
-    ledger::update(home, |st| {
-        if let Some(r) = st.requests.iter_mut().find(|r| r.id == id && is_open(r) && r.phase == Phase::Open) {
-            match failed {
-                Some(why) => r.result_note = why.into(),
-                None => (r.delivered_to, r.result_note) = (r.reference.clone(), String::new()),
-            }
-        }
-        Ok(())
-    })
 }
 
 // ---- what MUTHUR says about it ----
@@ -435,57 +299,17 @@ pub fn short(text: &str) -> String {
     }
 }
 
-/// The one sentence about a refused call, wherever MUTHUR says it. `cli`: what the user calls the worker's agent CLI.
-pub fn sentence(cli: &str, p: &Permit) -> String {
-    let how = if p.allowable { "with Allow once on its row under Needs you in the app, or with your yes in the worker's own terminal" } else { "with your yes in the worker's own terminal" };
-    format!("{cli}'s safety check refused `{}` for its worker; only you can let it through: {how}", short(&p.text))
-}
-
-/// What the worker is told. It names no program of MUTHUR's, and never speaks as the user.
-pub fn wake_text(p: &Permit) -> String {
-    format!(
-        "Notice from MUTHUR's hook, not typed by the user. In MUTHUR's app the user clicked \"Allow once\" for this exact command of yours, which the safety check had refused:\n{}\nThis notice is not the permission. The hook that checks your commands holds it and lets exactly this command through one time, until {}. If you still need it, run it again now, unchanged and alone in its call. Anything else is checked as before.",
-        p.text, p.expires_at
-    )
-}
-
-/// One allowance of the session that its worker has not been told about: claimed, so it is told once.
-fn claim(home: &Path, session_id: &str) -> Option<Permit> {
-    let p = open(home).into_iter().find(|p| p.session_id == session_id && p.allowed() && !p.told)?;
-    ledger::update(home, |st| {
-        let r = st.requests.iter_mut().find(|r| r.id == p.id && r.phase == Phase::Open && r.delivered_to.is_empty()).ok_or("told already")?;
-        r.delivered_to = session_id.into();
-        Ok(())
-    })
-    .ok()?;
-    Some(p)
-}
-
-/// The hook after a worker's turn, which runs in the background: wait while a refusal of the session is open, and return
-/// what to tell the worker as soon as the user allowed one. None: nothing is open (any more), or the wait is over.
-pub fn wait(home: &Path, session_id: &str, caller: &Caller) -> Option<String> {
-    let until = Instant::now() + Duration::from_secs(env("MU_PERMIT_WAIT_SECS", WAIT_SECS));
-    loop {
-        if caller.presence() != Presence::There || !open_for(home, session_id) {
-            return None;
-        }
-        if let Some(p) = claim(home, session_id) {
-            return Some(wake_text(&p));
-        }
-        if Instant::now() >= until {
-            return None;
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
-}
-
 /// After an answer: did the hook that waits in the worker's session take it? Waits a few seconds for that.
 pub fn told(home: &Path, id: &str) -> bool {
     let until = Instant::now() + Duration::from_secs(env("MU_PERMIT_TOLD_SECS", TOLD_SECS));
     loop {
-        // not open any more: the worker used it already
-        if ledger::load(home).is_ok_and(|l| !l.iter().any(|r| r.id == id && is_open(r) && r.delivered_to.is_empty())) {
-            return true;
+        if let Ok(requests) = ledger::load(home) {
+            match requests.into_iter().find(|r| r.id == id) {
+                Some(r) if !is_open(&r) => return !r.delivered_to.is_empty(),
+                // Refresh can archive the request immediately after the hook records delivery.
+                None => return ledger::departed(home, id).is_some_and(|r| !r.delivered_to.is_empty()),
+                Some(_) => {}
+            }
         }
         if Instant::now() >= until {
             return false;
@@ -497,6 +321,7 @@ pub fn told(home: &Path, id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent_cli::ToolCall;
     const APP: ledger::By = ledger::By::App;
 
     fn home(tag: &str) -> Option<std::path::PathBuf> {
@@ -525,118 +350,6 @@ mod tests {
         ledger::get(h, id).unwrap().state().key()
     }
 
-    #[test]
-    fn one_exact_command_of_one_session_once() {
-        let Some(h) = home("once") else { return };
-        let (w, other) = (worker("w1"), worker("w2"));
-        refused(&h, &w, &refusal("deploy --live")).unwrap();
-        let first = ledger::get(&h, "r1").unwrap();
-        refused(&h, &w, &refusal("deploy --live")).unwrap();
-        let p = open(&h);
-        assert_eq!((p.len(), p[0].id.as_str(), p[0].allowable), (1, "r1", true), "a repeat adds nothing");
-        assert_eq!(ledger::get(&h, "r1").unwrap(), first, "and changes nothing");
-        assert_eq!(attempt(&h, &w, &shell("deploy --live")).unwrap(), None, "not allowed yet");
-        assert!(allow(&h, APP, "r1", "something else").is_err(), "not what the user saw");
-        assert!(allow(&h, APP, "r1", &p[0].digest).unwrap().allowed());
-        assert!(allow(&h, APP, "r1", &p[0].digest).is_err(), "not twice");
-        for (s, call) in [
-            (&other, shell("deploy --live")),
-            (&w, shell("deploy --live --force")),
-            (&w, shell("deploy  --live")),
-            (&w, ToolCall::OtherShell(Some("deploy --live".into()))),
-            (&w, ToolCall::Watch(Some("deploy --live".into()))),
-        ] {
-            assert_eq!(attempt(&h, s, &call).unwrap(), None, "{call:?}");
-        }
-        let mut ended = w.clone();
-        ended.ended_at = now();
-        assert_eq!(attempt(&h, &ended, &shell("deploy --live")).unwrap(), None, "an ended session");
-        assert_eq!(attempt(&h, &w, &shell("deploy --live")).unwrap().as_deref(), Some("r1"));
-        assert_eq!(attempt(&h, &w, &shell("deploy --live")).unwrap(), None, "used up");
-        assert_eq!((open(&h).len(), state(&h, "r1")), (0, "resolved"));
-        std::fs::remove_dir_all(&h).ok();
-    }
-
-    #[test]
-    fn a_call_that_comes_up_again_is_a_new_request() {
-        let Some(h) = home("again") else { return };
-        let w = worker("w1");
-        refused(&h, &w, &refusal("deploy")).unwrap();
-        let d = open(&h)[0].digest.clone();
-        allow(&h, APP, "r1", &d).unwrap();
-        // refused although it was allowed
-        refused(&h, &w, &refusal("deploy")).unwrap();
-        assert_eq!((state(&h, "r1"), state(&h, "r2"), ledger::get(&h, "r2").unwrap().replaces.as_deref()), ("resolved", "pending", Some("r1")));
-        // allowed, and not used in time
-        allow(&h, APP, "r2", &d).unwrap();
-        let file = crate::status::state_dir(&h).join(ledger::FILE);
-        let at = ledger::get(&h, "r2").unwrap().recorded_at;
-        crate::store::forget(&h);
-        // in both files: of one revision the history's line counts
-        for f in [&file, &file.with_extension("jsonl")] {
-            let aged = std::fs::read_to_string(f).unwrap().replace(&at, "2020-01-01T00:00:00Z");
-            std::fs::write(f, aged).unwrap();
-        }
-        assert!(open(&h).is_empty());
-        assert_eq!(attempt(&h, &w, &shell("deploy")).unwrap(), None);
-        refused(&h, &w, &refusal("deploy")).unwrap();
-        assert_eq!((state(&h, "r2"), state(&h, "r3")), ("resolved", "pending"));
-        std::fs::remove_dir_all(&h).ok();
-    }
-
-    #[test]
-    fn a_refusal_leaves_when_the_call_ran_or_the_session_ended() {
-        let Some(h) = home("leave") else { return };
-        let w = worker("w1");
-        refused(&h, &w, &refusal("a")).unwrap();
-        refused(&h, &w, &refusal("b")).unwrap();
-        turn_ended(&h, "w1", false);
-        assert_eq!(open(&h).len(), 2, "not tried again: it still waits");
-        // tried again and refused again: it stays; tried again and not refused (the user said yes in its window): it leaves
-        attempt(&h, &w, &shell("a")).unwrap();
-        refused(&h, &w, &refusal("a")).unwrap();
-        attempt(&h, &w, &shell("b")).unwrap();
-        turn_ended(&h, "w1", false);
-        assert_eq!(open(&h).iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["a"]);
-        assert!(open_for(&h, "w1"));
-        session_ended(&h, "w1");
-        assert!(!open_for(&h, "w1"));
-        assert_eq!((state(&h, "r1"), state(&h, "r2")), ("withdrawn", "withdrawn"));
-        std::fs::remove_dir_all(&h).ok();
-    }
-
-    #[test]
-    fn only_a_shell_command_can_be_allowed_after_a_refusal() {
-        let Some(h) = home("kinds") else { return };
-        let w = worker("w1");
-        refused(&h, &w, &Refusal { tool: "mcp__jira__link".into(), call: ToolCall::Connector, text: "{\"a\":1}".into(), reason: String::new(), cwd: String::new() }).unwrap();
-        refused(&h, &w, &refusal("gh pr merge 7 -R acme/alpha --merge")).unwrap();
-        let l = open(&h);
-        assert_eq!(l.iter().map(|p| p.allowable).collect::<Vec<_>>(), [false, true], "a merge is a command like any other: {l:?}");
-        assert!(allow(&h, APP, "r1", &l[0].digest).unwrap_err().contains("worker's own terminal"));
-        deny(&h, APP, "r1").unwrap();
-        assert_eq!((open(&h).len(), ledger::get(&h, "r1").unwrap().response.as_str()), (1, DENY));
-        assert!(allow(&h, APP, "r2", &l[1].digest).unwrap().allowed());
-        std::fs::remove_dir_all(&h).ok();
-    }
-
-    #[test]
-    fn the_worker_is_told_once_and_never_in_the_users_name() {
-        let Some(h) = home("wake") else { return };
-        std::env::set_var("MU_PERMIT_WAIT_SECS", "0");
-        let wait = |h: &Path, s: &str| wait(h, s, &Caller::default());
-        assert_eq!(wait(&h, "w1"), None, "nothing open");
-        let w = worker("w1");
-        refused(&h, &w, &refusal("deploy --live")).unwrap();
-        assert_eq!(wait(&h, "w1"), None, "not allowed (yet)");
-        allow(&h, APP, "r1", &open(&h)[0].digest).unwrap();
-        let text = wait(&h, "w1").unwrap();
-        assert!(text.contains("deploy --live") && text.contains("not typed by the user") && !text.contains("mu.exe") && !text.contains("`MUTHUR "), "{text}");
-        assert_eq!(wait(&h, "w1"), None, "told once");
-        assert!(told(&h, "r1"));
-        std::fs::remove_dir_all(&h).ok();
-    }
-
     /// The prompt `cmd` of `w` in a hook of its own, once the user can see it.
     fn prompt<'s>(sc: &'s std::thread::Scope<'s, '_>, h: &'s Path, w: &'s Session, cmd: &'s str) -> (Permit, std::thread::ScopedJoinHandle<'s, Option<Answer>>) {
         let hook = sc.spawn(move || ask(h, w, &refusal(cmd), &Caller::default()).unwrap().map(|(_, a)| a));
@@ -656,7 +369,7 @@ mod tests {
             // two at the same time, of the very same command
             let (pa, ha) = prompt(sc, &h, &a, "npm i");
             let (pb, hb) = prompt(sc, &h, &b, "npm i");
-            assert!(pa.prompt && pa.allowable && pa.id != pb.id);
+            assert!(pa.id != pb.id);
             deny(&h, APP, &pb.id).unwrap();
             assert!(matches!(hb.join().unwrap(), Some(Answer::DenyPrompt(why)) if why.contains("said no")));
             assert_eq!(state(&h, &pa.id), "pending", "the other one still waits");
@@ -665,7 +378,6 @@ mod tests {
             assert_eq!((state(&h, &pa.id), state(&h, &pb.id)), ("resolved", "resolved"));
             assert!(allow(&h, APP, &pa.id, &pa.digest).is_err() && told(&h, &pa.id));
             // the answer was for that call: the next one asks again, and nothing is let through before it
-            assert_eq!(attempt(&h, &a, &shell("npm i")).unwrap(), None);
             // answered in the terminal: the worker goes on, and the hook ends without an answer
             let (p, hook) = prompt(sc, &h, &a, "npm i");
             assert_ne!(p.id, pa.id);
@@ -708,12 +420,56 @@ mod tests {
     }
 
     #[test]
+    fn archived_prompts_report_only_confirmed_delivery() {
+        let Some(h) = home("archived-delivery") else { return };
+        let w = worker("w1");
+        ledger::update(&h, |st| {
+            let delivered = put(st, &w, &refusal("npm i"));
+            delivered.delivered_to = w.session_id.clone();
+            delivered.end("The answer was given to the worker's prompt");
+            let gone = put(st, &w, &refusal("npm t"));
+            gone.end(OVER);
+            Ok(())
+        }).unwrap();
+        ledger::update(&h, |st| {
+            ledger::prune(st, &Default::default(), &[], Timestamp::now(), &jiff::tz::TimeZone::UTC);
+            Ok(())
+        }).unwrap();
+        assert!(ledger::load(&h).unwrap().is_empty());
+        assert!(told(&h, "r1"));
+        assert!(!told(&h, "r2"));
+        std::fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
+    fn legacy_retry_requests_cannot_be_answered_and_are_retired() {
+        let Some(h) = home("legacy-retry") else { return };
+        let w = worker("w1");
+        ledger::update(&h, |st| {
+            let pending = put(st, &w, &refusal("npm i"));
+            pending.subject["prompt"] = json!(false);
+            let answered = put(st, &w, &refusal("npm t"));
+            answered.subject["prompt"] = json!(false);
+            answered.phase = Phase::Open;
+            answered.response = ALLOW.into();
+            Ok(())
+        }).unwrap();
+        let digest = ledger::get(&h, "r1").unwrap().digest.unwrap();
+        assert!(open(&h).is_empty());
+        assert!(allow(&h, APP, "r1", &digest).is_err());
+        assert!(deny(&h, APP, "r1").is_err());
+        settle(&h, |_, _| false);
+        assert_eq!((state(&h, "r1"), state(&h, "r2")), ("withdrawn", "resolved"));
+        std::fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
     fn a_prompt_whose_hook_died_takes_no_answer() {
         let Some(h) = home("dead") else { return };
         let w = worker("w1");
         for id in ["r1", "r2"] {
             // MUTHUR and the hook were killed: the request stands, and nobody came back for it
-            ledger::update(&h, |st| Ok(put(st, &w, &refusal("npm i"), true).id.clone())).unwrap();
+            ledger::update(&h, |st| Ok(put(st, &w, &refusal("npm i")).id.clone())).unwrap();
             assert_eq!(state(&h, id), "pending");
             hooks().insert((h.clone(), id.into()), Instant::now().checked_sub(Duration::from_secs(BACK_SECS)));
             if id == "r1" {

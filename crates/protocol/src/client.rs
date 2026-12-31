@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 
 /// How long the hook of a permission prompt waits for the user. After that only the worker's terminal can answer.
 pub const PROMPT_SECS: u64 = 23 * 3600;
-/// How long the hook after a worker's turn waits for the user (an idle session is retired by its CLI after about an hour).
-pub const AFTER_TURN_SECS: u64 = 55 * 60;
 /// How long any other hook waits for MUTHUR. The agent CLI's own limit for the guard is longer (`agent_cli::HookSpec`).
 pub const HOOK_SECS: u64 = 20;
 /// How soon a waiting hook looks again whether MUTHUR is back.
@@ -80,7 +78,7 @@ fn hook(h: &Hook, send: impl Fn(Option<Duration>) -> Result<Answer, CallError>) 
     let waits = match event {
         "permission" => Some(secs("MU_PROMPT_WAIT_SECS", PROMPT_SECS)),
         // MUTHUR's own session ends with the app: nothing to wait for then
-        "after-turn" => Some(if h.mu { Duration::ZERO } else { secs("MU_PERMIT_WAIT_SECS", AFTER_TURN_SECS) }),
+        "after-turn" => Some(Duration::ZERO),
         _ => None,
     };
     let start = Instant::now();
@@ -139,10 +137,13 @@ mod tests {
     }
 
     #[test]
-    fn a_hook_that_waits_for_the_user_comes_back() {
-        for event in ["permission", "after-turn"] {
-            let (a, n) = asked(event, false, &[CallError::NoAnswer("the app was closed".into()), CallError::NotRunning]);
-            assert_eq!((a.out.as_str(), n), ("answer", 3), "{event}");
+    fn only_a_permission_prompt_reconnects_after_shutdown() {
+        let closed = || [CallError::NoAnswer("the app was closed".into()), CallError::NotRunning];
+        let (a, n) = asked("permission", false, &closed());
+        assert_eq!((a.out.as_str(), n), ("answer", 3));
+        for mu in [false, true] {
+            let (a, n) = asked("after-turn", mu, &closed());
+            assert_eq!((a.out.as_str(), n), ("", 1));
         }
     }
 }

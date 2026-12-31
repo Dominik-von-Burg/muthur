@@ -274,7 +274,7 @@ fn notice(r: &Request, pr: Option<&Seen>, can: Abilities) -> Notice {
             links.push((r.reference.clone(), url));
             (pr.map_or(r.reference.as_str(), |s| &s.title), "", vec![part("Pull request", &r.reference), part("Version", pr.and_then(|s| s.head.as_deref().ok()).unwrap_or(""))])
         }
-        permit::KIND => ("A worker asks to run this once", text(&q["text"]), vec![part("Tool", text(&q["tool"])), part("Reason", text(&q["reason"])), part("Folder", text(&q["cwd"]))]),
+        permit::KIND => ("A worker needs permission", text(&q["text"]), vec![part("Tool", text(&q["tool"])), part("Reason", text(&q["reason"])), part("Folder", text(&q["cwd"]))]),
         _ => (text(&q["title"]), text(&q["context"]), vec![part("A yes covers exactly", text(&r.binding["scope"]).trim()), attached]),
     };
     let mut n = Notice {
@@ -289,7 +289,11 @@ fn notice(r: &Request, pr: Option<&Seen>, can: Abilities) -> Notice {
         links,
         offers: vec![],
         elsewhere: None,
-        over: (r.state() != State::Pending).then(|| ending(r)),
+        over: if r.kind == permit::KIND && !permit::is_prompt(r) && r.state() == State::Pending {
+            Some("Retry permissions have been retired".into())
+        } else {
+            (r.state() != State::Pending).then(|| ending(r))
+        },
     };
     if n.over.is_some() {
         n.fit(can.shows);
@@ -319,7 +323,6 @@ fn notice(r: &Request, pr: Option<&Seen>, can: Abilities) -> Notice {
             Some(Ok(_)) if !can.confirms => unsure = unsure.or(Some("A merge cannot be confirmed here".into())),
             Some(Ok(_)) => {}
         },
-        _ if q["allowable"] != true => unsure = unsure.or(Some("This call cannot be allowed from here".into())),
         _ => {}
     }
     if unsure.is_none() && asks != "question" {
