@@ -62,7 +62,7 @@ pub(super) fn fake(reply: impl Fn(&Call) -> Result<Option<Task>, String> + 'stat
 pub(super) fn ctx() -> Ctx {
     Ctx {
         home: ".".into(),
-        cfg: json!({"projects": [{"id": "web", "workspace": "C:/w/web"}], "merge_methods": {"o/muthur": "merge"}}),
+        cfg: json!({"projects": [{"id": "web", "workspace": "C:/w/web"}]}),
         local: TimeZone::UTC,
         now: "2026-12-16T10:00:00Z".parse::<Timestamp>().unwrap(),
         by: crate::ledger::By::App,

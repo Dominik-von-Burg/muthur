@@ -1,6 +1,6 @@
 //! The settings vocabulary: which keys exist, what each accepts, and turning a typed key and value into a validated
 //! `Target` and `Op`.
-use crate::project::{check_pr, norm_path, METHODS};
+use crate::project::{check_pr, norm_path};
 use crate::provider::{self, Field};
 use crate::refuse;
 use serde_json::{json, Value};
@@ -21,7 +21,6 @@ pub(super) enum Kind {
     Name,
     Workspace,
     Pr,
-    Method,
     Bool,
     Int(u64, u64),
     /// The id of an agent CLI that can run MUTHUR and its workers.
@@ -41,7 +40,6 @@ const PROJECT_KEYS: &[(&str, Kind, &str)] = &[
     ("name", Kind::Name, "what the user calls the project"),
     ("workspace", Kind::Workspace, "project root folder (absolute, must exist, not used by another project)"),
     ("pr", Kind::Pr, "'none' or '<code host> <owner/repo> <default-branch>'"),
-    ("merge_method", Kind::Method, "squash | merge | rebase: how an approved PR of this project is merged"),
     ("attention_labels", Kind::List(Item::Label), "labels listed under attention in mu status (replaces the top-level list for this project)"),
     ("worktree", Kind::Bool, "true | false: start workers in a MUTHUR-made git worktree"),
     ("worktree_folder", Kind::Folder, "where in this project those worktrees are, one folder per task (else mu.worktree_folder)"),
@@ -54,7 +52,6 @@ const TOP_KEYS: &[(&str, Kind, &str)] = &[
     ("timezone", Kind::Tz, "IANA time zone name, e.g. America/Chicago (env TZ overrides it)"),
     ("attention_labels", Kind::List(Item::Label), "open issues with any of these labels are listed under attention"),
     ("mu_repo", Kind::Repo, "<owner>/<repo> of MUTHUR's own source"),
-    ("merge_methods.<owner/repo>", Kind::Method, "merge method for a repo that is not a project: squash | merge | rebase"),
     ("mu.context_limit", Kind::Int(10_000, 100_000_000), "context tokens at which the MUTHUR session is renewed, at most 75% of its model's window"),
     ("mu.context_hard_limit", Kind::Int(10_000, 100_000_000), "hard cap, above the context_limit, at most 90% of the window"),
     ("mu.worktree_folder", Kind::Folder, "where in each project the worktrees of its workers are: a relative path, one folder per task (else .mu/worktrees). Worktrees that exist stay where they are and are still used. Some agent CLIs protect folders of their own: a worker could not write in a worktree there (mu config set --help)"),
@@ -131,10 +128,6 @@ pub(super) fn resolve(project: Option<&str>, key: &str) -> Result<Target, String
         };
         return Ok(Target { scope: Scope::Project(id.to_string()), key: k.into(), kind, shown: key.into() });
     }
-    if let Some(repo) = key.strip_prefix("merge_methods.") {
-        valid_repo(repo).map_err(|_| refuse(format!("'{repo}' in '{key}' must be a {} <owner>/<repo>", crate::adapters::default_host().name())))?;
-        return Ok(Target { scope: Scope::Section("merge_methods"), key: repo.into(), kind: Kind::Method, shown: key.into() });
-    }
     if let Some(k) = key.strip_prefix("mu.") {
         if let Some(&(_, kind, _)) = TOP_KEYS.iter().find(|t| t.0 == key) {
             return Ok(Target { scope: Scope::Section("mu"), key: k.into(), kind, shown: key.into() });
@@ -190,7 +183,6 @@ fn parse_one(kind: Kind, raw: &str, key: &str) -> Result<Value, String> {
             json!(ws)
         }
         Kind::Pr => json!(check_pr(s)?),
-        Kind::Method => METHODS.contains(&s).then(|| json!(s)).ok_or_else(|| bad("squash, merge or rebase"))?,
         Kind::Bool => match s {
             "true" => json!(true),
             "false" => json!(false),

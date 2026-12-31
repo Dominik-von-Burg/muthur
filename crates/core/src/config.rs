@@ -165,8 +165,11 @@ fn change(home: &Path, project: Option<&str>, key: &str, op: &str, raw: Option<&
 }
 
 /// Keys that are no settings themselves: at the top level, and in a project's entry. The block `mu` has none.
-const TOP_PARTS: &[&str] = &["mu", "projects", "merge_methods", "providers"];
+const TOP_PARTS: &[&str] = &["mu", "projects", "providers"];
 const PROJECT_PARTS: &[&str] = &["id", "providers"];
+/// Settings of earlier releases that a file may still hold, at the top level and in a project's entry: without effect, and
+/// not worth a warning. Who merges chooses the merge method.
+const RETIRED: (&str, &str) = ("merge_methods", "merge_method");
 
 /// `key`, when it is in the file although MUTHUR does not know it: such a key can only be removed. Never `id`.
 fn left_over(home: &Path, project: Option<&str>, key: &str) -> Result<Option<Target>, String> {
@@ -191,6 +194,9 @@ pub(crate) fn unknown_keys(cfg: &Value) -> Vec<(String, String)> {
     for (block, project, prefix, parts) in blocks {
         for k in block.as_object().into_iter().flat_map(|b| b.keys()).filter(|k| !parts.contains(&k.as_str())) {
             let key = format!("{prefix}{k}");
+            if key == if project.is_some() { RETIRED.1 } else { RETIRED.0 } {
+                continue;
+            }
             if resolve(project, &key).is_err() {
                 let (of, flag) = project.map_or_else(Default::default, |id| (format!(" of project {id}"), format!("--project {id} ")));
                 out.push((format!("projects.yaml has the unknown setting `{key}`{of}, which has no effect"), format!("mu config unset {flag}{key}; the settings there are: mu config get --help")));
@@ -348,7 +354,7 @@ mod tests {
         let old = load(&d).unwrap();
         let fixes = |cfg: &Value| unknown_keys(cfg).into_iter().map(|(_, fix)| fix.split(';').next().unwrap().to_string()).collect::<Vec<_>>();
         assert_eq!(fixes(&old), ["mu config unset --project a approvals"]);
-        let cfg = json!({"timezone": "UTC", "colour": 1, "mu": {"context_limit": 1, "speed": null}, "merge_methods": {"a/b": "merge"}, "providers": {"x": {}}, "projects": [{"id": "a", "beads_prefix": "a", "providers": {}}]});
+        let cfg = json!({"timezone": "UTC", "colour": 1, "mu": {"context_limit": 1, "speed": null}, "merge_methods": {"a/b": "merge"}, "providers": {"x": {}}, "projects": [{"id": "a", "beads_prefix": "a", "merge_method": "squash", "providers": {}}]});
         // also the settings of earlier versions about where a project's tasks are
         assert_eq!(fixes(&cfg), ["mu config unset colour", "mu config unset mu.speed", "mu config unset --project a beads_prefix"]);
         // a block in the wrong place has no effect either, and can be removed

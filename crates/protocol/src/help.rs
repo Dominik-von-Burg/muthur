@@ -36,7 +36,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("attach", "copy files into MUTHUR's attachments"),
     ("learn", "log the user's rules and corrections"),
     ("project", "add, import or remove a project"),
-    ("config", "read or change a setting: parallel workers, merge method, time zone, a project's name, context limits, ..."),
+    ("config", "read or change a setting: parallel workers, time zone, a project's name, context limits, ..."),
     ("provider", "the programs and services MUTHUR works with: switch one on or off, its settings"),
     ("usage", "token usage, only when the user asks about it"),
     ("doctor", "check the setup"),

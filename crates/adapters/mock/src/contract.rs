@@ -148,15 +148,13 @@ pub fn code_host(host: &dyn CodeHost, repo: &str, sha: &str) {
     assert_eq!(host.pr_in_url(&host.pr_url(repo, "7")), Some((repo.to_string(), "7".to_string())), "{who}");
     assert_eq!((host.pr_in_url("https://example.com/a/b/pull/7"), host.repo_of_remote("https://example.com/a/b.git")), (None, None), "{who}: only its own addresses");
 
-    // the recommended merge command pins the reviewed head without granting native permission
-    for method in ["squash", "merge", "rebase"] {
-        let order = MergeOrder { repo: repo.into(), number: "7".into(), method: method.into(), sha: sha.into() };
-        let line = words(&host.merge_command(&order));
-        assert_eq!(line[0], host.program(), "{who}");
-        assert_eq!(host.command(&line[1..]), HostCommand::Merge, "{who}");
-        assert!(line.iter().any(|w| w == sha), "{who}: the recommended command pins the head");
-        assert!(!host.coordinator_commands().iter().any(|prefix| host.command(&words(prefix)[1..]) == HostCommand::Merge), "{who}: merge permission is native");
-    }
+    // the pinned merge command names the reviewed head without granting native permission
+    let order = MergeOrder { repo: repo.into(), number: "7".into(), sha: sha.into() };
+    let line = words(&host.merge_at_head(&order));
+    assert_eq!(line[0], host.program(), "{who}");
+    assert_eq!(host.command(&line[1..]), HostCommand::Merge, "{who}");
+    assert!(line.iter().any(|w| w == sha), "{who}: it pins the head");
+    assert!(!host.coordinator_commands().iter().any(|prefix| host.command(&words(prefix)[1..]) == HostCommand::Merge), "{who}: merge permission is native");
     assert_eq!(host.command(&words("frobnicate --all")), HostCommand::Other, "{who}");
     assert_eq!(host.command(&[]), HostCommand::Other, "{who}");
     assert!(host.coordinator_commands().iter().all(|c| c.starts_with(&format!("{} ", host.program()))), "{who}: never a blanket permission");

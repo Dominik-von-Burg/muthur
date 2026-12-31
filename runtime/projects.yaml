@@ -7,8 +7,6 @@
 #   workspace     project root; its tasks are kept there. Where its tasks are is no setting: MUTHUR finds a task database in this
 #                 folder and the issues of its repository (by pr, else the origin), and shows all of them
 #   pr            how changes land: "github <owner/repo> <default-branch>", or "none"
-#   merge_method  squash | merge | rebase: how an approved PR of this project is merged (omit if not decided; MUTHUR
-#                 then uses the top-level merge_methods entry for the repo, else refuses to record an approval)
 #   attention_labels  optional; overrides the top-level attention_labels for this project
 #   worktree      start workers in a MUTHUR-made git worktree (branch mu/<task-id>)
 #   worktree_folder  optional: the folder inside the project for its worktrees; else mu.worktree_folder, else .mu/worktrees
@@ -29,11 +27,6 @@ attention_labels: []
 # GitHub repo of MUTHUR's own source: mu briefing lists its open PRs, and MUTHUR files workflow issues there.
 # Unset: the repo the release was built from.
 # mu_repo: owner/repo
-
-# Merge method per GitHub repo that is not a project here: how an approved PR of that repo is merged. Without one,
-# an approval of its PR is refused.
-# merge_methods:
-#   owner/repo: merge
 
 # Reminders live in state/reminders.yaml (local); use `mu remind add|done`.
 
@@ -68,7 +61,6 @@ attention_labels: []
 #     name: Example project
 #     workspace: C:/path/to/example
 #     pr: github owner/example main
-#     merge_method: squash
 #     worktree: true
 #     max_parallel: 2
 projects: []
