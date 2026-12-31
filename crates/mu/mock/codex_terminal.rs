@@ -296,7 +296,7 @@ fn call(d: &Path, flags: &Flags, id: &str, tool: &str, input: Value, what: &str,
         _ => return add(d, id, "asked", what),
     }
     let words = mu_core::shell::calls(what);
-    if let Some(call) = words.first().filter(|c| tool == "Bash" && c.program.starts_with("skills/mu/")) {
+    if let Some(call) = words.first().filter(|c| tool == "Bash" && c.program == mu_core::cmd::platform::MU_TYPED) {
         let exe = flags.hook("Stop").unwrap().0.split('"').nth(1).unwrap().to_string();
         let o = Command::new(exe).args(call.args.iter().map(|a| &a.text)).env("CODEX_THREAD_ID", id).stdin(Stdio::null()).output().unwrap();
         add(d, id, "said", &format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)));

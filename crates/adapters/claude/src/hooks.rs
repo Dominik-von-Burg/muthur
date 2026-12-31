@@ -205,7 +205,7 @@ fn settings_json(spec: &HookSpec, mu: bool) -> Value {
         allow.extend([format!("Bash({exe}:*)"), format!("Bash(\"{exe}\":*)")]);
         v["statusLine"] = json!({"type": "command", "command": format!("\"{exe}\" statusline")});
         // Coordination commands are pre-approved, but merges retain native permissions.
-        allow.extend(["", "./"].map(|here| format!("Bash({here}skills/mu/{}:*)", mu_core::cmd::platform::MU)));
+        allow.push(format!("Bash({}:*)", mu_core::cmd::platform::MU_TYPED));
         allow.extend(spec.coordinator_commands.iter().map(|c| format!("Bash({c}:*)")));
     }
     v["permissions"] = json!({"allow": allow});

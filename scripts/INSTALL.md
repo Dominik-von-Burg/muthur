@@ -26,7 +26,7 @@ Applications launched from the menu use the login environment, not necessarily t
 1. Accept the coordinator's folder trust prompt (or review and trust its hooks on Codex).
 2. Tell MUTHUR where your project folders are. For Claude Code and Copilot, start the selected CLI once in each project and accept its trust prompt.
 3. Choose your agent provider and optional request channels under **Integrations**.
-4. Ask MUTHUR to run its doctor, or use `skills/mu/mu.exe doctor` (Linux: `skills/mu/mu doctor`) from the installed `workspace` while the app is open.
+4. Ask MUTHUR to run its doctor, or use `./mu.exe doctor` on Windows or `./mu doctor` on Linux from the installed `workspace` while the app is open.
 
 MUTHUR discovers Beads and GitHub Issues automatically; it creates tasks in Beads and leaves other people's assigned tasks alone. Make sure `git config user.name` (or `BEADS_ACTOR`) matches your Beads identity. If a project lacks Beads, MUTHUR can set it up. Task worktrees use `.mu/worktrees` by default.
 

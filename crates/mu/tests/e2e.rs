@@ -1446,7 +1446,7 @@ fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt
         assert_eq!(o.code, 0, "{}", o.stderr);
         serde_json::from_str::<Value>(&o.stdout).map_or(String::new(), |v| v["verdict"].as_str().unwrap().to_string())
     };
-    let status = format!("skills/mu/{} status", mu_core::cmd::platform::MU);
+    let status = format!("./{} status", mu_core::cmd::platform::MU);
     let other = std::env::temp_dir();
     for (line, cwd, before, prompt) in [
         (status.as_str(), &e.home, "yes", "yes"),
@@ -1758,7 +1758,7 @@ fn any_agent_cli_can_run_the_mu_session_as_it_declares() {
         serde_json::from_str::<Value>(&o.stdout).unwrap_or_default()["verdict"].clone()
     };
     e.pipe(&["hook", "session-start", "--agent", "mock", "--mu"], &json!({"run": id}).to_string());
-    let mu = program("skills/mu/mu");
+    let mu = program("./mu");
     // the same rules in both shells, and the guard's yes is the permission
     for (line, want) in [
         (format!("{mu} status"), json!("yes")),
@@ -2947,13 +2947,12 @@ fn project_remove_and_new_projects_default_to_ten_workers() {
     assert_eq!(e.mu(&["project", "remove"]).code, 2);
 }
 
-/// A fresh coordinator has only the slim skill file and mu.exe: following what each call prints must lead it through the
-/// session start, the check-in, the shutdown and filing a workflow issue.
+/// A fresh coordinator can discover each routine from AGENTS.md and CLI help.
 #[test]
-fn the_slim_skill_and_mu_exe_explain_every_routine() {
-    let skill = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/skills/mu/SKILL.md")).unwrap();
-    assert!(skill.len() < 700, "the skill only points to mu.exe: {} bytes", skill.len());
-    assert!(skill.contains("`skills/mu/mu.exe`") && skill.contains("--help"), "{skill}");
+fn the_workspace_and_mu_explain_every_routine() {
+    let rules = include_str!("../../../runtime/AGENTS.md");
+    assert!(rules.lines().count() <= 30);
+    assert!(rules.contains("`./mu.exe`") && rules.contains("--help"));
 
     let e = Env::new("help");
     let has = |text: &str, all: &[&str]| all.iter().for_each(|w| assert!(text.contains(w), "'{w}' missing in:\n{text}"));
@@ -5196,10 +5195,9 @@ fn a_git_that_fails_loses_no_queued_issue() {
 fn an_install_writes_projects_yaml_once_and_an_update_keeps_it() {
     let e = Env::new("install");
     let ws = e.root.join("install").join("workspace");
-    let skill = ws.join("skills").join("mu");
-    let exe = skill.join(program("mu"));
+    let exe = ws.join(program("mu"));
     let unzip = || {
-        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
         put(MU, &exe);
         std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
     };
@@ -5282,13 +5280,12 @@ fn install_app<'a>(e: &'a Env, root: &str) -> impl Fn() -> Host + 'a {
 fn a_new_install_starts_silently_with_the_empty_projects_yaml() {
     let e = Env::new("fresh-install");
     let ws = e.root.join("fresh").join("workspace");
-    let skill = ws.join("skills").join("mu");
-    std::fs::create_dir_all(&skill).unwrap();
-    put(MU, &skill.join(program("mu")));
+    std::fs::create_dir_all(&ws).unwrap();
+    put(MU, &ws.join(program("mu")));
     std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
     let _app = install_app(&e, "fresh")();
     for args in [&["startup"][..], &["doctor"]] {
-        let o = e.cmd(skill.join(program("mu")).to_str().unwrap()).env_remove("MU_HOME").current_dir(&e.root).args(args).output().unwrap();
+        let o = e.cmd(ws.join(program("mu")).to_str().unwrap()).env_remove("MU_HOME").current_dir(&e.root).args(args).output().unwrap();
         let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
         assert!(!out.contains("missing") && !out.contains("config restore"), "{args:?}: {out}");
         assert!(ws.join("projects.yaml").is_file());
@@ -5897,7 +5894,7 @@ fn copilot_runs_the_mu_session() {
     let e = mu_on_copilot("copilot-mu");
     let id = e.new_task("On Copilot");
     let window = Proc::window();
-    let mu = program("skills/mu/mu");
+    let mu = program("./mu");
     let (first, mut term) = run_mu_until(&e, &start_mu(&e, &window, None), "idle", &[]);
     assert_eq!(e.reg(&first)["agent"], "copilot");
     let own = || copilot_terminal(&e, &first);
@@ -6321,7 +6318,7 @@ fn codex_runs_the_mu_session() {
     e.ok(&["config", "set", "providers.codex.coordinator_model", "gpt-6.2-sol"]);
     let id = e.new_task("On Codex");
     let window = Proc::window();
-    let mu = program("skills/mu/mu");
+    let mu = program("./mu");
     trust_codex_hooks(&e, &window);
     let (first, mut term) = run_mu_until(&e, &start_mu(&e, &window, None), "idle", &[]);
     assert_eq!(e.reg(&first)["agent"], "codex");

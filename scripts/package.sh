@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build MUTHUR on Linux and package it as crates/target/package/muthur-<commit>-linux-x86_64.tar.gz (the counterpart of package.ps1).
 #
-# The archive holds only what MUTHUR needs to run: mu-app, workspace/AGENTS.md, workspace/skills/ (with mu next to its SKILL.md),
+# The archive holds only what MUTHUR needs to run: mu-app, workspace/AGENTS.md, workspace/skills/, workspace/mu,
 # muthur.desktop.in and muthur.png for a menu entry, VERSION.txt and THIRD-PARTY-NOTICES.txt. No projects.yaml and no state/, so it
 # can be unpacked over an install. This script writes only under crates/target.
 #
@@ -35,7 +35,7 @@ mkdir -p "$stage/workspace"
 install -m 755 "$release/mu-app" "$stage/mu-app"
 install -m 644 "$repo/runtime/AGENTS.md" "$stage/workspace/AGENTS.md"
 cp -R "$repo/runtime/skills" "$stage/workspace/skills"
-install -m 755 "$release/mu" "$stage/workspace/skills/mu/mu"
+install -m 755 "$release/mu" "$stage/workspace/mu"
 # what the coordinator reads calls the program as it is called on Windows
 find "$stage/workspace" -name '*.md' -exec sed -i 's/mu\.exe/mu/g' {} +
 install -m 644 "$repo/assets/icon.png" "$stage/muthur.png"

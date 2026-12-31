@@ -370,7 +370,7 @@ impl Server {
         }
         // MUTHUR's session: `mu` runs, from the folder of its hooks
         let words = mu_core::shell::calls(line);
-        if let Some(call) = words.first().filter(|c| self.terminal && c.program.starts_with("skills/mu/")) {
+        if let Some(call) = words.first().filter(|c| self.terminal && c.program == mu_core::cmd::platform::MU_TYPED) {
             let hook = self.running.lock().unwrap()[id].hooks["agentStop"][0]["command"].as_str().unwrap().to_string();
             let exe = hook.split('"').nth(1).unwrap().to_string();
             let o = Command::new(exe).args(call.args.iter().map(|a| &a.text)).stdin(Stdio::null()).output().unwrap();

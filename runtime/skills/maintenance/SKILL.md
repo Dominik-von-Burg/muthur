@@ -5,7 +5,7 @@ description: Use for the weekly maintenance pass (scheduled Fridays, or when the
 
 # Weekly maintenance
 
-Input is `state/learnings.jsonl`, written only with `mu learn add` (`mu learn --help`), and what the user answered since the last pass. Output is rule proposals, never merged changes. `mu` means `skills/mu/mu.exe` in the MUTHUR workspace; it finds its home from its exe location.
+Input is `state/learnings.jsonl`, written only with `mu learn add` (`mu learn --help`), and what the user answered since the last pass. Output is rule proposals, never merged changes. Run `./mu.exe` from the MUTHUR workspace.
 
 ## 1. Review
 

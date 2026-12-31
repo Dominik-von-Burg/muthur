@@ -67,8 +67,8 @@ mod tests {
     #[test]
     fn plain_words_are_read_as_the_program_gets_them() {
         for (line, words) in [
-            ("skills/mu/mu.exe status", vec!["skills/mu/mu.exe", "status"]),
-            ("skills\\mu\\mu.exe agent  list --json \n", vec!["skills/mu/mu.exe", "agent", "list", "--json"]),
+            ("./mu.exe status", vec!["./mu.exe", "status"]),
+            (".\\mu.exe agent  list --json \n", vec!["./mu.exe", "agent", "list", "--json"]),
             ("gh pr view 3 -R acme/my.app --json=title", vec!["gh", "pr", "view", "3", "-R", "acme/my.app", "--json=title"]),
             ("git -C C:\\w\\p log -n5", vec!["git", "-C", "C:\\w\\p", "log", "-n5"]),
             ("mu respond r1 --text 'Ja, für $5 – & mehr; \\n `x` (so)' -x \"a b\"", vec!["mu", "respond", "r1", "--text", "Ja, für $5 – & mehr; \\n `x` (so)", "-x", "a b"]),

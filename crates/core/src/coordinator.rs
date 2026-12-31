@@ -9,7 +9,7 @@
 //! and does not list it as running. Everything else is unknown, and then no MUTHUR is started or marked ended.
 use crate::adapters::{self, default_agent};
 use crate::agent_cli::{AgentCli, CoordinatorSpec, Live, SessionRef, COORDINATOR_EFFORT, COORDINATOR_MODEL};
-use crate::cmd::platform::{MU, MU_TYPED};
+use crate::cmd::platform::MU_TYPED;
 use crate::ledger::{mu_state, now, set_mu_state};
 use crate::process::{kill_tree, Liveness, Process};
 use crate::provider::{self, Values};
@@ -107,7 +107,7 @@ pub fn start(home: &Path, host: u32, renew: Option<&str>) -> Result<Launch, Stri
     } else {
         START_PROMPT
     }
-    .replace("{mu}", &format!("skills/mu/{MU}"));
+    .replace("{mu}", MU_TYPED);
     let prompt = prompt.as_str();
     // a stored value that cannot be used never keeps MUTHUR from starting
     let (values, warning) = match cfg {

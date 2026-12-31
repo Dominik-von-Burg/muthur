@@ -46,7 +46,7 @@ if [[ -n "$selected_output" ]]; then
     export MU_APP_CLICKS='1280,128@20;move:1050,550@21'
 fi
 export LIBGL_ALWAYS_SOFTWARE=1
-mu="$MU_HOME/skills/mu/mu"
+mu="$MU_HOME/mu"
 cat > "$MU_HOME/projects.yaml" <<YAML
 timezone: UTC
 mu_repo: demo/muthur
