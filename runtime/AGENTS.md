@@ -12,7 +12,7 @@ Ask for documents or evidence when you need them. Check whether the result meets
 
 ## Keep a record
 
-Run `./mu.exe` to see the commands. Use `./mu.exe <command> --help` for details.
+Run `mu` to see the commands. Use `mu <command> --help` for details.
 Use it to record tasks, decisions, approvals and questions.
 
 Respect native permissions and project approval rules. Never bypass safeguards or edit MUTHUR's state by hand.

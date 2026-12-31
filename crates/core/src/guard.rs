@@ -197,7 +197,7 @@ fn no_powershell() -> String {
 
 fn no_any_shell() -> String {
     let text = format!(
-        "This program does not say which shell runs a command, so MUTHUR runs one plain command in each call that means the same in every shell: ./mu.exe, {}, {}, or git that only reads, in MUTHUR's own folder. A word with other characters than letters, digits and -_./:=+ goes in double quotes as a whole (\"a text\"), without a line break, a quote, a backslash or & | < > ^ % ! $ ` in it. No ;, &&, pipes, variables, brackets or redirects. Write a text without these characters; project work goes to a worker.",
+        "This program does not say which shell runs a command, so MUTHUR runs one plain command in each call that means the same in every shell: mu, {}, {}, or git that only reads, in MUTHUR's own folder. A word with other characters than letters, digits and -_./:=+ goes in double quotes as a whole (\"a text\"), without a line break, a quote, a backslash or & | < > ^ % ! $ ` in it. No ;, &&, pipes, variables, brackets or redirects. Write a text without these characters; project work goes to a worker.",
         host_programs(),
         task_programs()
     );
@@ -329,9 +329,6 @@ fn any_shell(cmd: &str, cwd: &str, home: &Path) -> Option<Vec<String>> {
     let hidden = std::fs::read_dir(home).ok()?.any(|entry| {
         entry.map_or(true, |f| {
             let name = f.file_name();
-            if program == crate::cmd::platform::MU_TYPED && name == crate::cmd::platform::MU {
-                return !f.file_type().is_ok_and(|k| k.is_file());
-            }
             stem(&name.to_string_lossy()) == stem(first) && !f.file_type().is_ok_and(|k| k.is_dir())
         })
     });
@@ -340,13 +337,30 @@ fn any_shell(cmd: &str, cwd: &str, home: &Path) -> Option<Vec<String>> {
     }
     let plain = |w: &str| w.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     // Bash would take `a=b/mu.exe` for a variable
-    let known = if program.contains('/') { !program.contains('=') && own_program(program, home) } else { plain(program) };
+    let known = if program.contains('/') { !program.contains('=') && own_program(program, &home.join("bin")) } else { plain(program) };
     known.then_some(t)
 }
 
 /// Is `program`, with forward slashes, MUTHUR's own in its folder `mu_dir`? No other file of that name, wherever it is.
 fn own_program(program: &str, mu_dir: &Path) -> bool {
-    program == crate::cmd::platform::MU_TYPED || program == paths::slashes(&mu_dir.join(crate::cmd::platform::MU).to_string_lossy())
+    let exe = mu_dir.join(crate::cmd::platform::MU);
+    if program != crate::cmd::platform::MU_TYPED {
+        return program == paths::slashes(&exe.to_string_lossy());
+    }
+    // Never grant a bare command the packaged CLI's permissions if PATH has changed.
+    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).next()).as_deref() == Some(mu_dir)
+        && exe.symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
+/// Native settings can also allow mu, so refuse a mismatched PATH before returning to the provider.
+pub fn wrong_mu_path(call: &ToolCall, bin: &Path) -> bool {
+    let bare = match call {
+        ToolCall::Shell(Some(cmd)) => crate::shell::calls(cmd).iter().any(|c| c.program == crate::cmd::platform::MU_TYPED),
+        ToolCall::PowerShell(Some(cmd)) | ToolCall::AnyShell { command: Some(cmd), .. } =>
+            powershell::command(cmd).is_some_and(|t| t[0] == crate::cmd::platform::MU_TYPED),
+        _ => false,
+    };
+    bare && !own_program(crate::cmd::platform::MU_TYPED, bin)
 }
 
 /// May a call that passed the guard run without asking the user? Only one plain command: MUTHUR's own program in its folder
@@ -655,8 +669,6 @@ mod tests {
             format!("{mu} status"),
             format!("{mu} agent list --json"),
             format!("{mu} respond r1 --text \"Yes, do (it): 100; #3 @x {{a}} [b] * ? ~\""),
-            // like in the other shells; it asks the user
-            "mu status".into(),
             "gh pr view 3 -R x/y".into(),
             "bd -C C:/work/demo_app list --json".into(),
             "git -C C:/work/demo_app diff".into(),
@@ -728,13 +740,14 @@ mod tests {
             assert_eq!(said(&format!("{program} status")), Some(no_any_shell()), "{f}");
             std::fs::remove_file(home.join(f)).unwrap();
         }
-        std::fs::write(home.join(crate::cmd::platform::MU), "").unwrap();
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::write(home.join("bin").join(crate::cmd::platform::MU), "").unwrap();
         assert_eq!(said(&format!("{mu} status")), None);
         std::fs::write(home.join("mu.bat"), "").unwrap();
         assert_eq!(said(&format!("{mu} status")), Some(no_any_shell()));
         std::fs::remove_file(home.join("mu.bat")).unwrap();
-        let dir = home.clone();
-        assert!(unasked(&run(&format!("{mu} status"), &home), &dir, &[]) && unasked(&run("bd list", &home), &dir, &["bd"]) && !unasked(&run("gh pr view 3", &home), &dir, &["bd"]));
+        let dir = home.join("bin");
+        assert!(!unasked(&run(&format!("{mu} status"), &home), &dir, &[]) && unasked(&run("bd list", &home), &dir, &["bd"]) && !unasked(&run("gh pr view 3", &home), &dir, &["bd"]));
         // A merge belongs to the worker, even when the command names a reviewed head.
         let merge = format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {}", "a".repeat(40));
         assert!(said(&merge).unwrap().contains("Delegate the merge"));
@@ -796,15 +809,16 @@ mod tests {
 
     #[test]
     fn what_the_guard_lets_run_unasked() {
-        let dir = ctx(1000).home;
+        let dir = ctx(1000).home.join("bin");
+        assert!(super::wrong_mu_path(&ToolCall::Shell(Some("mu status".into())), &dir));
         let may = |call: &ToolCall| unasked(call, &dir, &["gh pr view", "bd"]);
         let both = |cmd: &str| [ToolCall::PowerShell(Some(cmd.into())), ToolCall::Shell(Some(cmd.into()))].map(|x| may(&x));
-        let exe = local("C:/mu/home/mu.exe status");
-        for cmd in ["./mu.exe status", "./mu.exe respond r1 --text 'a b'", exe.as_str(), "gh pr view 3", "bd list"] {
+        let exe = local("C:/mu/home/bin/mu.exe status");
+        for cmd in [exe.as_str(), "gh pr view 3", "bd list"] {
             assert_eq!(both(&crate::cmd::platform::named(cmd)), [true; 2], "{cmd}");
         }
         for cmd in [".\\mu.exe status", ".\\mu.exe agent list"] {
-            assert_eq!(both(&crate::cmd::platform::named(cmd)), [true, false], "a backslash means the same in PowerShell only: {cmd}");
+            assert_eq!(both(&crate::cmd::platform::named(cmd)), [false, false], "a workspace file cannot stand in for the packaged CLI: {cmd}");
         }
         for cmd in [
             "mu status",

@@ -56,11 +56,11 @@ pub fn find_home() -> PathBuf {
     home
 }
 
-/// mu.exe for hooks and the statusline: the one next to the running exe, else `<home>/mu.exe`.
+/// mu.exe for hooks and the statusline: the one next to the running exe, else `<home>/bin/mu.exe`.
 pub fn mu_exe(home: &Path) -> Option<PathBuf> {
     let name = crate::cmd::platform::MU;
     let beside = std::env::current_exe().ok().map(|e| e.with_file_name(name));
-    beside.into_iter().chain(std::iter::once(home.join(name))).find(|p| p.is_file())
+    beside.into_iter().chain(std::iter::once(home.join("bin").join(name))).find(|p| p.is_file())
 }
 
 /// `<mu.exe> <words>`, as a session types it from any folder.

@@ -4,8 +4,10 @@ use std::borrow::Cow;
 
 /// The file name of the `mu` command.
 pub const MU: &str = if cfg!(windows) { "mu.exe" } else { "mu" };
-/// `mu` as it is typed in the workspace folder.
-pub const MU_TYPED: &str = if cfg!(windows) { "./mu.exe" } else { "./mu" };
+/// The coordinator gets the workspace bin directory on PATH.
+pub const MU_TYPED: &str = "mu";
+/// Outside the coordinator, use the path relative to the workspace.
+pub const MU_LOCAL: &str = if cfg!(windows) { "./bin/mu.exe" } else { "./bin/mu" };
 
 /// A path as the file system compares it: Windows takes upper and lower case for the same.
 pub fn fold_case(path: &str) -> String {

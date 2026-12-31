@@ -5,7 +5,7 @@ Build MUTHUR and package it as muthur-<commit>.zip.
 
 .DESCRIPTION
 The package holds only what MUTHUR needs to run: mu-app.exe, workspace\AGENTS.md,
-workspace\skills\, workspace\mu.exe, VERSION.txt and THIRD-PARTY-NOTICES.txt.
+workspace\skills\, workspace\bin\mu.exe, VERSION.txt and THIRD-PARTY-NOTICES.txt.
 It contains no projects.yaml or state\; installation is by extracting the zip.
 This script writes only under crates\target. CI uses -NoBuild after building and testing.
 
@@ -45,11 +45,11 @@ $pkgRoot = Join-Path $repo 'crates\target\package'
 $stage = Join-Path $pkgRoot "muthur-$head"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 $sws = Join-Path $stage 'workspace'
-New-Item -ItemType Directory -Force -Path $sws | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $sws 'bin') | Out-Null
 Copy-Item (Join-Path $release 'mu-app.exe') (Join-Path $stage 'mu-app.exe')
 Copy-Item (Join-Path $runtime 'AGENTS.md') (Join-Path $sws 'AGENTS.md')
 Copy-Item -Recurse (Join-Path $runtime 'skills') (Join-Path $sws 'skills')
-Copy-Item (Join-Path $release 'mu.exe') (Join-Path $sws 'mu.exe')
+Copy-Item (Join-Path $release 'mu.exe') (Join-Path $sws 'bin\mu.exe')
 Set-Content -Path (Join-Path $stage 'VERSION.txt') -Value "MUTHUR $head built $(Get-Date -Format s)" -Encoding utf8NoBOM
 & (Join-Path $PSScriptRoot 'notices.ps1') -Path (Join-Path $stage 'THIRD-PARTY-NOTICES.txt')
 

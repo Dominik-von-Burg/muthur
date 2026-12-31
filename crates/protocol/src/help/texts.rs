@@ -329,7 +329,7 @@ example: mu agent tell web-dashboard web-12 \"The endpoint is /v2/items\"",
         "read-only. Checks: each agent CLI (version, session list), one MUTHUR (at most one live session named muthur), the program of each task system and code host and git found, projects.yaml not lost, state folder writable, and that the agent CLI
 trusts every project workspace, and that GitHub still calls every
 project's pr repo by that name (a renamed or redirected repo fails, with the mu config command that fixes it).
-MUTHUR home: env MU_HOME, else <exe folder>/workspace or the exe folder itself when it has
+MUTHUR home: env MU_HOME, else the workspace above bin for the CLI, or <exe folder>/workspace for the app when it has
 projects.yaml or AGENTS.md (a new install then gets an empty projects.yaml), else the current folder. Programs are run directly (no shell) from absolute PATH
 folders; env MU_<PROGRAM> (absolute path of an executable, e.g. MU_GIT) overrides one.
 output: {ok, checks: [{name, ok, detail, fix}]}; exit 1 when a check failed.

@@ -4,8 +4,13 @@ use std::path::{Path, PathBuf};
 /// Name of the MUTHUR workspace folder inside a deploy folder (`<deploy>/mu-app.exe`, `<deploy>/workspace/`).
 pub const WORKSPACE_DIR: &str = "workspace";
 
-/// The app sits above the workspace. The CLI sits inside it.
+/// The app sits above the workspace. The CLI sits in its bin directory.
 pub fn home_candidates(dir: &Path) -> Vec<PathBuf> {
+    if dir.file_name().is_some_and(|name| name == "bin") {
+        if let Some(home) = dir.parent().filter(|p| p.file_name().is_some_and(|n| n == WORKSPACE_DIR)) {
+            return vec![home.to_path_buf()];
+        }
+    }
     vec![dir.join(WORKSPACE_DIR), dir.to_path_buf()]
 }
 
@@ -43,7 +48,7 @@ mod tests {
         let other = Path::new("C:/deploy/mu");
         assert_eq!(home_candidates(other), [other.join("workspace"), other.to_path_buf()]);
         let bin = Path::new("C:/deploy/workspace/bin");
-        assert_eq!(home_candidates(bin), [bin.join("workspace"), bin.to_path_buf()]);
+        assert_eq!(home_candidates(bin), [Path::new("C:/deploy/workspace").to_path_buf()]);
     }
 
     #[test]
@@ -54,6 +59,7 @@ mod tests {
         std::fs::write(ws.join("projects.yaml"), "projects: []\n").unwrap();
         let first = |dir: &Path| home_candidates(dir).into_iter().find(|d| d.join("projects.yaml").is_file());
         assert_eq!(first(&t), Some(ws.clone()));
+        assert_eq!(first(&ws.join("bin")), Some(ws.clone()));
         assert_eq!(first(&ws), Some(ws.clone()));
         assert_eq!(first(&t.join("elsewhere")), None);
         std::fs::remove_dir_all(&t).ok();

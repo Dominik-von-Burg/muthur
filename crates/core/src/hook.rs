@@ -63,7 +63,7 @@ pub fn statusline_text(tokens: u64, limit: u64) -> String {
 /// state/settings/<agent>.
 pub fn write_settings(home: &Path, agent: &dyn AgentCli) -> Result<Settings, String> {
     let exe =
-        status::mu_exe(home).ok_or_else(|| format!("{} is missing in {}: install the MUTHUR release again", crate::cmd::platform::MU, home.display()))?.display().to_string();
+        status::mu_exe(home).ok_or_else(|| format!("{} is missing in {}: install the MUTHUR release again", crate::cmd::platform::MU, home.join("bin").display()))?.display().to_string();
     let exe = crate::paths::slashes(&exe);
     let mut dir = state_dir(home).join("settings");
     let mut hook_args = String::new();
@@ -261,7 +261,11 @@ fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, c
     if let Some(r) = reason {
         return Ok(Some(Answer::Deny(r)));
     }
-    let permitted = guard::unasked(call, home, &coordinator_commands()) || guard::writes_handoff(call, home);
+    let bin = home.join("bin");
+    if guard::wrong_mu_path(call, &bin) {
+        return Ok(Some(Answer::Deny("MUTHUR cannot verify mu on PATH. Restart the coordinator.".into())));
+    }
+    let permitted = guard::unasked(call, &bin, &coordinator_commands()) || guard::writes_handoff(call, home);
     Ok(permitted.then(|| Answer::Allow("MUTHUR's guard allows this".into())))
 }
 
@@ -686,7 +690,7 @@ mod tests {
     #[test]
     fn the_guards_yes_permits_nothing_new() {
         let Some(h) = temp_home("permits") else { return };
-        let dir = h.clone();
+        let dir = h.join("bin");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(crate::cmd::platform::MU), "").unwrap();
         let cli = adapters::default_agent();
