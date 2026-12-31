@@ -36,7 +36,8 @@ pub struct Issues<C>(pub C);
 
 pub const ISSUES: Issues<Program> = Issues(Program);
 
-const FIELDS: &str = "number,title,body,state,stateReason,url,labels,assignees,createdAt,updatedAt,closedAt";
+/// No `stateReason`: gh before 2.50 does not know it and refuses the whole call (`view` asks for it another way).
+const FIELDS: &str = "number,title,body,state,url,labels,assignees,createdAt,updatedAt,closedAt";
 /// The newest open issues of a repo that are read.
 const LIMIT: usize = 500;
 /// The list is read again after this many seconds: the app asks every few seconds, GitHub allows 5000 requests an hour.
@@ -161,7 +162,7 @@ impl Entry {
             (true, false) => {
                 self.status = "closed".into();
                 self.closed_at = Some(s("closedAt")).filter(|c| !c.is_empty()).or_else(|| Some(now()));
-                self.close_reason = Some(if v["stateReason"] == "NOT_PLANNED" { "Skipped: closed on GitHub as not planned." } else { "Closed on GitHub." }.into());
+                self.close_reason = Some(if v["state_reason"] == "not_planned" { "Skipped: closed on GitHub as not planned." } else { "Closed on GitHub." }.into());
             }
             (false, true) => self.reopen(),
             _ => {}
@@ -258,7 +259,14 @@ impl<C: Cli> Issues<C> {
     /// None: GitHub says there is no such issue.
     fn view(&self, repo: &str, n: u64) -> Result<Option<Value>, String> {
         match self.json(&["issue", "view", &n.to_string(), "-R", repo, "--json", FIELDS]) {
-            Ok(v) => Ok(Some(v).filter(is_issue)),
+            Ok(mut v) if is_issue(&v) => {
+                if v["state"] == "CLOSED" {
+                    // null: GitHub does not say why
+                    v["state_reason"] = self.json(&["api", &format!("repos/{repo}/issues/{n}")])?["state_reason"].take();
+                }
+                Ok(Some(v))
+            }
+            Ok(_) => Ok(None),
             Err(e) if e.contains("Could not resolve to an") => Ok(None),
             Err(e) => Err(e),
         }
@@ -639,6 +647,15 @@ mod tests {
             if self.down.get() {
                 return Err("gh failed: API rate limit exceeded".into());
             }
+            // gh before 2.50; of its message `run_raw` keeps the last line, the last field it knows
+            if args.iter().any(|a| a.contains("stateReason")) {
+                return Err("gh failed: url".into());
+            }
+            if let Some(n) = args[1].strip_prefix("repos/o/r/issues/") {
+                let issues = self.issues.borrow();
+                let v = issues.iter().find(|v| v["number"].to_string() == n).unwrap();
+                return if v["api_down"] == true { Err("gh failed: HTTP 502".into()) } else { Ok(json!({"state_reason": v["reason"]}).to_string()) };
+            }
             let set = |state: &str| {
                 self.issues.borrow_mut().iter_mut().filter(|v| v["number"].to_string() == args[2]).for_each(|v| v["state"] = json!(state));
                 Ok(String::new())
@@ -792,6 +809,32 @@ mod tests {
         s.write("o/r", "o.r-7", &Write::Close("Removed from the queue by the user.".into())).unwrap();
         assert!(s.0.calls.borrow().iter().any(|c| c.ends_with("--reason not planned")));
         assert!(s.list("o/r").unwrap()[0].closed());
+        std::fs::remove_dir_all(&s.0.dir).ok();
+    }
+
+    #[test]
+    fn a_closed_issue_says_why_only_if_github_does() {
+        let s = sys("reason", vec![issue(7, "a"), issue(8, "b"), issue(9, "c"), issue(10, "d")]);
+        for n in 7..10 {
+            s.write("o/r", &format!("o.r-{n}"), &Write::Comment("x".into())).unwrap();
+        }
+        assert!(!s.0.calls.borrow().iter().any(|c| c.starts_with("api repos/")), "an open issue has no reason to ask for");
+        for (i, reason) in [json!("not_planned"), json!("completed"), Value::Null].into_iter().enumerate() {
+            let v = &mut s.0.issues.borrow_mut()[i];
+            (v["state"], v["reason"]) = (json!("CLOSED"), reason);
+        }
+        // a failure is said, not taken for an unknown reason
+        s.0.issues.borrow_mut()[0]["api_down"] = json!(true);
+        forget_cache(&s);
+        assert!(s.list("o/r").unwrap_err().contains("HTTP 502"));
+        s.0.issues.borrow_mut()[0]["api_down"] = json!(false);
+        forget_cache(&s);
+        let why: Vec<_> = s.list("o/r").unwrap().into_iter().map(|t| (t.id, t.close_reason)).collect();
+        let is = |id: &str, r: Option<&str>| assert!(why.contains(&(id.into(), r.map(String::from))), "{id}: {why:?}");
+        is("o.r-7", Some("Skipped: closed on GitHub as not planned."));
+        is("o.r-8", Some("Closed on GitHub."));
+        is("o.r-9", Some("Closed on GitHub."));
+        is("o.r-10", None);
         std::fs::remove_dir_all(&s.0.dir).ok();
     }
 

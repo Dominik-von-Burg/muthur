@@ -4726,7 +4726,7 @@ fn view(e: &Env) -> mu_core::snapshot::Snapshot {
 
 /// What MUTHUR itself wrote to GitHub: the verbs, without the reads.
 fn gh_writes(e: &Env) -> Vec<String> {
-    e.mu_gh_calls().into_iter().filter(|c| !["view", "list", "user"].contains(&c[1].as_str())).map(|c| c[..3].join(" ")).collect()
+    e.mu_gh_calls().into_iter().filter(|c| c[0] != "api" && !["view", "list"].contains(&c[1].as_str())).map(|c| c[..3].join(" ")).collect()
 }
 
 #[test]
