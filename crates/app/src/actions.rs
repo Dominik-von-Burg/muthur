@@ -116,11 +116,6 @@ impl App {
         });
     }
 
-    /// Read the requests that are over, off the UI thread.
-    pub(crate) fn load_history(&self) {
-        self.spawn(|| Msg::History(client::read(client::History)));
-    }
-
     /// Load a PR's review on a background thread (no-op while loading or loaded).
     pub(crate) fn load_review(&mut self, spec: &str) {
         if self.reviews.contains_key(spec) {

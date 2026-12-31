@@ -127,6 +127,10 @@ pub fn build(data: &Value, actions: &[crate::ledger::Request], _cfg: &Value) -> 
                 inbox.observed.closed_tasks.push((project.clone(), id.into(), at.into()));
             }
         }
+        // a recurring task between two runs is in `duties` only
+        for id in ["mu_tasks", "duties"].iter().flat_map(|k| p[*k].as_array().into_iter().flatten()).filter_map(|t| t["id"].as_str()) {
+            inbox.observed.open_tasks.push((project.clone(), id.into()));
+        }
         for o in p["recurring"].as_array().into_iter().flatten() {
             if let (Some(duty), Some(due), Some(id)) = (o["duty_id"].as_str(), o["due"].as_str(), o["issue_id"].as_str()) {
                 inbox.observed.occurrences.push((project.clone(), duty.into(), due.into(), id.into()));

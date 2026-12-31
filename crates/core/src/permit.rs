@@ -432,7 +432,8 @@ mod tests {
             Ok(())
         }).unwrap();
         ledger::update(&h, |st| {
-            ledger::prune(st, &Default::default(), &[], Timestamp::now(), &jiff::tz::TimeZone::UTC);
+            let seen = ledger::Observed { closed_tasks: vec![(w.project.clone(), w.task.clone(), "2099-01-01T00:00:00Z".into())], ..Default::default() };
+            ledger::prune(st, &seen, &Default::default(), &[], &[], Timestamp::now(), &jiff::tz::TimeZone::UTC);
             Ok(())
         }).unwrap();
         assert!(ledger::load(&h).unwrap().is_empty());

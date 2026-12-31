@@ -4,9 +4,8 @@
 //!   new head included), native permission prompts from workers, and actions that
 //!   failed and need a retry or a check. Never a task that waits to be started: that
 //!   is in the Queue, with the reason when its start failed. Nor a due duty: it shows only in the titlebar's Scheduled.
-//! - Answered: what you decided (Sending, With MUTHUR, Done), newest first. Completed answers stay until
-//!   their task is accepted, independently of the active action list. The requests that are over follow in the
-//!   same list, the last to end first.
+//! - Answered: what you decided (Sending, With MUTHUR, Done), newest first. The finished requests follow in the
+//!   same list, the last to end first, until you accept their task or run under To verify (`ledger::join`).
 //! - To verify: closed MUTHUR tasks waiting for your check.
 //! - Running: the other open MUTHUR tasks, with their worker's tokens, and what is being started right now.
 //!
@@ -138,8 +137,6 @@ pub struct Input<'a> {
     /// Responses to items that MUTHUR did not take.
     pub refused: Option<&'a HashMap<String, Refused>>,
     pub due: &'a [DueItem],
-    /// The requests that are over, newest first.
-    pub history: &'a [Arc<Request>],
     /// Done keys closed here, hidden until the projection drops them.
     pub dismissed: Option<&'a HashSet<String>>,
     /// Done keys sent back here, hidden until the projection drops them.
@@ -440,7 +437,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
         }
     }
     // Then the requests that are over, as they ended last.
-    for r in i.history.iter().filter(|r| !ib.actions.iter().any(|a| a.id == r.id)) {
+    for r in &ib.over {
         let answer = answer_text(&r.response);
         b.answered.push(Entry {
             key: format!("action:{}", r.id),
@@ -705,14 +702,12 @@ mod tests {
         let done = Request { subject: json!({"title": "Which colour?"}), response: "User: option A".into(), task: Some("p-1".into()), ..action("r1", Phase::Done) };
         let gone = Request { subject: json!({"title": "Which font?"}), response: String::new(), ..action("r2", Phase::Withdrawn) };
         let call = Request { kind: mu_core::permit::KIND.into(), subject: json!({"text": "npm install"}), ..action("r3", Phase::Done) };
-        let history = [done, gone, call, action("r9", Phase::Done)].map(Arc::new);
-        let inbox = Inbox { actions: vec![action("r9", Phase::Done)], ..Default::default() };
-        let b = build(&snap(inbox.clone()), &Input { history: &history, ..Default::default() });
+        let inbox = Inbox { actions: vec![action("r9", Phase::Open)], over: [done, gone, call].map(Arc::new).to_vec(), ..Default::default() };
+        let b = build(&snap(inbox), &Input::default());
         let rows: Vec<_> = b.answered.iter().map(|e| (e.title.as_str(), e.tag.as_str(), e.detail.as_str())).collect();
         assert_eq!(rows[1..3], [("Which colour?", "Done", "You: option A"), ("Which font?", "Withdrawn", "Not answered")]);
-        assert_eq!((rows[3].0, rows.len()), ("Run npm install", 4), "r9 is still answered: it shows once, on top");
+        assert_eq!((rows[3].0, rows.len()), ("Run npm install", 4), "r9 is still answered: on top");
         assert!(matches!(b.answered[0].what, What::Action(_)) && b.answered[1..].iter().all(|e| matches!(e.what, What::Over(_))));
-        assert_eq!(build(&snap(inbox), &Input::default()).answered.len(), 1);
     }
 
     #[test]

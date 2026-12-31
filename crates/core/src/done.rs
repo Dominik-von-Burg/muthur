@@ -149,6 +149,11 @@ pub(crate) fn read_saved(home: &Path) {
     let _ = load(&state_dir(home));
 }
 
+/// The keys of the deliveries the user accepted. While they cannot be read none is known to be accepted.
+pub(crate) fn accepted(home: &Path) -> Arc<Map<String, Value>> {
+    load(&state_dir(home)).unwrap_or_default()
+}
+
 /// Awaiting human acceptance: exclude only the exact deliveries the user accepted.
 pub fn pending(items: Vec<DoneItem>, home: &Path) -> Result<Vec<DoneItem>, String> {
     let seen = load(&state_dir(home))?;

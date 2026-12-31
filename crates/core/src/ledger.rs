@@ -267,6 +267,31 @@ impl Request {
         self.recorded_by.filter(|b| *b != By::App).map(By::place)
     }
 
+    /// Finished: it ended, or the user dismissed it.
+    pub(crate) fn over(&self) -> bool {
+        self.cleared() || self.state() >= State::Resolved
+    }
+
+    /// When it was put before the user, or recorded when they started it themselves.
+    pub(crate) fn made_at(&self) -> &str {
+        if self.asked_at.is_empty() {
+            &self.recorded_at
+        } else {
+            &self.asked_at
+        }
+    }
+
+    /// When a finished one ended.
+    fn ended_at(&self) -> &str {
+        [&self.closed_at, &self.failed_at, &self.recorded_at].into_iter().find(|t| !t.is_empty()).map_or("", String::as_str)
+    }
+
+    /// The one rule for what `mu action list` and the app show of the stored requests: all that is not finished, and what
+    /// the user was asked until its task or run is gone (`Accepted::gone`, and `prune` for what only the task system knows).
+    fn listed(&self, accepted: &Accepted) -> bool {
+        !self.over() || self.to_user() && !accepted.gone(self)
+    }
+
     /// The user has not answered it (yet).
     pub fn unanswered(&self) -> bool {
         matches!(self.phase, Phase::Awaiting | Phase::Withdrawn)
@@ -394,6 +419,38 @@ pub(crate) fn merge_asked(all: &[Request], spec: &str) -> Option<String> {
     all.iter().find(|r| r.phase == Phase::Awaiting && r.about(spec)).map(|r| r.id.clone())
 }
 
+/// What MUTHUR itself knows of the deliveries: the runs of the recurring tasks, and what the user accepted under To verify.
+/// What cannot be read is empty here: then nothing is known to be gone.
+#[derive(Default)]
+pub(crate) struct Accepted {
+    runs: std::sync::Arc<Vec<crate::rec::Run>>,
+    keys: std::sync::Arc<Map<String, Value>>,
+}
+
+impl Accepted {
+    fn load(home: &Path) -> Self {
+        Self { runs: crate::rec::runs(home).unwrap_or_default(), keys: crate::done::accepted(home) }
+    }
+
+    /// The user accepted the delivery `r` belongs to, or its run ended with nothing to accept.
+    fn gone(&self, r: &Request) -> bool {
+        let Some(task) = &r.task else { return false };
+        let run = crate::rec::run_of(&self.runs, r).is_some_and(|run| {
+            run.finished_at.is_some() && (run.outcome != Some(crate::rec::Outcome::Delivered) || self.keys.contains_key(&format!("{}/{}", run.project, run.reference())))
+        });
+        let secs = |t: &str| t.parse::<Timestamp>().ok().map(|t| t.as_second());
+        // `DoneItem::key`: of a task that was reopened since, only what was asked before it was closed belongs to that delivery
+        let closed = || self.keys.keys().filter_map(|k| secs(k.strip_prefix(&r.project)?.strip_prefix('/')?.strip_prefix(task.as_str())?.strip_prefix('@')?));
+        run || secs(r.made_at()).is_some_and(|made| closed().any(|at| at >= made))
+    }
+
+    /// The delivery `r` belongs to waits under To verify (`done`).
+    fn waits(&self, r: &Request, done: &[crate::done::DoneItem]) -> bool {
+        let run = crate::rec::run_of(&self.runs, r).map(crate::rec::Run::reference);
+        done.iter().any(|d| d.project == r.project && (r.task.as_ref() == Some(&d.id) || run.as_ref() == Some(&d.id)))
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Store {
     pub counter: u64,
@@ -402,6 +459,11 @@ pub struct Store {
 
 pub fn load(home: &Path) -> Result<Vec<Request>, String> {
     storage::load(home)
+}
+/// The stored requests that `mu action list` shows (`Request::listed`), oldest first. The app gets the same ones (`join`).
+pub(crate) fn listed(home: &Path) -> Result<Vec<Request>, String> {
+    let accepted = Accepted::load(home);
+    Ok(load(home)?.into_iter().filter(|r| r.listed(&accepted)).collect())
 }
 pub(crate) fn peek(home: &Path) -> Vec<Request> {
     storage::peek(home)
@@ -477,7 +539,7 @@ pub fn open_for_task(home: &Path, project: &str, task: &str) -> Result<Vec<Reque
 
 // ---- how a request ends, and when it leaves ----
 
-/// Days an entry that is over stays in actions.json when nothing shows that its task is closed.
+/// Days a finished request stays when it has no task, or when its task is neither seen open nor closed.
 pub const KEEP_DAYS: i64 = 14;
 
 /// What one refresh positively saw. Only these facts end or remove a request: an item missing from a result, or a
@@ -486,6 +548,8 @@ pub const KEEP_DAYS: i64 = 14;
 pub struct Observed {
     /// (project, task id, closed_at) of the tasks reported as closed.
     pub closed_tasks: Vec<(String, String, String)>,
+    /// (project, task id) of MUTHUR's tasks reported as open.
+    pub open_tasks: Vec<(String, String)>,
     /// (project, duty id, due, task id) of the duty occurrences that exist.
     pub occurrences: Vec<(String, String, String, String)>,
     /// The projects of which every lookup succeeded, so their pull requests are the complete list of open cards, each with
@@ -497,7 +561,11 @@ pub struct Observed {
 
 /// `task` was closed at or after `r` was recorded.
 pub(crate) fn closed_since(seen: &Observed, r: &Request, task: &str, local: &jiff::tz::TimeZone) -> bool {
-    seen.closed_tasks.iter().any(|(p, i, at)| p == &r.project && i == task && (r.recorded_at.is_empty() || ts(at, local).zip(ts(&r.recorded_at, local)).is_some_and(|(c, rec)| c >= rec)))
+    closed_after(seen, &r.project, task, &r.recorded_at, local)
+}
+
+fn closed_after(seen: &Observed, project: &str, task: &str, since: &str, local: &jiff::tz::TimeZone) -> bool {
+    seen.closed_tasks.iter().any(|(p, i, at)| p == project && i == task && (since.is_empty() || ts(at, local).zip(ts(since, local)).is_some_and(|(c, s)| c >= s)))
 }
 
 pub(crate) fn ts(s: &str, local: &jiff::tz::TimeZone) -> Option<Timestamp> {
@@ -517,22 +585,28 @@ fn complete_closed(st: &mut Store, seen: &Observed, local: &jiff::tz::TimeZone) 
 
 /// Remove the entries that are over; returns their ids. `cards`: (project, `<owner/repo>#<n>`) of the open pull request cards.
 ///
-/// One rule for everything the user did: an entry that is Done, or that the user dismissed, leaves once the refresh saw
-/// its task closed, and at the latest `KEEP_DAYS` after it ended. A PR's entries stay while the PR is an open card. A start, stop
-/// or queue change that worked never gets here: `action::submit` removes it at once. Everything else stays: somebody
-/// still has it, or it failed and nobody dismissed it. The history keeps all of it.
-///
-/// A withdrawn request follows the same rule: it stays as history until its task is closed or it is old.
-pub(crate) fn prune(st: &mut Store, seen: &Observed, cards: &[(String, String)], now: Timestamp, local: &jiff::tz::TimeZone) -> Vec<String> {
-    let old = |r: &Request| {
-        let at = [&r.closed_at, &r.failed_at, &r.recorded_at].into_iter().find(|t| !t.is_empty());
-        at.and_then(|t| ts(t, local)).is_some_and(|t| now.as_second() - t.as_second() > KEEP_DAYS * 86400)
+/// One rule for everything the user did: an entry that is Done, withdrawn, or that the user dismissed, leaves once the
+/// user accepted its task under To verify, or the refresh saw the task closed with nothing to accept. For a recurring task
+/// the same goes for the run it belongs to (`Accepted`). While its task is open or waits under To verify (`done`) it stays,
+/// however old it is. `KEEP_DAYS` after it ended is the limit for one without a task, and for one
+/// whose task a complete reading does not show (deleted, or its project is no longer registered). A PR's entries stay while
+/// the PR is an open card. A start, stop or queue change that worked never gets here: `action::submit` removes it at once.
+/// Everything else stays: somebody still has it, or it failed and nobody dismissed it. The history keeps all of it.
+pub(crate) fn prune(st: &mut Store, seen: &Observed, accepted: &Accepted, done: &[crate::done::DoneItem], cards: &[(String, String)], now: Timestamp, local: &jiff::tz::TimeZone) -> Vec<String> {
+    let old = |r: &Request| ts(r.ended_at(), local).is_some_and(|t| now.as_second() - t.as_second() > KEEP_DAYS * 86400);
+    let unseen = |r: &Request, task: &str| {
+        !seen.projects.contains(&r.project) || seen.complete.iter().any(|(p, _)| *p == r.project) && !seen.open_tasks.iter().any(|(p, t)| *p == r.project && t == task)
     };
     let over = |r: &Request| {
         let up = r.is_merge_request() && cards.iter().any(|(_, spec)| r.about(spec));
-        r.kind == crate::permit::KIND || !up && (r.task.as_ref().is_some_and(|t| closed_since(seen, r, t, local)) || old(r))
+        let gone = match &r.task {
+            // by when it was asked: the user may have answered after the task was closed
+            Some(t) => accepted.gone(r) || !accepted.waits(r, done) && (closed_after(seen, &r.project, t, r.made_at(), local) || old(r) && unseen(r, t)),
+            None => old(r),
+        };
+        !up && gone
     };
-    let done = |r: &Request| match r.phase {
+    let leaves = |r: &Request| match r.phase {
         Phase::Sending => false,
         // `withdraw_gone` ends it first
         Phase::Awaiting => false,
@@ -541,7 +615,7 @@ pub(crate) fn prune(st: &mut Store, seen: &Observed, cards: &[(String, String)],
         Phase::Done | Phase::Withdrawn => over(r),
         Phase::Open | Phase::Failed => r.cleared() && over(r),
     };
-    let gone: Vec<String> = st.requests.iter().filter(|r| done(r)).map(|r| r.id.clone()).collect();
+    let gone: Vec<String> = st.requests.iter().filter(|r| leaves(r)).map(|r| r.id.clone()).collect();
     st.requests.retain(|r| !gone.contains(&r.id));
     gone
 }
@@ -599,6 +673,7 @@ pub fn settle(ib: &Inbox, ctx: &Ctx, fresh: &[String]) -> Result<(), String> {
     let home = &ctx.home;
     let mut seen = ib.observed.clone();
     seen.closed_tasks.retain(|t| fresh.contains(&t.0));
+    seen.open_tasks.retain(|t| fresh.contains(&t.0));
     seen.occurrences.retain(|t| fresh.contains(&t.0));
     seen.complete.retain(|t| fresh.contains(&t.0));
     crate::action::recover(home)?;
@@ -614,7 +689,7 @@ pub fn settle(ib: &Inbox, ctx: &Ctx, fresh: &[String]) -> Result<(), String> {
         Ok(())
     })?;
     update(home, |st| {
-        prune(st, &seen, &cards, ctx.now, &ctx.local);
+        prune(st, &seen, &Accepted::load(home), &ib.done, &cards, ctx.now, &ctx.local);
         Ok(())
     })
 }
@@ -630,16 +705,20 @@ pub fn join(ib: &mut Inbox, home: &Path) -> Result<(), String> {
         None => all.iter().any(|r| r.id == it.reference && r.open_question()),
         Some(spec) => !all.iter().rfind(|r| r.about(spec)).is_some_and(|r| !r.unanswered() && r.covers_card()),
     });
+    let accepted = Accepted::load(home);
     let mut seen_starts = std::collections::HashSet::new();
     for r in all.into_iter().rev() {
-        // permissions are read with the workers, more often than this
-        if r.unanswered() || r.kind == crate::permit::KIND {
-            continue;
-        }
         if r.kind == "start" && !seen_starts.insert((r.project.clone(), r.reference.clone())) {
             continue;
         }
-        if r.phase == Phase::Done || r.cleared() {
+        if r.over() {
+            if r.listed(&accepted) {
+                ib.over.push(r.into());
+            }
+            continue;
+        }
+        // permissions are read with the workers, more often than this
+        if r.unanswered() || r.kind == crate::permit::KIND {
             continue;
         }
         // Keep provider rows: their phase is independent of the instruction. Clients attach the durable instruction
@@ -647,6 +726,8 @@ pub fn join(ib: &mut Inbox, home: &Path) -> Result<(), String> {
         ib.actions.push(r)
     }
     ib.actions.reverse();
+    // stable: of those that ended in the same second the later request comes first
+    ib.over.sort_by(|a, b| b.ended_at().cmp(a.ended_at()));
     Ok(())
 }
 
@@ -1117,7 +1198,7 @@ mod tests {
     /// `open`: the pull requests whose cards are open.
     fn pruned(requests: Vec<Request>, seen: &Observed, open: &[&str]) -> Vec<String> {
         let cards: Vec<(String, String)> = open.iter().map(|spec| ("p".to_string(), spec.to_string())).collect();
-        let mut gone = prune(&mut Store { counter: 99, requests }, seen, &cards, "2026-12-18T12:00:00Z".parse().unwrap(), &jiff::tz::TimeZone::UTC);
+        let mut gone = prune(&mut Store { counter: 99, requests }, seen, &Accepted::default(), &[], &cards, "2026-12-18T12:00:00Z".parse().unwrap(), &jiff::tz::TimeZone::UTC);
         gone.sort();
         gone
     }
@@ -1212,6 +1293,68 @@ mod tests {
             act("r6", "approval", "o/r#1", None, Phase::Done, OLD),
         ];
         assert_eq!(pruned(reqs, &Observed::default(), &[]), ["r1", "r4", "r6"]);
+    }
+
+    #[test]
+    fn what_is_over_stays_as_long_as_its_task_is_open() {
+        let reqs = || {
+            vec![
+                act("r1", "decision", "p-1", Some("p-1"), Phase::Done, OLD),
+                act("r2", "decision", "p-2", Some("p-2"), Phase::Done, OLD),
+                act("r3", "approval", "o/r#3", None, Phase::Done, OLD),
+                act("r4", crate::permit::KIND, "s1", Some("p-1"), Phase::Done, DAY),
+            ]
+        };
+        let read = Observed { projects: vec!["p".into()], open_tasks: vec![("p".into(), "p-1".into())], complete: vec![("p".into(), LATER.into())], ..Default::default() };
+        assert_eq!(pruned(reqs(), &read, &[]), ["r2", "r3"], "no task, or one that a complete reading does not show");
+        let failed = Observed { complete: vec![], open_tasks: vec![], ..read };
+        assert_eq!(pruned(reqs(), &failed, &[]), ["r3"], "a failed reading says nothing about a task");
+        // answered only after its task was closed: it belongs to that task all the same
+        let late = Request { asked_at: DAY.into(), ..act("r1", "decision", "p-1", Some("p-1"), Phase::Done, "2026-12-17T12:00:00Z") };
+        assert_eq!(pruned(vec![late], &closed(&["p-1"]), &[]), ["r1"]);
+    }
+
+    #[test]
+    fn what_is_over_waits_for_the_user_to_accept_its_task_or_run() {
+        use crate::rec::{Outcome, Run};
+        let item = |id: &str, at: &str| crate::done::DoneItem { id: id.into(), project: "p".into(), title: String::new(), message: String::new(), closed_at: at.into(), key: format!("p/{id}@{at}") };
+        let keys = |keys: &[&str]| Accepted { keys: std::sync::Arc::new(keys.iter().map(|k| (k.to_string(), json!({}))).collect()), ..Default::default() };
+        let r = act("r1", "decision", "p-1", Some("p-1"), Phase::Done, DAY);
+        let left = |accepted: &Accepted, done: &[crate::done::DoneItem], r: &Request| {
+            let mut st = Store { counter: 1, requests: vec![r.clone()] };
+            let seen = Observed { projects: vec!["p".into()], complete: vec![("p".into(), LATER.into())], ..closed(&["p-1"]) };
+            prune(&mut st, &seen, accepted, done, &[], "2027-02-18T12:00:00Z".parse().unwrap(), &jiff::tz::TimeZone::UTC).len() == 1
+        };
+        assert!(!left(&keys(&[]), &[item("p-1", LATER)], &r), "it waits under To verify, also after months");
+        assert!(left(&keys(&[]), &[item("p-10", LATER)], &r), "closed with nothing to accept");
+        assert!(keys(&[&format!("p/p-1@{LATER}")]).gone(&r));
+        assert!(!keys(&[&format!("p/p-1@{OLD}")]).gone(&r), "asked after that delivery: the task was sent back or reopened");
+        assert!(!keys(&[&format!("p/p-10@{LATER}"), &format!("q/p-1@{LATER}")]).gone(&r));
+
+        let run = |id: &str, outcome: Option<Outcome>, replaces: Option<&str>| Run {
+            id: id.into(),
+            project: "p".into(),
+            task: "p-1".into(),
+            date: "2026-12-17".into(),
+            title: String::new(),
+            started_at: DAY.into(),
+            outcome,
+            message: String::new(),
+            replaces: replaces.map(String::from),
+            feedback: None,
+            finished_at: outcome.map(|_| LATER.into()),
+        };
+        let gone = |runs: Vec<Run>, key: &str| Accepted { runs: runs.into(), ..keys(&[key]) }.gone(&r);
+        let delivered = || run("a", Some(Outcome::Delivered), None);
+        assert!(!gone(vec![run("a", None, None)], "") && !gone(vec![delivered()], "") && gone(vec![delivered()], "p/p-1@a"));
+        for nothing in [Outcome::NoWorkNeeded, Outcome::Skipped, Outcome::Cancelled] {
+            assert!(gone(vec![run("a", Some(nothing), None)], ""), "{nothing:?}");
+        }
+        // sent back: the attempt that replaces it is the one to accept
+        let again = |outcome| vec![delivered(), Run { started_at: LATER.into(), ..run("b", outcome, Some("a")) }];
+        assert!(!gone(again(None), "") && !gone(again(Some(Outcome::Delivered)), "") && gone(again(Some(Outcome::Delivered)), "p/p-1@b"));
+        // the recurring task itself was closed while its run waits
+        assert!(!left(&Accepted { runs: vec![delivered()].into(), ..Default::default() }, &[item("p-1@a", LATER)], &r));
     }
 
     #[test]

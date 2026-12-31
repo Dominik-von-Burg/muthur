@@ -45,7 +45,6 @@ pub enum Instruction {
     /// The app read this pull request (`<owner/repo>#<n>`): what a request channel shows of it.
     PullRequestSeen(String, channel::Seen),
     /// Every request to the user that is over, newest first. Answers `Vec<Request>`.
-    History,
     /// Let one call of a worker through, once: (request id, the digest the user saw). Only this allows it: no command of
     /// `mu` does. Answers `Allowed`.
     AllowOnce(String, String),
@@ -111,7 +110,7 @@ impl Instruction {
     pub fn effect(&self) -> Effect {
         use Instruction::*;
         match self {
-            TaskDetail(..) | History | PullRequestSeen(..) | Providers(_) | MuConfirmed => Effect::Reads,
+            TaskDetail(..) | PullRequestSeen(..) | Providers(_) | MuConfirmed => Effect::Reads,
             MuRuns(..) | CloseMu(..) => Effect::Ends,
             _ => Effect::Changes,
         }
@@ -339,7 +338,6 @@ pub fn carry_out(request: Instruction) -> Result<Value, String> {
         Clear(id, revision) => encode(action::clear(&ctx.home, &id, revision)?),
         PullRequestSeen(spec, seen) => encode(channel::pull_request(&ctx.home, &spec, Some(seen))?),
         PullRequestOver(spec, merged) => encode(action::pull_request_over(&ctx.home, &spec, merged)?),
-        History => encode(crate::ledger::ended(&ctx.home, usize::MAX)?),
         TaskDetail(project, id) => encode(task_detail(&ctx, &project, &id)?),
         UseAgentProvider { provider, confirmed } => encode(agents::change_provider(&ctx, &provider, confirmed)?),
         AllowOnce(id, digest) => encode(allow_once(&ctx, &id, &digest)?),
