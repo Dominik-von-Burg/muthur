@@ -584,6 +584,10 @@ fn drive(d: &Path, who: &str, steps: &[&str]) -> R<String> {
                 } else {
                     fire(d, s, "Notification", json!({"notification_type": "idle_prompt", "message": "Claude is waiting for your input"}));
                 }
+                // the list says `busy` while the Stop hook runs; MU_MOCK_LAG_MS keeps it so for longer, as other hooks may
+                if let Some(ms) = std::env::var("MU_MOCK_LAG_MS").ok().and_then(|v| v.parse().ok()) {
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                }
                 o
             }
             "finish" => {
