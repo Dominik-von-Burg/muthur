@@ -225,7 +225,7 @@ pub struct DueItem {
     pub overdue: bool,
     /// Dates (YYYY-MM-DD) of earlier occurrences that were missed, oldest first.
     pub missed: Vec<String>,
-    /// The ordinary task ID (historical child only for legacy rows).
+    /// The ordinary task ID.
     pub issue_id: Option<String>,
     /// The ordinary task is in_progress.
     pub running: bool,
@@ -248,30 +248,25 @@ fn pick(occs: &[Value]) -> Option<(&Value, Vec<String>)> {
 }
 
 /// Occurrences of a duty from 14 days back to the end of the prep look-ahead (a week).
-fn occs_of(ctx: &Ctx, project: &str, duty: &Task, issues: &[Task]) -> Result<Vec<Value>, String> {
+fn occs_of(ctx: &Ctx, project: &str, duty: &Task) -> Result<Vec<Value>, String> {
     let since = ctx.now.checked_sub((14 * 86400).seconds()).map_err(|e| e.to_string())?;
-    let mut occs = status::occurrences(duty, issues, &since, &ctx.now, 7, &ctx.local);
+    let mut occs = status::occurrences(duty, &since, &ctx.now, 7, &ctx.local);
     overlay(&mut occs, &runs(&ctx.home)?, project, &duty.id);
     Ok(occs)
-}
-
-fn is_running(issues: &[Task], id: Option<&str>) -> bool {
-    id.is_some_and(|id| issues.iter().any(|i| i.id == id && i.status == "in_progress"))
 }
 
 /// Due items of one project from its issues (pure).
 fn due_items(ctx: &Ctx, project: &str, issues: &[Task], own: &queue::Own) -> Result<Vec<DueItem>, String> {
     let mut out = vec![];
     for d in status::duties(issues, own) {
-        let occs = occs_of(ctx, project, d, issues)?;
+        let occs = occs_of(ctx, project, d)?;
         let Some((cur, missed)) = pick(&occs) else { continue };
         if active(&ctx.home, project, &d.id)?.is_some_and(|r| cur["due"].as_str().and_then(|x| x.get(..10)) != Some(r.date.as_str())) {
             continue;
         }
         let due = cur["due"].as_str().unwrap_or("").to_string();
         let overdue = status::parse_ts(&due, &ctx.local).is_ok_and(|t| t < ctx.now);
-        let issue_id = Some(cur["issue_id"].as_str().unwrap_or(&d.id).to_string());
-        let running = is_running(issues, issue_id.as_deref());
+        let (issue_id, running) = (Some(d.id.clone()), d.status == "in_progress");
         out.push(DueItem { project: project.into(), duty_id: d.id.clone(), title: d.title.clone(), due, overdue, missed, issue_id, running });
     }
     Ok(out)
@@ -284,8 +279,8 @@ pub fn due_in(home: &Path, now: &jiff::Timestamp, local: &jiff::tz::TimeZone, pr
 
 /// A duty's next occurrence after now that does not need the user yet: neither due (`due_in`) nor done. None when there is
 /// none within three weeks (the next ones are already closed).
-pub fn next_in(home: &Path, project: &str, now: &jiff::Timestamp, local: &jiff::tz::TimeZone, duty: &Task, issues: &[Task]) -> Result<Option<String>, String> {
-    let mut occs = status::occurrences(duty, issues, now, now, 21, local);
+pub fn next_in(home: &Path, project: &str, now: &jiff::Timestamp, local: &jiff::tz::TimeZone, duty: &Task) -> Result<Option<String>, String> {
+    let mut occs = status::occurrences(duty, now, now, 21, local);
     overlay(&mut occs, &runs(home)?, project, &duty.id);
     for o in occs {
         if let Some(e) = o["error"].as_str() {
@@ -337,14 +332,10 @@ pub fn overlay(occs: &mut [Value], runs: &[Run], project: &str, task: &str) {
 
 fn selected(ctx: &Ctx, project: &str, task: &str, date: Option<&str>) -> Result<(Task, String, Vec<String>), String> {
     let db = tasks(ctx, project)?;
-    let issues = db.list_for(task)?;
     let own = queue::own(&ctx.home, project)?;
     let d = db.exactly(task)?.filter(|t| !t.closed() && is_scheduled(t) && own.contains(&t.id)).ok_or_else(|| refuse("No open scheduled task"))?;
     d.not_others()?;
-    if issues.iter().any(|i| i.has("recurring") && status::is_occurrence(i, task) && !i.closed()) {
-        return Err(refuse("An existing historical occurrence is still open; resolve it before starting new executions"));
-    }
-    let occs = occs_of(ctx, project, &d, &issues)?;
+    let occs = occs_of(ctx, project, &d)?;
     let (o, missed) = match date {
         Some(day) => (occs.iter().find(|r| r["due"].as_str().and_then(|s| s.get(..10)) == Some(day)), vec![]),
         None => match pick(&occs) {
@@ -353,10 +344,6 @@ fn selected(ctx: &Ctx, project: &str, task: &str, date: Option<&str>) -> Result<
         },
     };
     let o = o.filter(|o| o["prep_window_open"] == true && o["state"] != "done").ok_or_else(|| refuse("No authorized pending execution for that date"))?;
-    // Any old occurrence still open must be resolved by the user rather than duplicated.
-    if o["issue_id"].as_str().is_some_and(|id| id != task) {
-        return Err(refuse("An existing historical occurrence needs resolution first"));
-    }
     let date = o["due"].as_str().and_then(|s| s.get(..10)).ok_or("Invalid date")?;
     Ok((d, date.into(), missed))
 }
@@ -616,16 +603,26 @@ mod tests {
             "metadata": {"schedule": sched, "prepare_from": prep}})
     }
 
+    /// `ctx` with a home of its own, where the executions of x-1 on `days` are over.
+    fn done_on(name: &str, now: &str, days: &[&str]) -> Ctx {
+        let c = Ctx { home: std::env::temp_dir().join(format!("mu-rec-{name}-{}", std::process::id())), ..ctx(now) };
+        std::fs::remove_dir_all(&c.home).ok();
+        std::fs::create_dir_all(status::state_dir(&c.home)).unwrap();
+        let t = crate::task_system::task(&duty("daily 08:00", None));
+        let over = |day: &&str| Run { outcome: Some(Outcome::Skipped), finished_at: Some(now.into()), ..Run::new(&c, "p", &t, day) };
+        save(&c.home, days.iter().map(over).collect()).unwrap();
+        c
+    }
+
     #[test]
     fn daily_duty_folds_missed_days_into_one_item() {
         // Wed 2026-12-16 12:00: today's 08:00 is overdue and not started; Mon and Tue were missed, Sun and earlier done
-        let mut issues = vec![duty("daily 08:00", None)];
-        for (n, d) in
-            ["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"].iter().enumerate()
-        {
-            issues.push(json!({"id": format!("x-1.{n}"), "title": "Renamed history", "status": "closed", "labels": ["recurring"], "due": d}));
-        }
-        let items = due_items(&ctx("2026-12-16T12:00:00Z"), "p", &issues).unwrap();
+        let c = done_on(
+            "folds",
+            "2026-12-16T12:00:00Z",
+            &["2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"],
+        );
+        let items = due_items(&c, "p", &[duty("daily 08:00", None)]).unwrap();
         assert_eq!(items.len(), 1);
         let i = &items[0];
         assert_eq!((i.project.as_str(), i.duty_id.as_str(), i.title.as_str()), ("p", "x-1", "Check"));
@@ -636,26 +633,26 @@ mod tests {
     }
 
     #[test]
-    fn existing_occurrence_shows_and_running_is_flagged() {
-        let kid = json!({"id": "x-1.9", "title": "Renamed history", "status": "in_progress", "labels": ["recurring"], "due": "2026-12-16"});
-        let items = due_items(&ctx("2026-12-16T06:00:00Z"), "p", &[duty("daily 08:00", None), kid]).unwrap();
+    fn running_is_flagged() {
+        let mut d = duty("daily 08:00", None);
+        d["status"] = json!("in_progress");
+        let items = due_items(&ctx("2026-12-16T06:00:00Z"), "p", &[d]).unwrap();
         let i = &items[0];
-        assert!(!i.overdue && i.running && i.issue_id.as_deref() == Some("x-1.9"), "{i:?}");
+        assert!(!i.overdue && i.running && i.issue_id.as_deref() == Some("x-1"), "{i:?}");
     }
 
     #[test]
     fn nothing_shows_when_done_or_window_closed() {
-        let done = json!({"id": "x-1.9", "title": "Renamed history", "status": "closed", "labels": ["recurring"], "due": "2026-12-16"});
-        // a daily duty created today, today's occurrence closed: nothing to do
+        let done = |days: &[&str]| done_on("nothing", "2026-12-16T12:00:00Z", days);
+        // a daily duty created today, today's execution over: nothing to do
         let mut d = duty("daily 08:00", None);
         d["created_at"] = json!("2026-12-16T00:00:00Z");
-        assert!(due_items(&ctx("2026-12-16T12:00:00Z"), "p", &[d, done]).unwrap().is_empty());
+        assert!(due_items(&done(&["2026-12-16"]), "p", &[d]).unwrap().is_empty());
         // weekly Fri without prepare_from on a Wednesday: this Friday's window is not open, only last Friday's miss shows
         let items = due_items(&ctx("2026-12-16T12:00:00Z"), "p", &[duty("weekly Fri 10:00", None)]).unwrap();
         assert!(items.len() == 1 && items[0].overdue && items[0].due.starts_with("2026-12-11") && items[0].missed == ["2026-12-04"]);
-        // once last Friday is closed, nothing shows
-        let closed = |n: u8, d: &str| json!({"id": format!("x-1.{n}"), "title": "Renamed history", "status": "closed", "labels": ["recurring"], "due": d});
-        assert!(due_items(&ctx("2026-12-16T12:00:00Z"), "p", &[duty("weekly Fri 10:00", None), closed(1, "2026-12-11"), closed(2, "2026-12-04")]).unwrap().is_empty());
+        // once last Friday is over, nothing shows
+        assert!(due_items(&done(&["2026-12-11", "2026-12-04"]), "p", &[duty("weekly Fri 10:00", None)]).unwrap().is_empty());
         // with prepare_from Mon this Friday is open too: it is the item, earlier misses are folded in
         let items = due_items(&ctx("2026-12-16T12:00:00Z"), "p", &[duty("weekly Fri 10:00", Some("Mon"))]).unwrap();
         assert!(items.len() == 1 && !items[0].overdue && items[0].due.starts_with("2026-12-18") && items[0].missed == ["2026-12-04", "2026-12-11"], "{items:?}");
@@ -663,10 +660,9 @@ mod tests {
 
     #[test]
     fn the_next_occurrence_is_the_first_one_that_is_neither_due_nor_done() {
-        let next = |now: &str, d: Value, more: &[Value]| {
-            let c = ctx(now);
-            let issues: Vec<Task> = std::iter::once(&d).chain(more).map(crate::task_system::task).collect();
-            next_in(&c.home, "p", &c.now, &c.local, &issues[0], &issues)
+        let next = |now: &str, d: Value, done: &[&str]| {
+            let c = done_on("next", now, done);
+            next_in(&c.home, "p", &c.now, &c.local, &crate::task_system::task(&d))
         };
         // Wed 2026-12-16: today's is due, so tomorrow's is next, also while today's time is still ahead
         assert_eq!(next("2026-12-16T06:00:00Z", duty("daily 07:00", None), &[]).unwrap().as_deref(), Some("2026-12-17T07:00:00+00:00"));
@@ -674,8 +670,7 @@ mod tests {
         assert_eq!(next("2026-12-16T06:00:00Z", duty("weekly Fri 10:00", Some("Mon")), &[]).unwrap().as_deref(), Some("2026-12-25T10:00:00+00:00"));
         assert_eq!(next("2026-12-16T06:00:00Z", duty("weekly Fri 10:00", None), &[]).unwrap().as_deref(), Some("2026-12-18T10:00:00+00:00"));
         // done ahead of time
-        let done = json!({"id": "x-1.1", "title": "Renamed history", "status": "closed", "labels": ["recurring"], "due": "2026-12-18"});
-        assert_eq!(next("2026-12-16T06:00:00Z", duty("weekly Fri 10:00", None), &[done]).unwrap().as_deref(), Some("2026-12-25T10:00:00+00:00"));
+        assert_eq!(next("2026-12-16T06:00:00Z", duty("weekly Fri 10:00", None), &["2026-12-18"]).unwrap().as_deref(), Some("2026-12-25T10:00:00+00:00"));
         assert!(next("2026-12-16T06:00:00Z", duty("weekly Foo", None), &[]).unwrap_err().contains("Foo"));
     }
 

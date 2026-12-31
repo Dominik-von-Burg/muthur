@@ -188,7 +188,7 @@ fn project_status(p: &Value, read: &Reading, attention: &[String], since: &Times
     let rec: Vec<Value> = ds
         .iter()
         .flat_map(|d| {
-            let mut o = occurrences(d, issues, since, now, days, local);
+            let mut o = occurrences(d, since, now, days, local);
             crate::rec::overlay(&mut o, &history, pid, &d.id);
             o
         })
@@ -199,7 +199,7 @@ fn project_status(p: &Value, read: &Reading, attention: &[String], since: &Times
         .iter()
         .map(|d| {
             let mut v = json!({"id": d.id, "title": d.title, "schedule": d.metadata["schedule"]});
-            match crate::rec::next_in(&ctx.home, pid, now, local, d, issues) {
+            match crate::rec::next_in(&ctx.home, pid, now, local, d) {
                 Ok(next) => v["next"] = json!(next),
                 Err(e) => v["error"] = json!(e),
             }

@@ -18,7 +18,7 @@ read: {tasks_at, seconds (age of the oldest project's reading), sessions_seconds
   it is over). Use --fresh when somebody else has just changed a task, or a worker in the middle of its turn. old: a source that does not answer now, and of when its shown answer is
   (that project also has old: HH:MM:SS and old_since). Decide nothing from it.
 attention: open issues carrying any label in attention_labels (top-level list in projects.yaml; a project's own attention_labels overrides it).
-recurring state: done (recorded outcome), running (unfinished execution), missing (no execution yet), missed (due date before today); open indicates a historical child;
+recurring state: done (recorded outcome), running (unfinished execution), missing (no execution yet), missed (due date before today);
   an occurrence due today stays open/missing until the day ends.
 output: {generated_at, since, projects: {<id>: {review_ready, in_progress, blocked, stalled, closed_since, created_since: [task...],
     (review_ready, in_progress, blocked and stalled tasks also carry pr: the task's metadata 'pr', else the last owner/repo#n or GitHub PR URL in its notes, else null),
@@ -35,7 +35,7 @@ output: {generated_at, since, projects: {<id>: {review_ready, in_progress, block
   other_open: [{id, title, status, issue_type, public, updated_at}]: every other open task (not decisions,
     recurring occurrences or epics); a task that is assigned to somebody else in its task system is in no list here; public: what others see closed when it is dropped (GitHub #117), else null,
   attention: [{id, title, labels, updated}],
-  recurring: [{duty_id, title, due, state: done|running|open|missing|missed, issue_id, prep_window_open} | {duty_id, title, error}],
+  recurring: [{duty_id, title, due, state: done|running|missing|missed, issue_id, prep_window_open} | {duty_id, title, error}],
   recurring_runs: durable execution records (id, project, task, date, outcome, message, finished_at), including old dates.
   duties: [{id, title, schedule, next | error}]: next = the first occurrence that is neither due yet nor done (null: none within three weeks),
   due: [{project, duty_id, title, due, overdue, missed, issue_id, running}]: what mu recurring due shows, one item per duty,
