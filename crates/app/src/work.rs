@@ -75,7 +75,6 @@ impl App {
         }
         let mut act: Option<(OtherTask, inbox::Triage)> = None;
         let mut open: Option<(OtherTask, Id)> = None;
-        padded(ui, |ui| muted(ui, p, "Open tasks MUTHUR did not start. Adopt one to hand it to MUTHUR; open one to read or drop it."));
         notes(ui);
         for (project, list) in &s.inbox.other {
             let mut group = group_head(ui, p, Id::unique(("backlog-group", project)), &format!("{project} {}", list.len()));
