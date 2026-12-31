@@ -124,8 +124,8 @@ pub fn row(ui: &mut Ui, p: &Pal, e: &Entry, selected: bool, flash: f32, third: T
                 });
             }
             Third::Live { live, dot, idle_word, reduced, now } => {
-                icons::line(ui, META, 8.0, |ui| {
-                    icons::show(ui, p, e.by, icons::SMALL, "Its worker runs on");
+                // no provider icon: every worker runs on the same one
+                icons::line(ui, META, 0.0, |ui| {
                     live_line(ui, p, live, dot, idle_word, reduced, now);
                 });
             }
