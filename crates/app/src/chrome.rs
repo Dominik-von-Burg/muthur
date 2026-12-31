@@ -70,35 +70,25 @@ pub fn meters(ctx_used: Option<u64>, ctx_limit: Option<u64>, limits: &[Window], 
     [window("Session", "Session"), window("Week", "Weekly"), context]
 }
 
-/// assets/logo.svg: the stroke's points and width, the dot's centre and radius, in units of its 128 x 128 box.
-const LOGO: ([(f32, f32); 5], f32, (f32, f32), f32) = ([(24.0, 96.0), (24.0, 32.0), (64.0, 72.0), (104.0, 32.0), (104.0, 96.0)], 12.0, (64.0, 96.0), 6.0);
-/// The app icon's tile (scripts/icons.py), in the same units: its margin and corner radius, the logo's size on it and
-/// the width of its edge. Then its greys: the tile, the logo, the edge. The same in the light and the dark theme.
-const TILE: (f32, f32, f32, f32) = (8.0, 32.0, 0.8, 4.0);
-const TILE_GREYS: (u8, u8, u8) = (0x08, 0xF5, 0x8C);
-/// The side of the tile in the titlebar.
+/// Keel / Mast in the 128-point viewBox of assets/logo.svg.
+const LOGO: &[&[(u8, u8)]] = &[
+    &[(7, 32), (48, 49), (48, 69), (7, 52)],
+    &[(7, 62), (48, 79), (48, 99), (7, 82)],
+    &[(121, 32), (121, 52), (80, 69), (80, 49)],
+    &[(121, 62), (121, 82), (80, 99), (80, 79)],
+    &[(56, 17), (72, 17), (72, 98), (64, 110), (56, 98)],
+];
 const LOGO_W: f32 = 18.0;
 
-/// The app icon, with its left edge and its middle at `at`.
-fn logo(painter: &egui::Painter, at: Pos2) {
-    let (line, width, dot, r) = LOGO;
-    let (margin, radius, scale, edge) = TILE;
-    let (back, mark, light) = TILE_GREYS;
-    let unit = LOGO_W / (128.0 - 2.0 * margin);
-    let tile = Rect::from_min_size(at - Vec2::new(0.0, LOGO_W / 2.0), Vec2::splat(LOGO_W));
-    let rim = Stroke::new((edge * unit).max(1.0 / painter.pixels_per_point()), Color32::from_gray(light));
-    painter.rect(tile, radius * unit, Color32::from_gray(back), rim, egui::StrokeKind::Inside);
-    let color = Color32::from_gray(mark);
-    let s = scale * unit;
-    let pos = |(x, y): (f32, f32)| tile.center() + Vec2::new(x - 64.0, y - 64.0) * s;
-    for w in line.windows(2) {
-        painter.line_segment([pos(w[0]), pos(w[1])], Stroke::new(width * s, color));
+fn logo(ui: &mut Ui) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(LOGO_W, TITLE_H), Sense::hover());
+    let color = if ui.visuals().dark_mode { Color32::WHITE } else { Color32::BLACK };
+    for polygon in LOGO {
+        let points = polygon.iter().map(|&(x, y)| {
+            rect.center() + Vec2::new(f32::from(x) - 64.0, f32::from(y) - 64.0) * (LOGO_W / 128.0)
+        }).collect();
+        ui.painter().add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
     }
-    // round caps and joins
-    for p in line {
-        painter.circle_filled(pos(p), width / 2.0 * s, color);
-    }
-    painter.circle_filled(pos(dot), r * s, color);
 }
 
 /// What the titlebar shows.
@@ -293,9 +283,6 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(crate::columns::EDGE);
         let y = rect.center().y;
-        let (mark, _) = ui.allocate_exact_size(Vec2::new(LOGO_W, TITLE_H), Sense::hover());
-        logo(ui.painter(), Pos2::new(mark.left(), y));
-        ui.add_space(10.0);
         let dot = match bar.tone {
             Tone::Ok => p.ok,
             Tone::Warn => p.warn,
@@ -358,6 +345,8 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
             ui.add_space(if narrow { 12.0 } else { 18.0 });
+            logo(ui);
+            ui.add_space(10.0);
             for (i, m) in bar.meters.iter().rev().enumerate() {
                 if i > 0 {
                     ui.add_space(if narrow { 14.0 } else { 22.0 });
@@ -430,22 +419,10 @@ mod tests {
     #[test]
     fn the_titlebar_draws_the_logo_of_the_svg() {
         let svg = include_str!("../../../assets/logo.svg");
-        let (l, width, dot, r) = LOGO;
-        // V, L and H are the segments between these points
-        let path = format!("M{} {}V{}L{} {}L{} {}V{}", l[0].0, l[0].1, l[1].1, l[2].0, l[2].1, l[3].0, l[3].1, l[4].1);
-        for part in [format!("d=\"{path}\""), format!("stroke-width=\"{width}\""), format!("cx=\"{}\"", dot.0), format!("cy=\"{}\"", dot.1), format!(" r=\"{r}\"")] {
-            assert!(svg.contains(&part), "{part}");
-        }
-        assert!((l[1].0, l[4].0) == (l[0].0, l[3].0));
-    }
-
-    #[test]
-    fn the_titlebar_draws_the_tile_of_the_app_icon() {
-        let script = include_str!("../../../scripts/icons.py");
-        let (margin, radius, scale, edge) = TILE;
-        let (back, mark, light) = TILE_GREYS;
-        for part in [format!("MARGIN, RADIUS, SCALE, EDGE = {margin}, {radius}, {scale}, {edge}"), format!("BLACK, WHITE, LIGHT = 0x{back:02X}, 0x{mark:02X}, 0x{light:02X}")] {
-            assert!(script.contains(&part), "{part}");
+        assert_eq!(svg.matches("<polygon ").count(), LOGO.len());
+        for polygon in LOGO {
+            let points = polygon.iter().map(|(x, y)| format!("{x},{y}")).collect::<Vec<_>>().join(" ");
+            assert!(svg.contains(&format!("points=\"{points}\"")));
         }
     }
 

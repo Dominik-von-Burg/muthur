@@ -1,9 +1,6 @@
-"""Make every icon from assets/logo.svg, the one place that holds the logo's geometry: python scripts/icons.py
+"""Generate the orange launcher icons and monochrome README marks from assets/logo.svg.
 
-  icon.ico               the exes and the window: white on a black tile whose thin light edge shows it on dark
-  logo-black.svg, logo-white.svg   for pages that pick one by theme (README.md)
-
-Needs only Python. It reads the two shapes of the logo (a path of M, L, H and V, and a circle) and nothing more of SVG.
+Run python scripts/icons.py. The source uses clockwise convex polygons in SVG coordinates.
 """
 import functools
 import math
@@ -14,49 +11,29 @@ import zlib
 
 ASSETS = pathlib.Path(__file__).resolve().parent.parent / "assets"
 SVG = (ASSETS / "logo.svg").read_text(encoding="utf-8")
-BLACK, WHITE, LIGHT = 0x08, 0xF5, 0x8C  # the tile, the logo on it, the tile's edge
+TILE = (0x16, 0x17, 0x19)
+ORANGE = (0xFF, 0x66, 0x35)
 SIZES = [16, 20, 24, 32, 40, 48, 64, 256]
 SAMPLES = 8  # per pixel and direction
-# the app icons' tile, for a box of 128: its margin and corner radius, and the size of the logo on it
-# The app's titlebar draws the same tile (crates/app/src/chrome.rs, a test compares).
-MARGIN, RADIUS, SCALE, EDGE = 8, 32, 0.8, 4
+MARGIN, RADIUS, SCALE = 4, 26, 0.8
+BOX = 128
 
 
-def attr(name):
-    return re.search(rf'\b{name}="([^"]*)"', SVG).group(1)
+def edges(points):
+    """Outward unit normals and offsets for the polygon's supporting lines."""
+    vertices = [tuple(map(float, pair.split(","))) for pair in points.split()]
+    for (x, y), (u, v) in zip(vertices, vertices[1:] + vertices[:1]):
+        length = math.hypot(u - x, v - y)
+        nx, ny = (v - y) / length, (x - u) / length
+        yield nx, ny, nx * x + ny * y
 
 
-def points(path):
-    x = y = 0.0
-    out = []
-    for cmd, args in re.findall(r"([A-Za-z])([^A-Za-z]*)", path):
-        n = [float(v) for v in re.findall(r"-?[\d.]+", args)]
-        if cmd in "ML":
-            x, y = n
-        elif cmd == "H":
-            x, = n
-        elif cmd == "V":
-            y, = n
-        else:
-            raise SystemExit(f"logo.svg: path command {cmd} is not supported")
-        out.append((x, y))
-    return out
-
-
-BOX = float(attr("viewBox").split()[2])
-LINE = points(attr("d"))
-HALF = float(attr("stroke-width")) / 2
-DOT = [float(attr(k)) for k in ("cx", "cy", "r")]
+POLYGONS = [list(edges(points)) for points in re.findall(r'points="([^"]+)"', SVG)]
 
 
 def distance(x, y):
-    """From the edge of the logo, negative inside. Round caps and joins: the stroke is every point at most HALF from the line."""
-    best = math.hypot(x - DOT[0], y - DOT[1]) - DOT[2]
-    for (ax, ay), (bx, by) in zip(LINE, LINE[1:]):
-        dx, dy = bx - ax, by - ay
-        t = max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
-        best = min(best, math.hypot(x - ax - t * dx, y - ay - t * dy) - HALF)
-    return best
+    """A conservative distance bound, negative inside any polygon."""
+    return min(max(nx * x + ny * y - offset for nx, ny, offset in polygon) for polygon in POLYGONS)
 
 
 def tile(x, y):
@@ -89,17 +66,9 @@ def coverage(shape, size):
 
 
 def png(size):
-    """The logo on the tile. The edge is never thinner than a pixel."""
-    width = max(EDGE, BOX / size)
-
-    def inside(x, y):
-        return tile(x, y) + width
-
-    pixels = []
-    for m, a, i in zip(coverage(on_tile, size), coverage(tile, size), coverage(inside, size)):
-        back = LIGHT + (BLACK - LIGHT) * i / 255
-        pixels.append((round(back + (WHITE - back) * m / 255), a))
-    rows = b"".join(b"\0" + b"".join(bytes([g, g, g, a]) for g, a in pixels[r * size:(r + 1) * size]) for r in range(size))
+    palette = [bytes(round(bg + (fg - bg) * m / 255) for bg, fg in zip(TILE, ORANGE)) for m in range(256)]
+    pixels = [palette[m] + bytes([a]) for m, a in zip(coverage(on_tile, size), coverage(tile, size))]
+    rows = b"".join(b"\0" + b"".join(pixels[r * size:(r + 1) * size]) for r in range(size))
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
