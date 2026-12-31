@@ -83,9 +83,9 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         return Err(refuse(format!("{id} is closed - reopen it in {} or create a new task; MUTHUR never starts workers for closed tasks", db.name_for(id))));
     }
     t.not_others()?;
-    // others can write issues: the user takes one over before anything runs for it
-    if db.on(id).system.publishes() && !crate::status::is_mu(&t, &db.list_for(id)?, &crate::queue::own(&ctx.home, a.project)?) {
-        return Err(refuse(format!("{id} is not MUTHUR's yet - when the user wants it done, take it over first: mu respond {}/{id} --adopt", a.project)));
+    // others can write issues: the user takes one over before anything runs for it. A schedule counts only once adopted.
+    if db.on(id).system.publishes() || crate::rec::is_scheduled(&t) {
+        crate::rec::adopted(ctx, &db, a.project, &t)?;
     }
     let execution = if crate::rec::is_scheduled(&t) {
         let r = crate::rec::active(&ctx.home, a.project, id)?.filter(|r| r.outcome.is_none()).ok_or_else(|| refuse("Start this scheduled task using mu recurring start"))?;

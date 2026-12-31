@@ -93,9 +93,18 @@ pub fn window_end(now: &Timestamp, days: i64, local: &TimeZone) -> Result<Timest
     d.to_zoned(local.clone()).map(|z| z.timestamp()).map_err(|e| e.to_string())
 }
 
+fn scheduled(issues: &[Task]) -> impl Iterator<Item = &Task> {
+    issues.iter().filter(|i| !i.closed() && crate::rec::is_scheduled(i))
+}
+
 /// Open adopted tasks with schedules.
 pub fn duties<'a>(issues: &'a [Task], own: &crate::queue::Own) -> Vec<&'a Task> {
-    issues.iter().filter(|i| own.contains(&i.id) && !i.closed() && crate::rec::is_scheduled(i)).collect()
+    scheduled(issues).filter(|i| super::is_mu(i, issues, own)).collect()
+}
+
+/// Open tasks with a schedule that nothing reports as due until the user adopts them.
+pub fn unadopted_duties<'a>(issues: &'a [Task], own: &crate::queue::Own) -> Vec<&'a Task> {
+    scheduled(issues).filter(|i| !i.is_others() && !super::is_mu(i, issues, own)).collect()
 }
 
 /// When `duty` is due, from its schedule alone. What became of each date is in the execution records (`rec::overlay`).

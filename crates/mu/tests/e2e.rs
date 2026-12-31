@@ -5154,6 +5154,27 @@ fn recurring_same_task_beads_and_github() {
     }
 }
 
+#[test]
+fn a_schedule_that_is_not_adopted_names_how_to_adopt_it() {
+    let e = Env::new("rec-unadopted");
+    e.ok(&["task", "pause"]);
+    let out = e.bd(&["create", "Check the board", "-l", "duty", "--metadata", r#"{"schedule":"daily 23:59 UTC"}"#, "--json"]);
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    let task = serde_json::from_str::<Value>(&out.stdout).unwrap()["id"].as_str().unwrap().to_string();
+    let adopt = format!("mu respond alpha/{task} --adopt");
+    for command in [["agent", "start"], ["recurring", "start"], ["recurring", "skip"]] {
+        let refused = e.mu(&[command[0], command[1], "alpha", &task]);
+        assert_eq!(refused.code, 2, "{command:?}");
+        assert!(refused.stderr.contains(&adopt), "{command:?}: {}", refused.stderr);
+    }
+    let list = e.ok(&["recurring", "list"]);
+    assert_eq!((list["duties"].as_array().unwrap().len(), list["not_adopted"][0]["id"].as_str()), (0, Some(task.as_str())));
+    e.ok(&["respond", &format!("alpha/{task}"), "--adopt"]);
+    let list = e.ok(&["recurring", "list"]);
+    assert_eq!((list["duties"][0]["id"].as_str(), list["not_adopted"].as_array().unwrap().len()), (Some(task.as_str()), 0));
+    e.ok(&["recurring", "skip", "alpha", &task]);
+}
+
 /// The finished requests the app shows under Answered, sorted. All it shows of the requests is what `mu action list` has.
 fn answered_in_app(e: &Env, v: &mu_core::snapshot::Snapshot) -> Vec<String> {
     let sorted = |mut ids: Vec<String>| {
