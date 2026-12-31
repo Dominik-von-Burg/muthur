@@ -149,8 +149,6 @@ struct App {
     over: HashSet<String>,
     /// What the core was told of each pull request.
     told: HashMap<String, mu_core::channel::Seen>,
-    /// Completed answers for work that has not yet been accepted.
-    retained_answers: Result<Vec<mu_core::ledger::Request>, String>,
     /// The requests that are over, at the end of Answered. None: not read yet.
     history: Option<Result<Vec<std::sync::Arc<mu_core::ledger::Request>>, String>>,
     /// The file open in the preview's window, over its task.
@@ -234,7 +232,6 @@ impl App {
             backlog_view: None,
             over: HashSet::new(),
             told: HashMap::new(),
-            retained_answers: Ok(vec![]),
             history: None,
             reader: None,
             reader_id: 0,
@@ -281,7 +278,6 @@ impl App {
                 refused: Some(&self.errors),
                 answers: Some(&self.answers),
                 due: &self.due,
-                retained_answers: self.retained_answers.as_deref().unwrap_or_default(),
                 history: match &self.history {
                     Some(Ok(l)) => l,
                     _ => &[],
@@ -440,11 +436,6 @@ impl App {
         let list = b.list(g);
         if !self.open[&g] {
         } else if g == Group::Answered {
-            if let Err(e) = &self.retained_answers {
-                egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
-                    ui.label(RichText::new(format!("Could not read completed answers: {}", sync::clean(e))).size(theme::SMALL).color(p.danger));
-                });
-            }
             if !list.is_empty() {
                 let flash = self.flash(ui.ctx(), g, reduced);
                 self.rows(ui, p, list, g, flash, reduced);
@@ -453,7 +444,7 @@ impl App {
             match &self.history {
                 None => answered_line(ui, "Reading\u{2026}", p.weak),
                 Some(Err(e)) => answered_line(ui, e, p.danger),
-                Some(Ok(_)) if list.is_empty() && self.retained_answers.is_ok() => columns::empty(ui, p, g),
+                Some(Ok(_)) if list.is_empty() => columns::empty(ui, p, g),
                 Some(Ok(_)) => {}
             }
         } else if list.is_empty() {

@@ -1030,7 +1030,7 @@ fn now_text(r: &Request) -> String {
         Phase::Open if r.is_merge() => "Approved. The worker merges exactly this version.".into(),
         Phase::Open if r.mu_notified_at.is_empty() => "Recorded. MUTHUR reads it at its next turn.".into(),
         Phase::Open => "With MUTHUR or the worker. It is done when its question or task is closed. Clear dismisses the active action.".into(),
-        Phase::Done => "Done. Answers stay here until their task is accepted.".into(),
+        Phase::Done => "Done.".into(),
         Phase::Failed => "Failed.".into(),
         Phase::Withdrawn => "Withdrawn.".into(),
     };

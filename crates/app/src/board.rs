@@ -138,8 +138,6 @@ pub struct Input<'a> {
     /// Responses to items that MUTHUR did not take.
     pub refused: Option<&'a HashMap<String, Refused>>,
     pub due: &'a [DueItem],
-    /// Completed answers for work not yet accepted, from the core's read-only projection.
-    pub retained_answers: &'a [Request],
     /// The requests that are over, newest first.
     pub history: &'a [Arc<Request>],
     /// Done keys closed here, hidden until the projection drops them.
@@ -441,43 +439,8 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
             });
         }
     }
-    // An accepted delivery disappears immediately, even before the next core view arrives.
-    let just_accepted = |r: &Request| ib.done.iter().any(|d| {
-        i.dismissed.is_some_and(|keys| keys.contains(&d.key)) && d.project == r.project
-            && r.task.as_ref().is_some_and(|task| &d.id == task)
-    });
-    for r in i.retained_answers.iter().filter(|r| !ib.actions.iter().any(|a| a.id == r.id) && !just_accepted(r)) {
-        if b.answered.iter().any(|e| e.key == format!("permit:{}", r.id)) {
-            continue;
-        }
-        b.answered.push(Entry {
-            key: format!("action:{}", r.id),
-            group: Group::Answered,
-            repo: r.project.clone(),
-            source: String::new(),
-            system: None,
-            by: None,
-            reference: if r.is_merge_request() { pr_ref(&r.reference) } else { r.task.clone().unwrap_or_else(|| r.reference.clone()) },
-            tag: stage(r).1.into(),
-            warn: false,
-            title: action_title(r),
-            detail: your_answer(r),
-            what: What::Action(Arc::new(r.clone())),
-        });
-    }
-    // Local sends first, then the live permissions, then all recorded answers newest first,
-    // regardless of whether they still need processing or came from the journal.
-    b.answered.sort_by_key(|e| match &e.what {
-        What::Sending { .. } => (0, std::cmp::Reverse(String::new()), std::cmp::Reverse(0)),
-        What::Action(r) => (2, std::cmp::Reverse(r.recorded_at.clone()), std::cmp::Reverse(r.id.trim_start_matches('r').parse::<u64>().unwrap_or(0))),
-        _ => (1, std::cmp::Reverse(String::new()), std::cmp::Reverse(0)),
-    });
-    let visible: HashSet<_> = b.answered.iter().filter_map(|e| match &e.what {
-        What::Action(r) => Some(r.id.clone()),
-        _ => None,
-    }).collect();
     // Then the requests that are over, as they ended last.
-    for r in i.history.iter().filter(|r| !ib.actions.iter().any(|a| a.id == r.id) && !visible.contains(&r.id)) {
+    for r in i.history.iter().filter(|r| !ib.actions.iter().any(|a| a.id == r.id)) {
         let answer = answer_text(&r.response);
         b.answered.push(Entry {
             key: format!("action:{}", r.id),
@@ -735,26 +698,6 @@ mod tests {
         assert_eq!(b.answered.iter().map(|e| e.tag.as_str()).collect::<Vec<_>>(), ["Done"]);
         let running: Vec<_> = b.running.iter().map(|e| (e.reference.as_str(), e.tag.as_str(), e.detail.as_str(), e.warn)).collect();
         assert_eq!(running, [("p-2", "Open", "Working", false), ("p-4", "In progress", "PR ready", false)]);
-    }
-
-    #[test]
-    fn retained_answers_are_visible_in_order_until_accepted_and_never_twice() {
-        let old = Request { task: Some("p-1".into()), recorded_at: "2026-12-21T09:00:00Z".into(), ..action("r1", Phase::Done) };
-        let processing = Request { task: Some("p-2".into()), recorded_at: "2026-12-21T09:01:00Z".into(), ..action("r2", Phase::Open) };
-        let recent = Request { task: Some("p-2".into()), recorded_at: "2026-12-21T09:02:00Z".into(), ..action("r3", Phase::Done) };
-        let done = DoneItem { id: "p-1".into(), project: "p".into(), title: "Delivered".into(), message: String::new(),
-            closed_at: "2026-12-21T10:00:00Z".into(), key: "p/p-1@2026-12-21T10:00:00Z".into() };
-        let inbox = Inbox { actions: vec![processing.clone()], done: vec![done.clone()], tasks: vec![task("p-2", "")], ..Default::default() };
-        let s = snap(inbox);
-        let retained = [old.clone(), recent.clone(), processing.clone()];
-        let history = [old, recent, processing].map(Arc::new);
-        let b = build(&s, &Input { retained_answers: &retained, history: &history, ..Default::default() });
-        assert_eq!(b.answered.iter().map(|e| (e.key.as_str(), e.tag.as_str())).collect::<Vec<_>>(),
-            [("action:r3", "Done"), ("action:r2", "With MUTHUR"), ("action:r1", "Done")]);
-        let dismissed = HashSet::from([done.key]);
-        let b = build(&s, &Input { retained_answers: &retained, history: &history, dismissed: Some(&dismissed), ..Default::default() });
-        assert_eq!(b.answered.iter().map(|e| (e.key.as_str(), matches!(e.what, What::Over(_)))).collect::<Vec<_>>(),
-            [("action:r3", false), ("action:r2", false), ("action:r1", true)], "accepted: it follows as over");
     }
 
     #[test]
