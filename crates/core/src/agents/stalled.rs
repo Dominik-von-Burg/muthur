@@ -43,6 +43,7 @@ impl Why {
 }
 
 /// What a look found: the stalls to tell MUTHUR about, and in how many seconds to look again for a worker that just stopped.
+/// Its CLI may still list such a one as busy, as long as the hook at the end of its turn runs, which asks for this look.
 #[derive(Default)]
 pub struct Stalled {
     pub rows: Vec<Value>,
@@ -64,7 +65,8 @@ fn started(t: &Task, issues: &[Task], own: &crate::queue::Own) -> bool {
     ["in_progress", "blocked"].contains(&t.status.as_str()) && t.meta("exec_thread").is_some_and(|x| !x.is_empty()) && !status::is_decision(t) && status::is_mu(t, issues, own)
 }
 
-fn still(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMap<String, Live>, recorded: &Recorded) -> Vec<Still> {
+/// `ending` is set for a worker whose turn is over and that its CLI still lists as busy: it does not stand still yet.
+fn still(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMap<String, Live>, recorded: &Recorded, ending: &mut bool) -> Vec<Still> {
     // A worker waiting on a native permission prompt already has a request.
     let prompts = crate::permit::open(home);
     let states = worker_states(reg, Some(live));
@@ -104,7 +106,10 @@ fn still(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMa
         let worker = match why {
             Why::Waiting => "waiting".to_string(),
             _ if ["idle", "parked", "gone"].contains(&worker.as_str()) => worker,
-            _ => continue,
+            _ => {
+                *ending |= why == Why::Stopped && worker == "busy";
+                continue;
+            }
         };
         out.push(Still {
             key: format!("{pid}:{}", t.id),
@@ -119,7 +124,7 @@ fn still(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMa
 /// The blocked tasks of project `pid` that stand still right now: blocked, and nothing says for what. `mu agent list`
 /// calls them `unasked`, so startup and the briefing name them without waiting for `watch`.
 pub(super) fn unasked(home: &Path, pid: &str, issues: &[Task], reg: &[Session], live: &HashMap<String, Live>, recorded: &Recorded) -> Vec<String> {
-    still(home, pid, issues, reg, live, recorded).iter().filter(|s| s.why != Why::Waiting && s.row["task_status"] == "blocked").map(|s| s.row["task"].as_str().unwrap_or("").to_string()).collect()
+    still(home, pid, issues, reg, live, recorded, &mut false).iter().filter(|s| s.why != Why::Waiting && s.row["task_status"] == "blocked").map(|s| s.row["task"].as_str().unwrap_or("").to_string()).collect()
 }
 
 /// Compare with what was seen before and return the stalls to report. A stop and a wait are
@@ -171,13 +176,15 @@ pub fn stalled(ctx: &Ctx) -> Result<Stalled, String> {
     let live = live_map(&Agents::in_use(&ctx.home, &ctx.cfg).and_named(threads))?;
     let reg = sessions::load(&ctx.home)?;
     let recorded = Recorded::load(&ctx.home)?;
-    let now: Vec<Still> = by.iter().flat_map(|(pid, issues)| still(&ctx.home, pid, issues, &reg, &live, &recorded)).collect();
+    let mut ending = false;
+    let now: Vec<Still> = by.iter().flat_map(|(pid, issues)| still(&ctx.home, pid, issues, &reg, &live, &recorded, &mut ending)).collect();
     let repeat = crate::watch::env("MU_STALL_REPEAT_SECS", REPEAT_SECS as u64) as i64;
     let mut out = Stalled::default();
     ledger::set_mu_state(&ctx.home, |m| {
         let mut seen = m.get(KEY).and_then(Value::as_object).cloned().unwrap_or_default();
         out.rows = due(&mut seen, &now, &unread, jiff::Timestamp::now().as_second(), repeat);
-        out.again = now.iter().any(|s| s.why == Why::Stopped && seen[&s.key]["told_as"] != Why::Stopped.name()).then(|| Why::Stopped.secs() as u64);
+        let untold = now.iter().any(|s| s.why == Why::Stopped && seen[&s.key]["told_as"] != Why::Stopped.name());
+        out.again = (ending || untold).then(|| Why::Stopped.secs() as u64);
         m.insert(KEY.into(), Value::Object(seen));
     })?;
     Ok(out)
@@ -217,7 +224,7 @@ mod tests {
     #[test]
     fn only_started_tasks_without_a_working_worker_stand_still() {
         let of = |t: Task, reg: &[Session], l: &HashMap<String, Live>| {
-            still(Path::new("no-such-home"), "p", &[t], reg, l, &Recorded::of("p", &["p-1"])).first().map(|s| s.row["worker"].as_str().unwrap().to_string())
+            still(Path::new("no-such-home"), "p", &[t], reg, l, &Recorded::of("p", &["p-1"]), &mut false).first().map(|s| s.row["worker"].as_str().unwrap().to_string())
         };
         let t = || started_task(json!({}));
         let w = [worker("1")];
@@ -247,7 +254,7 @@ mod tests {
     fn a_worker_that_stopped_is_told_from_one_that_waits_and_from_one_nobody_knows_about() {
         let why = |background: Option<bool>, session: &str, l: &HashMap<String, Live>| {
             let w = Session { background, state: session.into(), ..worker("1") };
-            still(Path::new("no-such-home"), "p", &[started_task(json!({}))], &[w], l, &Recorded::of("p", &["p-1"])).first().map(|s| (s.why, s.row["worker"].as_str().unwrap().to_string()))
+            still(Path::new("no-such-home"), "p", &[started_task(json!({}))], &[w], l, &Recorded::of("p", &["p-1"]), &mut false).first().map(|s| (s.why, s.row["worker"].as_str().unwrap().to_string()))
         };
         let is = |w: Why, worker: &str| Some((w, worker.to_string()));
         // Claude Code lists a session that waits for its own command as busy
@@ -255,7 +262,11 @@ mod tests {
         assert_eq!(why(Some(true), "idle", &live("idle", true)), is(Why::Waiting, "waiting"));
         assert_eq!(why(Some(true), "idle", &live("parked", false)), is(Why::Unknown, "parked"), "nothing runs in a parked session");
         assert_eq!(why(Some(false), "idle", &live("idle", true)), is(Why::Stopped, "idle"));
-        assert_eq!(why(Some(false), "idle", &live("busy", true)), None, "it goes on");
+        assert_eq!(why(Some(false), "idle", &live("busy", true)), None, "not yet listed as stopped");
+        let mut ending = false;
+        let w = Session { background: Some(false), ..worker("1") };
+        still(Path::new("no-such-home"), "p", &[started_task(json!({}))], &[w], &live("busy", true), &Recorded::of("p", &["p-1"]), &mut ending);
+        assert!(ending, "looked at again soon");
         assert_eq!(why(None, "ended", &live("stopped", false)), is(Why::Stopped, "gone"));
         assert_eq!(why(None, "busy", &live("stopped", false)), is(Why::Unknown, "gone"), "it crashed: its CLI may start it again");
         assert_eq!(why(None, "idle", &live("idle", true)), is(Why::Unknown, "idle"), "a CLI that does not say");
@@ -285,7 +296,7 @@ mod tests {
     #[test]
     fn only_something_recorded_keeps_a_task_quiet() {
         let w = [worker("1")];
-        let left = |t: Task| still(Path::new("no-such-home"), "p", &[t], &w, &live("idle", true), &Recorded::of("p", &["p-1"])).len();
+        let left = |t: Task| still(Path::new("no-such-home"), "p", &[t], &w, &live("idle", true), &Recorded::of("p", &["p-1"]), &mut false).len();
         assert_eq!(left(started_task(json!({"status": "blocked", "notes": "kept open on purpose"}))), 1);
         assert_eq!(left(started_task(json!({"status": "blocked", "labels": ["review-ready"]}))), 0);
     }

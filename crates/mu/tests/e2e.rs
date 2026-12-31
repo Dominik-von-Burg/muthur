@@ -2901,17 +2901,18 @@ fn a_worker_that_stopped_is_told_at_once_and_one_that_waits_for_its_command_late
     e.act(&sid, &["prompt", "background"]);
     e.mu_session();
     // no regular look comes in this time: only the end of the turn makes one
-    let soon = [("MU_STALL_STOPPED_SECS", "1")];
+    // the CLI lists the worker as busy for a while after its Stop hook asked for a look (muthur-d7x)
+    let soon = [("MU_STALL_STOPPED_SECS", "1"), ("MU_MOCK_LAG_MS", "2000")];
     let out = std::thread::scope(|s| {
         let told = s.spawn(|| e.watch("60", &soon));
         std::thread::sleep(std::time::Duration::from_secs(5));
         assert!(!told.is_finished(), "its command runs");
         // with the same environment: another one would restart the service
-        let env = [soon[0], ("MU_WATCH_SECS", "60")];
+        let env = [soon[0], soon[1], ("MU_WATCH_SECS", "60")];
         assert_eq!(e.run(MOCK, &["claude", "mock", &sid, "prompt", "idle"], &env).code, 0);
         told.join().unwrap()
     });
-    assert!(out.contains(&format!("stalled {task} (alpha)")) && out.contains("worker idle"), "{out}");
+    assert!(out.contains(&format!("stalled {task} (alpha)")) && out.contains("worker idle"), "told: {out:?}\nregistry: {}\nlisted: {}", e.reg(&sid), e.mock_session(&sid));
     assert_eq!(e.watch("5", &soon), "", "once");
     // it goes on right after its turn
     e.act(&sid, &["prompt", "idle", "prompt"]);
