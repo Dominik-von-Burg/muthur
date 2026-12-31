@@ -103,6 +103,15 @@ pub fn is_scheduled(t: &Task) -> bool {
     t.meta("schedule").is_some_and(|s| !s.is_empty()) && !t.has("recurring")
 }
 
+/// Refused, with the command that adopts it, unless the task is MUTHUR's.
+pub(crate) fn adopted(ctx: &Ctx, db: &TaskDb, project: &str, t: &Task) -> Result<(), String> {
+    let id = &t.id;
+    if status::is_mu(t, &db.list_for(id)?, &queue::own(&ctx.home, project)?) {
+        return Ok(());
+    }
+    Err(refuse(format!("{id} is not MUTHUR's yet - when the user wants it done, take it over first: mu respond {project}/{id} --adopt")))
+}
+
 impl Run {
     pub fn reference(&self) -> String {
         format!("{}@{}", self.task, self.id)
@@ -204,7 +213,7 @@ fn add(ctx: &Ctx, c: &cmd::RecurringAdd) -> Result<Value, String> {
 }
 
 fn list(ctx: &Ctx, c: &cmd::RecurringList) -> Result<Value, String> {
-    let (mut out, mut errors) = (vec![], vec![]);
+    let (mut out, mut not_adopted, mut errors) = (vec![], vec![], vec![]);
     let until = ctx.now.checked_add((60 * 86400).seconds()).map_err(|e| e.to_string())?;
     for (p, read) in project_tasks(&ctx.cfg, projects(ctx, c.project.as_deref())?) {
         let read = read.and_then(|i| Ok((i, queue::own(&ctx.home, p["id"].as_str().unwrap_or(""))?)));
@@ -226,8 +235,11 @@ fn list(ctx: &Ctx, c: &cmd::RecurringList) -> Result<Value, String> {
             }
             out.push(v);
         }
+        for t in status::unadopted_duties(&issues, &own) {
+            not_adopted.push(json!({"project": p["id"], "id": t.id, "title": t.title, "schedule": t.metadata["schedule"]}));
+        }
     }
-    Ok(json!({"duties": out, "errors": errors}))
+    Ok(json!({"duties": out, "not_adopted": not_adopted, "errors": errors}))
 }
 
 /// One duty that needs the user now (see `due`).
@@ -350,9 +362,9 @@ pub fn overlay(occs: &mut [Value], runs: &[Run], project: &str, task: &str) {
 
 fn selected(ctx: &Ctx, project: &str, task: &str, date: Option<&str>) -> Result<(Task, String, Vec<String>), String> {
     let db = tasks(ctx, project)?;
-    let own = queue::own(&ctx.home, project)?;
-    let d = db.exactly(task)?.filter(|t| !t.closed() && is_scheduled(t) && own.contains(&t.id)).ok_or_else(|| refuse("No open scheduled task"))?;
+    let d = db.exactly(task)?.filter(|t| !t.closed() && is_scheduled(t)).ok_or_else(|| refuse("No open scheduled task"))?;
     d.not_others()?;
+    adopted(ctx, &db, project, &d)?;
     let occs = occs_of(ctx, project, &d)?;
     let (o, missed) = match date {
         Some(day) => (occs.iter().find(|r| r["due"].as_str().and_then(|s| s.get(..10)) == Some(day)), vec![]),

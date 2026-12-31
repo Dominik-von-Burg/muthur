@@ -396,12 +396,14 @@ Nothing starts by itself: each execution requires the user's Start or Skip in Sc
 For a new private task, the older --title T --what W form creates one ordinary task and registers its schedule.
 example: mu recurring add demo_app demo-1 --schedule 'weekly Wed 10:00 America/Chicago' --prepare-from Mon",
     ),
-    ("recurring list [--project ID]", "list open scheduled tasks and their next dates", "Read-only. Closed tasks suspend their schedules."),
+    ("recurring list [--project ID]", "list open scheduled tasks and their next dates", "Read-only. Closed tasks suspend their schedules.
+not_adopted: tasks with a schedule that are not MUTHUR's, so none of their dates is reported as due. When the user wants one run: mu respond <project>/<id> --adopt."),
     ("recurring due [--json]", "scheduled tasks needing the user now", "Read-only. The prep window and missed dates are shown as before. No automatic starts."),
     (
         "recurring start <project> <task-id> [--date YYYY-MM-DD]",
         "authorize an execution and start its ordinary worker",
         "Uses the existing worker lifecycle and capacity limits; at max_parallel the start waits for a slot.
+refused (2): the task is not MUTHUR's (mu respond <ref> --adopt).
 Output includes run_id. A task can have only one unfinished execution. Never starts before its preparation window.",
     ),
     (
