@@ -119,7 +119,7 @@ impl Updater {
     /// The titlebar's button: None when there is nothing to install.
     pub fn label(&self) -> Option<&'static str> {
         match self.step {
-            Step::Loading(_) => Some("Downloading update\u{2026}"),
+            Step::Loading(_) => Some("Downloading\u{2026}"),
             _ => self.offer().map(|_| "Update"),
         }
     }
