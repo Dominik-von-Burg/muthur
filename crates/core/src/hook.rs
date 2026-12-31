@@ -625,6 +625,16 @@ mod tests {
     #[test]
     fn mu_guard_and_renewal_flow() {
         let Some(h) = temp_home("guard") else { return };
+        let bin = h.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(crate::cmd::platform::MU), "").unwrap();
+        let mut caller = Caller::default();
+        caller.path_first = Some(bin);
+        let cli = adapters::default_agent();
+        let from_coordinator = |event: &str, input: &Value, mu: bool, cfg: &Value| {
+            super::handle_as(cli, &h, &cli.read_event(event, input), cfg, mu, &caller)
+                .map(|a| a.map(|a| cli.answer(&a)).unwrap_or_default())
+        };
         let tp = h.join("t.jsonl");
         let line = |n: u64| json!({"type": "assistant", "message": {"usage": {"input_tokens": 1, "cache_read_input_tokens": n, "cache_creation_input_tokens": 0}}}).to_string();
         std::fs::write(&tp, format!("{}\n", line(1000))).unwrap();
@@ -632,10 +642,10 @@ mod tests {
         sessions::upsert(&h, Session { session_id: "w1".into(), role: "worker".into(), project: "p".into(), task: "p-1".into(), ..Default::default() }).unwrap();
         let cfg = json!({"mu": {"context_limit": 5000, "context_hard_limit": 9000}, "projects": [{"workspace": crate::platform::local("C:/code/demo_app")}]});
         let call = |sid: &str, tool: &str, ti: Value| {
-            handle(
-                &h,
+            from_coordinator(
                 "pretool",
                 &json!({"session_id": sid, "transcript_path": tp.to_string_lossy(), "tool_name": tool, "tool_input": serde_json::from_str::<Value>(&crate::platform::local(&ti.to_string())).unwrap()}),
+                false,
                 &cfg,
             )
             .unwrap()
@@ -645,10 +655,11 @@ mod tests {
         assert_eq!(call("w1", "Read", json!({"file_path": "C:/code/demo_app/a.py"})), "", "ordinary worker tools retain their permissions");
         assert_eq!(call("zz", "Write", json!({"file_path": "C:/x"})), "", "unknown sessions are never guarded");
         // chief#66: with MUTHUR's settings (pretool --mu) an unregistered session or a worker gets nothing; the registered MUTHUR is guarded as usual
-        let as_mu = |sid: &str, tool: &str| handle_as(&h, "pretool", &json!({"session_id": sid, "tool_name": tool, "tool_input": {"command": "mu status"}}), &cfg, true).unwrap();
+        let as_mu = |sid: &str, tool: &str| from_coordinator("pretool", &json!({"session_id": sid, "tool_name": tool, "tool_input": {"command": "mu status"}}), true, &cfg).unwrap();
         assert!(as_mu("zz", "Bash").contains(NOT_REGISTERED_MU), "a second MUTHUR nobody registered is denied");
         assert!(as_mu("w1", "Bash").contains(NOT_REGISTERED_MU), "a worker with MUTHUR's settings is denied");
-        assert_eq!(as_mu("c1", "Bash"), "", "the registered MUTHUR keeps its allowed commands");
+        assert!(as_mu("c1", "Bash").contains("\"permissionDecision\":\"allow\""), "the registered MUTHUR keeps its allowed commands");
+        assert!(handle_as(&h, "pretool", &json!({"session_id": "c1", "tool_name": "Bash", "tool_input": {"command": "mu status"}}), &cfg, true).unwrap().contains("cannot verify mu on PATH"), "a hook without its PATH must be denied");
         assert_eq!(handle_as(&h, "stop", &json!({"session_id": "zz"}), &cfg, true).unwrap(), "", "only the guard denies");
         assert_eq!(mu_state(&h)["rotate"].as_str().unwrap_or(""), "");
         // soft limit: the next prompt requests the renewal
@@ -666,7 +677,7 @@ mod tests {
         assert!(out.contains("Context is at 10k (hard limit 9k)"), "{out}");
         assert_eq!(mu_state(&h)["rotate"], "requested");
         assert!(call("c1", "Write", json!({"file_path": state_dir(&h).join("handoff.md").to_string_lossy()})).contains("\"allow\""), "without asking the user");
-        assert_eq!(call("c1", "Bash", json!({"command": "mu status"})), "");
+        assert!(call("c1", "Bash", json!({"command": "mu status"})).contains("\"permissionDecision\":\"allow\""));
         // the Stop hook still blocks once with the handoff instruction, then marks the renewal ready
         let stop = |active: bool| handle(&h, "stop", &json!({"session_id": "c1", "stop_hook_active": active}), &cfg).unwrap();
         assert!(stop(false).contains("state/handoff.md"));
