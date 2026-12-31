@@ -116,8 +116,8 @@ pub fn row(ui: &mut Ui, p: &Pal, e: &Entry, selected: bool, flash: f32, third: T
                 });
             }
             Third::Live { live, dot, idle_word, reduced, now } => {
-                icons::line(ui, META, 8.0, |ui| {
-                    icons::show(ui, p, e.by, icons::SMALL, "Its worker runs on");
+                // no provider icon: every worker runs on the same one
+                icons::line(ui, META, 0.0, |ui| {
                     live_line(ui, p, live, dot, idle_word, reduced, now);
                 });
             }
@@ -421,6 +421,30 @@ mod tests {
                 assert!((top - bottom).abs() <= 3.0, "{title}, live={live}: top {top}, bottom {bottom}");
             }
         }
+    }
+
+    #[test]
+    fn a_running_row_has_no_provider_icon_and_its_dot_starts_at_the_title() {
+        crate::install_adapters();
+        let ctx = egui::Context::default();
+        let p = Pal::get(false);
+        let mut e = entry();
+        e.by = mu_core::adapters::providers().next().map(|r| r.provider().id());
+        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            row(ui, &p, &e, false, 0.0, Third::Live { live: None, dot: p.ok, idle_word: "Working", reduced: true, now: 0.0 });
+        });
+        let (mut title, mut dot, mut images) = (None, None, 0);
+        for s in &out.shapes {
+            match &s.shape {
+                Shape::Text(t) if t.galley.text() == e.title => title = Some(t.pos.x),
+                Shape::Circle(c) => dot = Some(c.center.x - c.radius),
+                Shape::Mesh(_) => images += 1,
+                Shape::Rect(r) if r.brush.is_some() => images += 1,
+                _ => {}
+            }
+        }
+        assert_eq!(images, 0);
+        assert!((title.unwrap() - dot.unwrap()).abs() <= 0.5, "title {title:?}, dot {dot:?}");
     }
 
     #[test]
