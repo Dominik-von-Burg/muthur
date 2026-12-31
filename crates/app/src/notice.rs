@@ -1,6 +1,6 @@
-//! Tasks that are not up to date: said once, by a mark in the titlebar that opens the details. A source that is only slow is
+//! Tasks that are not up to date: said once, by a text in the titlebar that opens the details. A source that is only slow is
 //! not mentioned. One that stays behind is (neutral), and one that does so for long, or of which nothing is known, is a
-//! warning. The mark is gone with the next good reading.
+//! warning. The text is gone with the next good reading.
 use crate::theme::{Pal, META, SMALL};
 use eframe::egui::{self, RichText, Ui};
 use jiff::Timestamp;
@@ -84,15 +84,15 @@ impl Notice {
     /// What an empty list says instead of claiming that there is nothing, and None when that may be claimed.
     pub fn gap(&self, inbox: &Inbox) -> Option<String> {
         if !inbox.unread.is_empty() {
-            Some("Some tasks are not known. The mark in the top bar says which.".into())
+            Some("Some tasks are not known. The top bar says which.".into())
         } else if self.behind() {
-            Some("Nothing as of the last update. The mark in the top bar says when that was.".into())
+            Some("Nothing as of the last update. The top bar says when that was.".into())
         } else {
             (!inbox.reading.is_empty()).then(|| format!("Still reading the tasks of {}.", inbox.reading.join(", ")))
         }
     }
 
-    /// The popover under the titlebar's mark. True: Retry now was clicked.
+    /// The popover under the titlebar's text. True: Retry now was clicked.
     pub fn details(&self, ui: &mut Ui, p: &Pal) -> bool {
         ui.add(egui::Label::new(RichText::new(self.sentence()).size(SMALL).color(p.text)).wrap());
         ui.add_space(8.0);

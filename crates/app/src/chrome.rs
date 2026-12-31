@@ -93,44 +93,26 @@ fn logo(ui: &mut Ui) {
     }
 }
 
-/// The mark for tasks that are not up to date.
+/// The text for tasks that are not up to date.
 pub struct Mark {
     pub count: usize,
-    /// It lasts, or nothing is known: a triangle in the warning colour, else a clock in the text's.
+    /// It lasts, or nothing is known.
     pub warning: bool,
     pub tip: String,
 }
 
-/// The mark and its count. The two differ in shape, not only in colour.
+impl Mark {
+    /// The two differ in words, not only in colour. That it is projects, the tooltip says.
+    fn text(&self) -> String {
+        format!("{} {}", self.count, if self.warning { "not updating" } else { "delayed" })
+    }
+}
+
 fn mark(ui: &mut Ui, p: &Pal, m: &Mark) -> Response {
-    let count = m.count.to_string();
-    let w = 8.0 + 14.0 + 5.0 + text_w(ui, &count, SMALL) + 8.0;
-    let (full, r) = ui.allocate_exact_size(Vec2::new(w, TITLE_H), Sense::click());
-    let rect = Rect::from_center_size(full.center(), Vec2::new(w, 28.0));
+    let r = tb_link(ui, p, &m.text(), if m.warning { p.warn } else { p.weak });
     let name = format!("{}: {}", if m.warning { "Warning" } else { "Notice" }, m.tip);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &name));
-    let focus = r.has_focus() && crate::theme::kb_focus(ui.ctx());
-    if r.hovered() || focus {
-        ui.painter().rect_filled(rect, 3.0, p.hover);
-    }
-    let color = if m.warning { p.warn } else { p.weak };
-    let at = Pos2::new(rect.left() + 15.0, rect.center().y);
-    let line = Stroke::new(1.5, color);
-    if m.warning {
-        let corner = |x: f32, y: f32| at + Vec2::new(x, y);
-        ui.painter().add(egui::Shape::closed_line(vec![corner(0.0, -7.0), corner(7.5, 6.0), corner(-7.5, 6.0)], line));
-        ui.painter().line_segment([corner(0.0, -2.5), corner(0.0, 1.5)], line);
-        ui.painter().circle_filled(corner(0.0, 3.8), 1.0, color);
-    } else {
-        ui.painter().circle_stroke(at, 6.5, line);
-        ui.painter().line_segment([at + Vec2::new(0.0, -3.5), at], line);
-        ui.painter().line_segment([at, at + Vec2::new(3.0, 1.5)], line);
-    }
-    text_on_line(ui, rect.left() + 27.0, rect.center().y, egui::Align::Min, &count, FontId::proportional(SMALL), color);
-    if focus {
-        ui.painter().rect_stroke(rect, 3.0, Stroke::new(2.0, p.accent), egui::StrokeKind::Inside);
-    }
-    r.on_hover_text(&m.tip).on_hover_cursor(CursorIcon::PointingHand)
+    r.on_hover_text(&m.tip)
 }
 
 /// What the titlebar shows.
@@ -159,9 +141,13 @@ fn text_w(ui: &Ui, text: &str, size: f32) -> f32 {
     ui.fonts_mut(|f| f.layout_no_wrap(text.to_string(), FontId::proportional(size), Color32::WHITE).size().x)
 }
 
+fn link_w(ui: &Ui, text: &str) -> f32 {
+    text_w(ui, text, SMALL) + 16.0
+}
+
 /// A 28 px text button of the titlebar ("Queue 0").
 fn tb_link(ui: &mut Ui, p: &Pal, text: &str, color: Color32) -> Response {
-    let w = text_w(ui, text, SMALL) + 16.0;
+    let w = link_w(ui, text);
     // the full bar height, so it shares the titlebar's centre line wherever the layout puts it; the hover is 28 px
     let (full, r) = ui.allocate_exact_size(Vec2::new(w, TITLE_H), Sense::click());
     let rect = Rect::from_center_size(full.center(), Vec2::new(w, 28.0));
@@ -187,13 +173,17 @@ fn meter_text(ui: &Ui, x: f32, y: f32, text: &str, color: Color32) {
     painter.galley(egui::emath::GuiRounding::round_to_pixels(at, painter.pixels_per_point()), galley, color);
 }
 
+fn meter_w(ui: &Ui, m: &Meter, bar: bool) -> f32 {
+    let val_w = text_w(ui, &m.text, SMALL).max(text_w(ui, "00% left", SMALL));
+    text_w(ui, m.label, SMALL) + 8.0 + if bar { TRACK_W + 8.0 } else { 0.0 } + val_w
+}
+
 /// `bar`: with its bar; without, the label and the text say it.
 fn meter_ui(ui: &mut Ui, p: &Pal, m: &Meter, bar: bool) {
     let low = m.low();
     let label_w = text_w(ui, m.label, SMALL);
-    let val_w = text_w(ui, &m.text, SMALL).max(text_w(ui, "00% left", SMALL));
     let track_w = if bar { TRACK_W + 8.0 } else { 0.0 };
-    let (rect, r) = ui.allocate_exact_size(Vec2::new(label_w + 8.0 + track_w + val_w, TITLE_H), Sense::hover());
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(meter_w(ui, m, bar), TITLE_H), Sense::hover());
     // label, bar and value share one centre line: the letters' middle, not their line box's
     let y = rect.center().y;
     meter_text(ui, rect.left(), y, m.label, p.weak);
@@ -305,7 +295,7 @@ fn control(ui: &mut Ui, kind: Control) -> Response {
     }
 }
 
-/// The titlebar in `rect`. Returns the buttons clicked and where Queue / Scheduled / Backlog / Integrations / Warnings / the tasks mark sit (popups open under them).
+/// The titlebar in `rect`. Returns the buttons clicked and where Queue / Scheduled / Backlog / Integrations / Warnings / the late projects sit (popups open under them).
 pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Rect; 6]) {
     let ctx = ui.ctx().clone();
     let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -322,9 +312,7 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
     let mut clicks = vec![];
     let mut anchors = [Rect::NOTHING; 6];
     // under about 1300 px the meters move closer and "Paste image" shortens to "Image"
-    let narrow = rect.width() < 1300.0;
-    // near the smallest window the meters drop their bars, so the buttons on the left have room with all of them shown
-    let tight = rect.width() < 1200.0;
+    let (first, between, paste) = if rect.width() < 1300.0 { (12.0, 14.0, "Image") } else { (18.0, 22.0, "Paste image") };
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(crate::columns::EDGE);
@@ -388,6 +376,21 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
                 clicks.push(Click::Tasks);
             }
         }
+        // what the buttons on the left leave, and what the right side needs of it
+        let room = ui.available_width();
+        let mut meters: Vec<&Meter> = bar.meters.iter().collect();
+        let need = |ui: &Ui, meters: &[&Meter], bars: bool| {
+            let shown = meters.iter().map(|m| meter_w(ui, m, bars) + between).sum::<f32>();
+            let links = bar.can_paste.then_some(paste).into_iter().chain(bar.update).map(|t| link_w(ui, t)).sum::<f32>();
+            3.0 * CONTROL_W + shown + 14.0 + links
+        };
+        // without room the meters drop their bars, as they do near the smallest window, and then the one with the most left goes
+        let bars = rect.width() >= 1200.0 && need(ui, &meters, true) <= room;
+        while need(ui, &meters, bars) > room {
+            let left = |m: &Meter| m.left.unwrap_or(f64::INFINITY);
+            let Some(most) = (0..meters.len()).max_by(|a, b| left(meters[*a]).total_cmp(&left(meters[*b]))) else { break };
+            meters.remove(most);
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             if control(ui, Control::Close).clicked() {
@@ -399,16 +402,16 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
             if control(ui, Control::Minimize).clicked() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
-            ui.add_space(if narrow { 12.0 } else { 18.0 });
-            for (i, m) in bar.meters.iter().rev().enumerate() {
+            ui.add_space(first);
+            for (i, m) in meters.into_iter().rev().enumerate() {
                 if i > 0 {
-                    ui.add_space(if narrow { 14.0 } else { 22.0 });
+                    ui.add_space(between);
                 }
-                meter_ui(ui, p, m, !tight);
+                meter_ui(ui, p, m, bars);
             }
             ui.add_space(14.0);
             if bar.can_paste {
-                let r = tb_link(ui, p, if narrow { "Image" } else { "Paste image" }, p.weak).on_hover_text("Saves the clipboard image as a PNG and types its path into MUTHUR's prompt");
+                let r = tb_link(ui, p, paste, p.weak).on_hover_text("Saves the clipboard image as a PNG and types its path into MUTHUR's prompt");
                 if r.clicked() {
                     clicks.push(Click::PasteImage);
                 }
@@ -589,7 +592,7 @@ mod tests {
             assert_eq!((q.center().y, b.center().y), (TITLE_H / 2.0, TITLE_H / 2.0), "Queue and Backlog share the titlebar's centre ({width})");
             assert!(q.right() <= d.left() && d.right() <= b.left() && b.right() <= s.left() && [d, s].iter().all(|r| r.center().y == TITLE_H / 2.0), "Queue, Scheduled, Backlog, Integrations");
             assert_eq!(w, Rect::NOTHING, "no Warnings button without warnings");
-            assert_eq!(t, Rect::NOTHING, "no mark while everything is up to date");
+            assert_eq!(t, Rect::NOTHING, "no text while everything is up to date");
         }
         let (_, [_, quiet, ..]) = draw(&bar(0), 1100.0);
         let mark = Mark { count: 5, warning: true, tip: "Tasks of 5 projects last updated 14:32.".into() };
@@ -597,5 +600,75 @@ mod tests {
         assert!(t.left() >= w.right() && t.center().y == TITLE_H / 2.0);
         assert!(d.width() > quiet.width(), "it says how many are due, not only in red");
         assert!(w.left() >= s.right() && w.center().y == TITLE_H / 2.0);
+    }
+
+    /// The painted texts of the titlebar, left to right.
+    fn texts(bar: &Bar, width: f32, scale: f32) -> Vec<(String, Rect)> {
+        fn add(shape: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| add(s, out)),
+                _ => {}
+            }
+        }
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx);
+        let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0))), ..Default::default() };
+        input.viewports.get_mut(&input.viewport_id).unwrap().native_pixels_per_point = Some(scale);
+        let out = ctx.run_ui(input, |ui| {
+            titlebar(ui, &Pal::get(false), Rect::from_min_size(Pos2::ZERO, Vec2::new(width, TITLE_H)), bar);
+        });
+        let mut found = vec![];
+        out.shapes.iter().for_each(|s| add(&s.shape, &mut found));
+        found.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+        found
+    }
+
+    #[test]
+    fn waiting_and_warning_say_different_words() {
+        let text = |warning| Mark { count: 5, warning, tip: String::new() }.text();
+        assert_eq!([text(false), text(true)], ["5 delayed", "5 not updating"]);
+    }
+
+    #[test]
+    fn nothing_overlaps_with_every_item_shown() {
+        for width in [1080.0, 1199.0, 1299.0, 1440.0, 1920.0] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                for (warning, update) in [(false, "Update"), (true, "Update"), (true, "Downloading\u{2026}")] {
+                    let found = texts(&Bar { update: Some(update), ..full(warning) }, width, scale);
+                    for (a, b) in found.iter().zip(&found[1..]) {
+                        assert!(a.1.right() + 6.0 <= b.1.left(), "{} over {} at {width} x{scale}: {found:?}", a.0, b.0);
+                    }
+                    assert!(found.last().unwrap().1.right() <= width);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn meters_stay_while_there_is_room_and_the_lowest_longest() {
+        let labels = |bar: &Bar, width| texts(bar, width, 1.0).into_iter().map(|t| t.0).filter(|t| ["Session", "Week", "Context"].contains(&t.as_str())).collect::<Vec<_>>();
+        let late = || Some(Mark { count: 5, warning: true, tip: String::new() });
+        assert_eq!(labels(&Bar { tasks: late(), ..bar(0) }, 1200.0), ["Session", "Week", "Context"]);
+        let mut full = Bar { tasks: late(), update: Some("Update"), ..bar(3) };
+        full.meters[1].left = Some(0.1);
+        let left = labels(&full, 1080.0);
+        assert!(left.len() < 3 && left.contains(&"Week".to_string()), "{left:?}");
+    }
+
+    /// Everything at once, with long texts.
+    fn full(warning: bool) -> Bar<'static> {
+        let w = |name: &'static str| Window { name, used_pct: 0.0, resets_at: Some(3600), len_secs: 5 * 3600 };
+        Bar {
+            unknown: true,
+            status: "Waiting",
+            queue: 12,
+            due: 12,
+            backlog: 123,
+            tasks: Some(Mark { count: 12, warning, tip: String::new() }),
+            meters: meters(Some(1000), Some(200_000), &[w("Session"), w("Weekly")], 0),
+            update: Some("Update"),
+            ..bar(12)
+        }
     }
 }
