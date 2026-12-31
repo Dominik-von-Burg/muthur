@@ -738,7 +738,7 @@ fn agent_start_refusals_and_failed_launches() {
     // a live worker, max_parallel, closed tasks, shutdown
     let o = e.mu(&["agent", "start", "alpha", &t1]);
     assert!(o.code == 2 && o.stderr.contains("already has a live worker"), "{}", o.stderr);
-    assert_eq!(e.ok(&["agent", "start", "alpha", &t2])["reason"], "waiting for a free worker slot, 1 of 1 busy");
+    assert_eq!(e.ok(&["agent", "start", "alpha", &t2])["reason"], "waiting for a free worker slot: 1 of 1 workers running");
     assert_eq!(e.bd(&["close", &t2, "-r", "not needed"]).code, 0);
     let o = e.mu(&["agent", "start", "alpha", &t2]);
     assert!(o.code == 2 && o.stderr.contains("is closed"), "{}", o.stderr);
@@ -1813,7 +1813,7 @@ fn a_start_without_a_free_slot_waits_and_starts_once() {
     e.ok(&["agent", "start", "alpha", &a]);
 
     let v = e.ok(&["agent", "start", "alpha", &b, "--note", "Mind the gap", "--model", "haiku", "--effort", "low"]);
-    assert_eq!((v["waiting"].as_bool(), v["reason"].as_str()), (Some(true), Some("waiting for a free worker slot, 1 of 1 busy")), "{v}");
+    assert_eq!((v["waiting"].as_bool(), v["reason"].as_str()), (Some(true), Some("waiting for a free worker slot: 1 of 1 workers running")), "{v}");
     let rid = v["request"]["id"].as_str().unwrap().to_string();
     let r = action(&e, &rid);
     assert_eq!((r["phase"].as_str(), r["status"].as_str()), (Some("open"), Some("queued")), "{r}");
@@ -1957,30 +1957,23 @@ fn started_by_itself(e: &Env, id: &str) {
 }
 
 #[test]
-fn ready_tasks_start_by_themselves_one_after_the_other() {
-    // max_parallel is 3: the queue still runs one task at a time
+fn ready_tasks_start_by_themselves_and_fill_every_free_slot() {
     let e = Env::with("auto", 3);
+    // a registry from before: the retired setting still loads and limits nothing
+    let yaml = e.home.join("projects.yaml");
+    std::fs::write(&yaml, std::fs::read_to_string(&yaml).unwrap().replace("    max_parallel: 3\n", "    max_parallel: 3\n    queue_parallel: 1\n")).unwrap();
     // nobody calls anything but `task add`, which looks at the queue itself
     let a = e.ok(&["task", "add", "alpha", "--title", "First", "--model", "haiku"])["id"].as_str().unwrap().to_string();
     started_by_itself(&e, &a);
     assert!(e.mock_sessions()[0]["model"].as_str().unwrap().contains("haiku"), "with the model stored on it");
-    let [b, c] = ready_tasks(&e, ["Second", "Third"]);
+    let [b, c, d] = ready_tasks(&e, ["Second", "Third", "Fourth"]);
     resume_quietly(&e);
-    assert_eq!(run_queue(&e), json!({"started": [], "waiting": [], "failed": []}), "one worker runs");
-    assert_eq!(line_up(&e), (vec![b.clone(), c.clone()], vec![]));
+    assert_eq!(run_queue(&e)["started"], json!([b, c]), "top first, up to the limit");
+    assert_eq!(run_queue(&e), json!({"started": [], "waiting": [], "failed": []}), "three run");
+    assert_eq!(line_up(&e), (vec![d.clone()], vec![]));
     finish(&e, &a);
-    assert_eq!(run_queue(&e)["started"], json!([b]));
-    assert_eq!(run_queue(&e)["started"], json!([]));
-    // the user may start more than the queue does; every worker counts for it
-    e.ok(&["agent", "start", "alpha", &c]);
-    assert_eq!(line_up(&e), (vec![], vec![]), "started: it left the queue");
-    // more at a time is a setting; the app's refresh is the other trigger
-    e.ok(&["config", "set", "--project", "alpha", "queue_parallel", "3"]);
-    let [d, f] = ready_tasks(&e, ["Fourth", "Fifth"]);
-    resume_quietly(&e);
-    desktop_ok(&e, json!("look"));
-    started_by_itself(&e, &d);
-    assert_eq!([&a, &b, &c, &d, &f].map(|t| sessions_of(&e, t)), [1, 1, 1, 1, 0]);
+    assert_eq!(run_queue(&e)["started"], json!([d]));
+    assert_eq!([&a, &b, &c, &d].map(|t| sessions_of(&e, t)), [1, 1, 1, 1]);
 }
 
 #[test]
@@ -2072,10 +2065,10 @@ fn order_hold_and_pause_are_kept_and_obeyed() {
     e.ok(&["agent", "start", "alpha", &b]);
     finish(&e, &b);
     desktop_ok(&e, json!({"Hold": ["alpha", a]}));
-    // resuming starts the first one that is still Ready
+    // resuming starts those still Ready, up to the two the project may run
     desktop_ok(&e, json!({"PauseQueue": false}));
     started_by_itself(&e, &c);
-    assert_eq!([&a, &b, &c, &d].map(|t| sessions_of(&e, t)), [0, 1, 1, 0]);
+    assert_eq!([&a, &b, &c, &d].map(|t| sessions_of(&e, t)), [0, 1, 1, 1]);
 }
 
 #[test]
@@ -2188,7 +2181,8 @@ fn a_failed_start_goes_on_hold_with_the_reason_and_the_next_one_starts() {
 
 #[test]
 fn runs_at_the_same_time_and_interrupted_ones_never_start_a_task_twice() {
-    let e = Env::with("twice", 3);
+    // one slot: runs at the same moment do not go over it either
+    let e = Env::with("twice", 1);
     let [a, b] = ready_tasks(&e, ["One", "Two"]);
     resume_quietly(&e);
     std::thread::scope(|s| {
@@ -2936,13 +2930,13 @@ fn config_reads_changes_and_refuses_projects_yaml_settings() {
 }
 
 #[test]
-fn project_remove_and_new_projects_default_to_ten_workers() {
+fn project_remove_and_new_projects_default_to_two_workers() {
     let e = Env::new("project-remove");
     let ws2 = e.root.join("ws").join("beta");
     let w = fwd(&ws2);
     let a = e.ok(&["project", "add", "beta", "--workspace", &w]);
-    assert_eq!(a["entry"]["max_parallel"], 10);
-    assert_eq!(e.ok(&["config", "get", "--project", "beta", "max_parallel"])["value"], 10);
+    assert_eq!(a["entry"]["max_parallel"], 2);
+    assert_eq!(e.ok(&["config", "get", "--project", "beta", "max_parallel"])["value"], 2);
     let before = std::fs::read_to_string(e.home.join("projects.yaml")).unwrap();
     let d = e.ok(&["project", "remove", "beta", "--dry-run"]);
     assert_eq!(d["dry_run"], true);
@@ -5427,7 +5421,7 @@ fn the_inbox_and_the_app_say_unknown_when_tasks_could_not_be_read() {
 fn the_queue_is_not_tidied_from_a_read_that_failed_or_came_back_empty() {
     // the three ways `bd` fails, and a `bd` that answers with a well-formed list of no tasks at all
     in_each_trouble(&["fail", "empty", "hang", "no-tasks"], |mode| {
-        let e = Env::new(&format!("unread-queue-{mode}"));
+        let e = Env::with(&format!("unread-queue-{mode}"), 1);
         let [a, b] = ready_tasks(&e, ["First in line", "Second in line"]);
         // one whose start failed earlier: it waits on hold with the reason
         let held = e.new_task("Could not start");

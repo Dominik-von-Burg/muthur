@@ -540,8 +540,9 @@ const TASK: &[Cmd] = &[
         "record a MUTHUR task; it goes to the bottom of the queue and starts by itself when it is its turn",
         "WRITES: one task, assigned to the user and open until a worker starts; that it is MUTHUR's, and its place, in state/queue.json.
 The normal way to get work done. Write the description so a worker can start from cold (goal, where, constraints).
-The queue (mu task list, Queue in mu-app) starts a project's Ready tasks by itself, top first and one after the other: the next one goes
-when fewer workers run in the project than its queue_parallel setting (1 unless set, never above max_parallel). The worker of
+The queue (mu task list, Queue in mu-app) starts a project's Ready tasks by itself, top first, while fewer workers run in the
+project than its max_parallel setting (2 unless set), however they were started. Tasks that must not run together wait through a
+dependency. The worker of
 a closed task ends by itself once it is idle. A task that waits for another
 one (the command is in mu help workers) keeps its place and holds up nothing. Nothing starts by itself while the queue is paused, during a shutdown,
 while MUTHUR's context is being renewed, or with 95% of a plan limit used.
@@ -664,7 +665,7 @@ old file is kept in state/projects.yaml.bak. Do it only when the user asked for 
 Which task systems a project has is no setting: MUTHUR finds them (the database in the folder, the issues of its repository, by pr or
   the origin) and shows the tasks of all of them.
 entry: id, name (default: the id), workspace, pr (default none),
-  worktree (true when there is a git repo with a github pr), max_parallel (default 10). Add workflows with mu config add.
+  worktree (true when there is a git repo with a github pr), max_parallel (default 2). Add workflows with mu config add.
 flags:
   --workspace PATH   absolute folder of the project (stored with forward slashes)
   --name N           what the user calls it
@@ -672,7 +673,7 @@ flags:
   --git              git init the folder
   --pr SPEC          'none' or 'github <owner/repo> <default-branch>' (needs --git; push and the GitHub repo are up to you)
   --no-database      set up no task database. MUTHUR then creates no task of its own there (mu project setup-tasks sets one up later)
-  --max-parallel N   concurrent workers, 1 to 10 (default 10)
+  --max-parallel N   concurrent workers, 1 to 10 (default 2)
   --stealth          the files of the task database stay out of git
   --dry-run          check everything and print what would happen; change nothing
 refused (2): bad id or flag, the id or the workspace is already registered, PATH exists and is not empty.
@@ -742,7 +743,7 @@ const CONFIG: &[Cmd] = &[
 entry. With KEY: {setting, project, value, set}.
 keys without --project: timezone, attention_labels, mu_repo, mu.context_limit,
   mu.context_hard_limit, mu.agent_provider, mu.worktree_folder, providers.<provider>.<setting>
-keys with --project ID: name, workspace, pr, attention_labels, worktree, worktree_folder, max_parallel, queue_parallel,
+keys with --project ID: name, workspace, pr, attention_labels, worktree, worktree_folder, max_parallel,
   workflows (the id never changes), and those of the provider settings that a project can have for itself
 providers.<provider>.<setting>: a setting of an agent CLI, task system or code host, e.g. providers.claude.coordinator_model. A wrong name is
   answered with the known ones. Without --project it counts for every project that has no value of its own
@@ -755,7 +756,7 @@ example: mu config get --project web-dashboard max_parallel",
 The whole file is written back in a standard layout: every setting and value stays, comments and hand formatting are lost. A file
 that is unreadable, invalid or cannot be written back without loss is left as it is (atomic write). A missing key is added; a missing mu:
 section is created. Values are checked: timezone is an IANA name; pr is
-'none' or 'github <owner/repo> <branch>'; max_parallel and queue_parallel 1 to 10; worktree true|false; worktree_folder (and mu.worktree_folder
+'none' or 'github <owner/repo> <branch>'; max_parallel 1 to 10; worktree true|false; worktree_folder (and mu.worktree_folder
 for all projects) a folder inside the project for its worktrees, else .mu/worktrees (OpenAI Codex protects .git, .agents and .codex: its workers could not
 write in a worktree there); mu.agent_provider the agent CLI of the MUTHUR session and all workers,
 one that can run both, and only while no session is open: with one open the user changes it in the app; workspace an existing absolute folder not used by another project; context limits whole numbers with context_limit below context_hard_limit; a provider's setting what that provider
@@ -775,7 +776,7 @@ example: mu config set --project web-dashboard max_parallel 4",
         "WRITES projects.yaml like mu config set. Removes the key. The key must be set. This also removes a key of a
 project, of mu: or of a provider that is still in the file although MUTHUR no longer knows it.
 flags and output: as mu config set.
-example: mu config unset --project web-dashboard queue_parallel",
+example: mu config unset --project web-dashboard max_parallel",
     ),
     (
         "config add [--project ID] KEY VALUE [--dry-run]",

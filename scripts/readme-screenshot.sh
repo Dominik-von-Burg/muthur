@@ -56,8 +56,7 @@ projects:
     workspace: $scratch/atlas
     pr: none
     worktree: false
-    max_parallel: 3
-    queue_parallel: 1
+    max_parallel: 1
 YAML
 python3 - "$HOME/.claude.json" "$MU_HOME" "$scratch/atlas" <<'PY'
 import json, sys
