@@ -169,6 +169,7 @@ answers, the task gets one note with the question and the answer. The question e
 It appears in the mu inbox and the app, with its files: a click shows Markdown, images and scripts in the app and opens anything else in its own program.
 A question about a file always gets that file: nobody can judge a slide or a draft from its description. The user is shown the copy, so the content they decide on
 stays the one from the question; when the original changes or disappears later, they are told. An approval whose --content can no longer be shown is refused.
+Give options and a recommendation unless the question is truly open.
 flags:
   --question T    the question
   --context T     the facts needed to decide
@@ -185,7 +186,7 @@ flags:
 output: {id: the request, r12, project, task, replaces, digest, next}
 refused (2): no such task or a closed one, no --question, bad --options JSON, --recommend not an option key, unreadable --content or --file, a folder, a web page without --name, --replaces that is no question.
 example: mu ask web-dashboard web-12 --question \"Post the sprint summary to Jira WEB-77?\" --approval --action \"jira-comment: WEB-77\" --content C:/tmp/summary.md --name \"Sprint summary\"
-example: mu ask web-dashboard web-12 --question \"Is this slide ready to send?\" --approval --file \"C:/work/Q4 deck.pptx\" --name \"Q4 deck\"",
+example: mu ask web-dashboard web-12 --question \"Which date format should the report use?\" --options '[{\"key\":\"A\",\"label\":\"2026-12-31\"},{\"key\":\"B\",\"label\":\"31.12.2026\"}]' --recommend A",
 )];
 
 const SHUTDOWN: &[Cmd] = &[(
