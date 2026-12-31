@@ -232,7 +232,7 @@ fn attend(shared: &Arc<Shared>, mut connection: ipc::Connection) {
     let mut change = None;
     let mut later = None;
     let served = ipc::serve(&mut connection, |m| {
-        let ipc::Message { request, cwd, input, caller, sessions, .. } = m;
+        let ipc::Message { request, cwd, input, caller, sessions, path_first, .. } = m;
         let ends = matches!(&request, Request::Hook(h) if h.event.as_deref() == Some("session-end"));
         // the other hooks go on while MUTHUR closes: its session is still there then. Some wait for hours, so none is waited for
         if ends || !matches!(request, Request::Hook(_) | Request::StatusLine(_)) {
@@ -246,6 +246,7 @@ fn attend(shared: &Arc<Shared>, mut connection: ipc::Connection) {
             false => Presence::Gone,
         });
         caller.sessions = sessions;
+        caller.path_first = path_first;
         let call = Call::new(cwd, input, caller);
         if ends {
             // the agent CLI gives all hooks of a session's end a second or two: it hears that this arrived, the work comes after

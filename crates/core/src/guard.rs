@@ -337,42 +337,47 @@ fn any_shell(cmd: &str, cwd: &str, home: &Path) -> Option<Vec<String>> {
     }
     let plain = |w: &str| w.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     // Bash would take `a=b/mu.exe` for a variable
-    let known = if program.contains('/') { !program.contains('=') && own_program(program, &home.join("bin")) } else { plain(program) };
+    let known = if program.contains('/') { !program.contains('=') && own_program(program, &home.join("bin"), false) } else { plain(program) };
     known.then_some(t)
 }
 
 /// Is `program`, with forward slashes, MUTHUR's own in its folder `mu_dir`? No other file of that name, wherever it is.
-fn own_program(program: &str, mu_dir: &Path) -> bool {
-    let exe = mu_dir.join(crate::cmd::platform::MU);
-    if program != crate::cmd::platform::MU_TYPED {
-        return program == paths::slashes(&exe.to_string_lossy());
+fn own_program(program: &str, mu_dir: &Path, verified_mu: bool) -> bool {
+    if program == crate::cmd::platform::MU_TYPED {
+        return verified_mu;
     }
-    // Never grant a bare command the packaged CLI's permissions if PATH has changed.
-    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).next()).as_deref() == Some(mu_dir)
-        && exe.symlink_metadata().is_ok_and(|m| m.is_file())
+    program == paths::slashes(&mu_dir.join(crate::cmd::platform::MU).to_string_lossy())
+}
+
+/// Check the hook's PATH, not the service's. The packaged CLI must exist and the first entry must be its folder.
+pub fn verifies_mu_path(bin: &Path, path_first: Option<&Path>) -> bool {
+    let Some(first) = path_first.filter(|p| p.is_absolute()) else { return false };
+    let Ok(bin_path) = paths::canonical(bin) else { return false };
+    paths::canonical(first).is_ok_and(|p| p == bin_path)
+        && bin.join(crate::cmd::platform::MU).symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
 /// Native settings can also allow mu, so refuse a mismatched PATH before returning to the provider.
-pub fn wrong_mu_path(call: &ToolCall, bin: &Path) -> bool {
+pub fn wrong_mu_path(call: &ToolCall, verified_mu: bool) -> bool {
     let bare = match call {
         ToolCall::Shell(Some(cmd)) => crate::shell::calls(cmd).iter().any(|c| c.program == crate::cmd::platform::MU_TYPED),
         ToolCall::PowerShell(Some(cmd)) | ToolCall::AnyShell { command: Some(cmd), .. } =>
             powershell::command(cmd).is_some_and(|t| t[0] == crate::cmd::platform::MU_TYPED),
         _ => false,
     };
-    bare && !own_program(crate::cmd::platform::MU_TYPED, bin)
+    bare && !verified_mu
 }
 
 /// May a call that passed the guard run without asking the user? Only one plain command: MUTHUR's own program in its folder
 /// `mu_dir`, or one that begins with the words of `commands`. The rest is up to the CLI and the user's settings in it.
-pub fn unasked(call: &ToolCall, mu_dir: &Path, commands: &[&str]) -> bool {
+pub fn unasked(call: &ToolCall, mu_dir: &Path, commands: &[&str], verified_mu: bool) -> bool {
     let cmd = match call {
         // plain words mean the same in Bash; a backslash does not
         ToolCall::Shell(Some(cmd)) if !cmd.contains('\\') => cmd,
         ToolCall::PowerShell(Some(cmd)) | ToolCall::AnyShell { command: Some(cmd), .. } => cmd,
         _ => return false,
     };
-    powershell::command(cmd).is_some_and(|t| own_program(&t[0], mu_dir) || commands.iter().any(|k| k.split(' ').enumerate().all(|(i, w)| t.get(i).is_some_and(|x| x == w))))
+    powershell::command(cmd).is_some_and(|t| own_program(&t[0], mu_dir, verified_mu) || commands.iter().any(|k| k.split(' ').enumerate().all(|(i, w)| t.get(i).is_some_and(|x| x == w))))
 }
 
 /// Does this call write MUTHUR's handoff, which its session may do unasked on every CLI? Exactly that file under its plain name, and it
@@ -492,7 +497,7 @@ mod tests {
         for tool in ["Bash", "PowerShell"] {
             let c = call(tool, &json!({"command": "gh pr merge 7 -R acme/alpha --merge"}));
             assert!(super::mu_tool_policy(&c, &ctx(1000)).unwrap().contains("Delegate the merge"));
-            assert!(!unasked(&c, Path::new("."), &["gh pr view"]));
+            assert!(!unasked(&c, Path::new("."), &["gh pr view"], false));
             assert!(super::mu_tool_policy(&c, &ctx(250_000)).is_some());
         }
     }
@@ -747,11 +752,18 @@ mod tests {
         assert_eq!(said(&format!("{mu} status")), Some(no_any_shell()));
         std::fs::remove_file(home.join("mu.bat")).unwrap();
         let dir = home.join("bin");
-        assert!(!unasked(&run(&format!("{mu} status"), &home), &dir, &[]) && unasked(&run("bd list", &home), &dir, &["bd"]) && !unasked(&run("gh pr view 3", &home), &dir, &["bd"]));
+        let bare = run(&format!("{mu} status"), &home);
+        assert!(!super::verifies_mu_path(&dir, None));
+        assert!(!super::verifies_mu_path(&dir, Some(&home)));
+        assert!(super::verifies_mu_path(&dir, Some(&dir)));
+        assert!(super::wrong_mu_path(&bare, false));
+        assert!(!super::wrong_mu_path(&bare, true));
+        assert!(unasked(&bare, &dir, &[], true));
+        assert!(!unasked(&run(&format!("{mu} status"), &home), &dir, &[], false) && unasked(&run("bd list", &home), &dir, &["bd"], false) && !unasked(&run("gh pr view 3", &home), &dir, &["bd"], false));
         // A merge belongs to the worker, even when the command names a reviewed head.
         let merge = format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {}", "a".repeat(40));
         assert!(said(&merge).unwrap().contains("Delegate the merge"));
-        assert!(!unasked(&run(&merge, &home), &dir, &["bd", "gh pr view"]));
+        assert!(!unasked(&run(&merge, &home), &dir, &["bd", "gh pr view"], false));
         // the hard limit leaves mu.exe only
         let full = PolicyCtx { tokens: 210_000, ..c };
         assert_eq!(super::mu_tool_policy(&run(&format!("{mu} status"), &home), &full), None);
@@ -810,8 +822,8 @@ mod tests {
     #[test]
     fn what_the_guard_lets_run_unasked() {
         let dir = ctx(1000).home.join("bin");
-        assert!(super::wrong_mu_path(&ToolCall::Shell(Some("mu status".into())), &dir));
-        let may = |call: &ToolCall| unasked(call, &dir, &["gh pr view", "bd"]);
+        assert!(super::wrong_mu_path(&ToolCall::Shell(Some("mu status".into())), false));
+        let may = |call: &ToolCall| unasked(call, &dir, &["gh pr view", "bd"], false);
         let both = |cmd: &str| [ToolCall::PowerShell(Some(cmd.into())), ToolCall::Shell(Some(cmd.into()))].map(|x| may(&x));
         let exe = local("C:/mu/home/bin/mu.exe status");
         for cmd in [exe.as_str(), "gh pr view 3", "bd list"] {
@@ -955,7 +967,7 @@ mod tests {
         assert!(!denied("Agent", json!({"prompt": "x"})));
         let unavailable = ToolCall::Subagent { available: false };
         assert_eq!(super::mu_tool_policy(&unavailable, &ctx(1000)).as_deref(), Some(NO_SUBAGENT));
-        assert!(!unasked(&call("Agent", &json!({"model": "opus"})), Path::new("."), &[]));
+        assert!(!unasked(&call("Agent", &json!({"model": "opus"})), Path::new("."), &[], false));
         assert_eq!(pol("mcp__claude_ai_Atlassian__search", json!({})).as_deref(), Some(NO_MCP));
         for t in ["WebFetch", "WebSearch", "SendMessage", "ListAgents", "TodoWrite", "Skill", "ToolSearch"] {
             assert!(!denied(t, json!({"url": "https://x"})), "{t}");

@@ -233,7 +233,7 @@ fn set_acting(home: &Path, s: &Session, id: &str, what: &str) {
     }
 }
 
-fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, call: &ToolCall, cfg: &Value) -> Result<Option<Answer>, String> {
+fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, call: &ToolCall, cfg: &Value, caller: &Caller) -> Result<Option<Answer>, String> {
     if s.role == "worker" {
         return Ok(on_worker_call(home, s, call));
     }
@@ -262,10 +262,11 @@ fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, c
         return Ok(Some(Answer::Deny(r)));
     }
     let bin = home.join("bin");
-    if guard::wrong_mu_path(call, &bin) {
+    let verified_mu = guard::verifies_mu_path(&bin, caller.path_first.as_deref());
+    if guard::wrong_mu_path(call, verified_mu) {
         return Ok(Some(Answer::Deny("MUTHUR cannot verify mu on PATH. Restart the coordinator.".into())));
     }
-    let permitted = guard::unasked(call, &bin, &coordinator_commands()) || guard::writes_handoff(call, home);
+    let permitted = guard::unasked(call, &bin, &coordinator_commands(), verified_mu) || guard::writes_handoff(call, home);
     Ok(permitted.then(|| Answer::Allow("MUTHUR's guard allows this".into())))
 }
 
@@ -312,10 +313,10 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
             set_state(home, &id, "busy", |s| s.turn_at = now())?;
             check_context(cli, home, &s, input, cfg)?;
         }
-        Event::Tool(call) => return on_pretool(cli, home, &s, input, call, cfg),
+        Event::Tool(call) => return on_pretool(cli, home, &s, input, call, cfg, caller),
         // a worker's permission requests come as `Event::Asks`
         Event::MayRun(call) if s.role == sessions::COORDINATOR => {
-            let answer = match on_pretool(cli, home, &s, input, call, cfg)? {
+            let answer = match on_pretool(cli, home, &s, input, call, cfg, caller)? {
                 Some(Answer::Allow(_)) => Some(Answer::AllowPrompt),
                 Some(Answer::Deny(why)) => Some(Answer::DenyPrompt(why)),
                 _ => None,
@@ -699,8 +700,10 @@ mod tests {
         assert!(rules.len() > 10, "{rules:?}");
         let ruled = |cmd: &str| rules.iter().any(|r| cmd == r || cmd.starts_with(&format!("{r} ")));
         let s = Session { session_id: "c1".into(), role: sessions::COORDINATOR.into(), ..Default::default() };
+        let mut caller = Caller::default();
+        caller.path_first = Some(dir.clone());
         let yes = |call: ToolCall| {
-            matches!(on_pretool(cli, &h, &s, &HookInput { session_id: "c1".into(), log: String::new(), event: Event::Other }, &call, &json!({"mu_repo": "acme/muthur"})), Ok(Some(Answer::Allow(_))))
+            matches!(on_pretool(cli, &h, &s, &HookInput { session_id: "c1".into(), log: String::new(), event: Event::Other }, &call, &json!({"mu_repo": "acme/muthur"}), &caller), Ok(Some(Answer::Allow(_))))
         };
         let exe = crate::paths::slashes(&dir.join(crate::cmd::platform::MU).to_string_lossy());
         let mu = crate::cmd::platform::MU;
