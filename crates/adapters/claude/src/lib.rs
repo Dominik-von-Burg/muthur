@@ -150,9 +150,6 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
     fn context_in_log(&self, log: &Path) -> Option<Context> {
         hooks::transcript_context(log).map(|tokens| Context { tokens, window: None })
     }
-    fn is_command_output(&self, path: &Path) -> bool {
-        hooks::is_task_output(path, &std::env::temp_dir())
-    }
     fn read_status(&self, input: &Value) -> StatusLine {
         hooks::read_status(input)
     }

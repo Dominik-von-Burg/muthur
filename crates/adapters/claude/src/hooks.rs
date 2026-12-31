@@ -138,12 +138,6 @@ pub fn tool_call(tool: &str, input: &Value) -> ToolCall {
     }
 }
 
-/// The output of a command that runs in the background: `<temp>/claude/.../tasks/<id>.output`.
-pub fn is_task_output(p: &Path, temp: &Path) -> bool {
-    let s = p.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
-    mu_core::paths::is_within(p, temp) && s.contains("/claude/") && s.contains("/tasks/") && s.ends_with(".output")
-}
-
 /// The JSON of the status line (https://code.claude.com/docs/en/statusline): the context of the last answer (input, cache creation
 /// and cache read), the window, and the limits of the plan. A user without a plan has none; none is per model.
 pub fn read_status(v: &Value) -> StatusLine {
@@ -406,15 +400,6 @@ mod tests {
         let plan = s.plan.unwrap();
         assert_eq!((plan.session.map(|u| (u.percent, u.resets_at)), plan.week), (Some((21.0, 12)), None));
         assert_eq!(read_status(&json!({"context_window": {"current_usage": null, "context_window_size": 0}})), StatusLine::default());
-    }
-
-    #[test]
-    fn task_output_files() {
-        let t = std::env::temp_dir();
-        assert!(is_task_output(&t.join("claude/abc/def/tasks/b5e6.output"), &t));
-        assert!(!is_task_output(&t.join("claude/abc/def/tasks/b5e6.txt"), &t));
-        assert!(!is_task_output(&t.join("other/tasks/b5e6.output"), &t));
-        assert!(!is_task_output(Path::new("C:/work/demo_app/claude/tasks/x.output"), &t));
     }
 
     #[test]
