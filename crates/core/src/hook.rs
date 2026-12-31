@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 const LOG: &str = "hook.log";
 const LOG_MAX: u64 = 64 * 1024;
+// Accept the retired denied event from older worker settings as a no-op.
 const EVENTS: [&str; 10] = ["session-start", "prompt", "stop", "notification", "session-end", "pretool", "ran", "denied", "permission", "after-turn"];
 const HANDOFF: &str =
     "This session's context is full: a fresh session takes over after this turn. What is in no task and not in MUTHUR yet goes into state/handoff.md, which the next session is given.";
@@ -198,33 +199,6 @@ fn request_renewal(m: &mut Map<String, Value>) {
     }
 }
 
-/// A worker's call is never denied: MUTHUR only relays a specific native permission decision the user made.
-/// A workflow approval is not a native permission grant.
-fn on_worker_call(home: &Path, s: &Session, call: &ToolCall) -> Option<Answer> {
-    // what an unnamed shell makes of it is not certain: the user is asked, with what the CLI says then
-    if matches!(call, ToolCall::AnyShell { .. }) {
-        return None;
-    }
-    // the one call the user allowed once in the app, after the agent CLI's own check had refused it
-    let allowed = permit::attempt(home, s, call).unwrap_or_else(|e| {
-        log(home, &format!("pretool: requests unreadable, nothing allowed once: {e}"));
-        None
-    });
-    allowed.map(|id| {
-        log(home, &format!("pretool: a command of {} allowed once by the user ({id})", s.task));
-        acting(home, s, &id, call);
-        Answer::Allow(format!("allowed once by the user in MUTHUR's app ({id})"))
-    })
-}
-
-/// The worker is about to do what the user allowed with request `id`. Until its turn is over it may still be doing it: if MUTHUR
-/// closes meanwhile, the result is not known.
-fn acting(home: &Path, s: &Session, id: &str, call: &ToolCall) {
-    if let Some(what) = call.command_line() {
-        set_acting(home, s, id, what);
-    }
-}
-
 fn set_acting(home: &Path, s: &Session, id: &str, what: &str) {
     let done = sessions::update(home, |list| {
         list.iter_mut().filter(|x| x.session_id == s.session_id).for_each(|x| x.acting = format!("{id} {what}"));
@@ -237,7 +211,7 @@ fn set_acting(home: &Path, s: &Session, id: &str, what: &str) {
 
 fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, call: &ToolCall, cfg: &Value, caller: &Caller) -> Result<Option<Answer>, String> {
     if s.role == "worker" {
-        return Ok(on_worker_call(home, s, call));
+        return Ok(None);
     }
     if let Some(cmd) = call.command_line() {
         crate::observe::will_run(cfg, cmd);
@@ -370,11 +344,6 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
         Event::NeedsPermission(what) => {
             set_state(home, &id, "waiting", |s| s.waiting_for = what.clone())?;
         }
-        Event::Refused(r) => {
-            if s.role == "worker" && !s.ended() {
-                permit::refused(home, &s, r)?;
-            }
-        }
         Event::Asks(r) => {
             if s.role == "worker" && !s.ended() {
                 let answer = permit::ask(home, &s, r, caller)?;
@@ -384,8 +353,8 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
                 return Ok(answer.map(|(_, a)| a));
             }
         }
-        Event::AfterTurn => {
-            let text = if s.role == sessions::COORDINATOR { crate::watch::wait(home, &id, caller) } else { permit::wait(home, &id, caller) };
+        Event::AfterTurn if s.role == sessions::COORDINATOR => {
+            let text = crate::watch::wait(home, &id, caller);
             return Ok(text.map(Answer::Wake));
         }
         Event::Idle => {
@@ -402,7 +371,7 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
                 log(home, &format!("usage snapshot for {id} failed: {e}"));
             }
         }
-        Event::Other => {}
+        Event::Other | Event::AfterTurn => {}
     }
     Ok(None)
 }
@@ -778,7 +747,8 @@ mod tests {
         }
         // a worker gets no such yes
         let w = Session { session_id: "w1".into(), role: "worker".into(), project: "p".into(), task: "t".into(), ..Default::default() };
-        assert_eq!(on_worker_call(&h, &w, &ToolCall::Write(handoff.clone())), None);
+        let input = HookInput { session_id: w.session_id.clone(), log: String::new(), event: Event::Other };
+        assert_eq!(on_pretool(cli, &h, &w, &input, &ToolCall::Write(handoff.clone()), &Value::Null, &Caller::default()).unwrap(), None);
         // the limit comes first: there the handoff may still be written, and nothing else
         set_mu_state(&h, |m| drop(m.insert("context_tokens".into(), json!(9_000_000)))).unwrap();
         assert!(write(&handoff) && !yes(ToolCall::Shell(Some("git status".into()))));
@@ -813,28 +783,11 @@ mod tests {
         }).unwrap();
         let cmd = format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {sha}");
         assert!(ledger::get(&h, "r1").unwrap().merge_rule().is_some());
+        let input = HookInput { session_id: worker.session_id.clone(), log: String::new(), event: Event::Other };
         for call in [ToolCall::Shell(Some(cmd.clone())), ToolCall::PowerShell(Some(cmd.clone())), ToolCall::OtherShell(Some(cmd.clone()))] {
-            assert_eq!(on_worker_call(&h, &worker, &call), None);
+            assert_eq!(on_pretool(crate::coordinator::cli(&h), &h, &worker, &input, &call, &Value::Null, &Caller::default()).unwrap(), None);
         }
         assert_eq!(ledger::get(&h, "r1").unwrap().phase, ledger::Phase::Open);
-        std::fs::remove_dir_all(&h).ok();
-    }
-
-    /// If MUTHUR closes meanwhile, the result of an allowed command is unknown (`agents/closing.rs`), whichever shell runs it.
-    #[test]
-    fn what_a_worker_was_allowed_is_recorded_in_every_shell() {
-        let Some(h) = temp_home("acting") else { return };
-        let cmd = "deploy --live";
-        for (kind, call) in [("bash", ToolCall::Shell(Some(cmd.into()))), ("powershell", ToolCall::PowerShell(Some(cmd.into()))), ("other", ToolCall::OtherShell(Some(cmd.into())))] {
-            let s = Session { session_id: kind.into(), role: "worker".into(), project: "p".into(), task: kind.into(), ..Default::default() };
-            sessions::upsert(&h, s.clone()).unwrap();
-            assert_eq!(on_worker_call(&h, &s, &call), None, "{kind}: not allowed yet");
-            permit::refused(&h, &s, &crate::agent_cli::Refusal { tool: kind.into(), call: call.clone(), text: cmd.into(), reason: "why".into(), cwd: "C:/ws".into() }).unwrap();
-            let p = permit::open(&h).pop().unwrap();
-            permit::allow(&h, ledger::By::App, &p.id, &p.digest).unwrap();
-            assert!(matches!(on_worker_call(&h, &s, &call), Some(Answer::Allow(_))), "{kind}");
-            assert_eq!(sessions::find(&h, kind).unwrap().unwrap().acting, format!("{} {cmd}", p.id), "{kind}");
-        }
         std::fs::remove_dir_all(&h).ok();
     }
 

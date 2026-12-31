@@ -4385,32 +4385,6 @@ fn closing_has_a_time_limit() {
     assert!(t.elapsed().as_secs() < 30, "{:?}", t.elapsed());
 }
 
-/// What the user allowed counts for the session as it was: not for the one that goes on after a closing.
-#[test]
-fn an_old_yes_does_not_count_after_closing() {
-    let e = Env::new("closing-yes");
-    let (task, sid) = closing_worker(&e, "alpha", "Publish it");
-    let short = &sid[..8];
-    e.act(short, &["prompt", "denied:npm publish", "denied:npm deprecate", "idle"]);
-    let l = permissions(&e);
-    let [publish, deprecate] = ["npm publish", "npm deprecate"].map(|c| l.iter().map(|x| &x["permit"]).find(|p| p["text"] == c).unwrap().clone());
-    assert_eq!(desktop_with(&e, json!({"AllowOnce": [publish["id"], publish["digest"]]}), &[("MU_PERMIT_TOLD_SECS", "0")]).code, 0);
-    desktop_ok(&e, json!("Closing"));
-    assert_eq!(desktop_ok(&e, json!("StopWorkers"))["left"], json!([]));
-    assert!(permissions(&e).is_empty());
-    assert_eq!(desktop(&e, json!({"AllowOnce": [deprecate["id"], deprecate["digest"]]})).code, 2, "too late");
-    let shown = e.ok(&["action", "history", deprecate["id"].as_str().unwrap()]);
-    assert!(shown.to_string().contains("Not answered: MUTHUR was closed"), "{shown}");
-    e.close_to_edit();
-    e.text(&["startup"]);
-    assert_eq!(e.ok(&["agent", "start", "alpha", &task])["session_id"], sid.as_str());
-    let resume = e.calls("claude").into_iter().rev().find(|a| a.contains(&"--resume".to_string())).unwrap();
-    assert!(resume.last().unwrap().contains("after MUTHUR was closed") && resume.last().unwrap().contains("ask again"), "{resume:?}");
-    for c in ["npm publish", "npm deprecate"] {
-        assert_eq!(e.act(short, &[&format!("bash:{c}")]), "", "{c}");
-    }
-}
-
 /// An approved merge that was being carried out may have happened: MUTHUR says so, and nobody repeats it under the old approval.
 #[test]
 fn an_interrupted_worker_leaves_unconfirmed_approvals_unknown() {
@@ -5450,106 +5424,20 @@ fn permissions(e: &Env) -> Vec<Value> {
     desktop(e, json!("look")).json()["permissions"].as_array().unwrap().clone()
 }
 
-/// chief-3oy: Claude Code's auto mode refuses a worker's command. The user sees it and allows exactly that command once.
+/// Worker commands are governed by the provider, including when its classifier refuses a call.
 #[test]
-fn a_refused_command_is_let_through_once_by_the_users_click() {
-    let e = Env::new("permit");
-    let id = e.new_task("Run the live import");
-    let v = e.ok(&["agent", "start", "alpha", &id]);
-    let short = v["short_id"].as_str().unwrap().to_string();
-    e.act(&short, &["start", "prompt"]);
-    let cmd = "gh workflow run import.yml -f dry_run=false";
-    let (bash, denied) = (format!("bash:{cmd}"), format!("denied:{cmd}"));
+fn claude_worker_shell_commands_follow_native_permissions() {
+    let e = Env::new("native-shell");
+    let id = e.new_task("Run a command");
+    let started = e.ok(&["agent", "start", "alpha", &id]);
+    let short = started["short_id"].as_str().unwrap();
+    e.act(short, &["start", "prompt"]);
 
-    // a call auto mode only held back is no refusal
-    e.act(&short, &[&format!("paused:{cmd}")]);
+    assert_eq!(e.act(short, &["permissive:echo ok"]).trim(), "ran:echo ok");
     assert!(permissions(&e).is_empty());
-
-    // refused: the worker is not asked whether it has a question, the user sees the exact command and the reason
-    assert_eq!(e.act(&short, &[&bash]), "", "MUTHUR's hook has nothing to say about it");
-    assert_eq!(e.act(&short, &[&denied, "idle:The safety check refused the import."]), "", "no nudge: it is in the user's list");
-    let r = permissions(&e);
-    assert_eq!(r.len(), 1, "{r:?}");
-    let p = r[0]["permit"].clone();
-    assert_eq!(
-        (p["text"].as_str(), p["task"].as_str(), p["tool"].as_str(), p["allowable"].as_bool(), p["expires_at"].as_str(), r[0]["cli"].as_str()),
-        (Some(cmd), Some(id.as_str()), Some("Bash"), Some(true), Some(""), Some("Claude Code"))
-    );
-    assert!(p["reason"].as_str().unwrap().starts_with("[Destructive"));
-    let (pid, digest) = (p["id"].as_str().unwrap().to_string(), p["digest"].as_str().unwrap().to_string());
-    let list = e.ok(&["agent", "list", "--json"]);
-    let problem = list["problems"].as_array().unwrap().iter().find(|x| x["kind"] == "refused").unwrap_or_else(|| panic!("{list}")).clone();
-    assert_eq!(problem["detail"], format!("Claude Code's safety check refused `{cmd}` for its worker; only you can let it through: with Allow once on its row under Needs you in the app, or with your yes in the worker's own terminal"));
-    assert!(e.mu(&["briefing"]).stdout.contains(&format!("- **{id}** · alpha: Claude Code's safety check refused `{cmd}`")));
-
-    // tried again and refused again: it stays, and nothing is let through
-    assert_eq!(e.act(&short, &["prompt", &bash, &denied, "idle"]), "");
-    assert_eq!(permissions(&e).len(), 1);
-
-    // only the version the user saw can be allowed
-    let o = desktop(&e, json!({"AllowOnce": [pid, "0000"]}));
-    assert_eq!(o.code, 2, "{}", o.stderr);
-
-    // the click: the hook that waits in the worker's session wakes it, in MUTHUR's name and never in the user's
-    let sid = e.registry().into_iter().find(|s| s["short_id"] == short.as_str()).unwrap()["session_id"].as_str().unwrap().to_string();
-    let log = || e.reg(&sid)["transcript"].as_str().unwrap_or("").to_string();
-    assert_eq!(desktop(&e, json!({"forget_log": sid})).code, 0);
-    assert_eq!(log(), "");
-    let (waits, woke, allowed) = std::thread::scope(|s| {
-        let waiter = s.spawn(|| e.act(&short, &["rewake"]));
-        // the service enters the session's log again when a hook of the session arrives, and this hook then waits. A click
-        // before that would find nobody to tell, however long the computer took to start the hook
-        let waits = (0..800).any(|_| {
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            !log().is_empty()
-        });
-        let allowed = desktop(&e, json!({"AllowOnce": [pid, digest]}));
-        // not delivered: the user's no ends the wait, so that the test fails instead of hanging
-        if allowed.code != 0 || allowed.json()["told"] != true {
-            desktop(&e, json!({"Deny": pid}));
-        }
-        (waits, waiter.join().unwrap(), allowed)
-    });
-    assert!(waits, "the hook never reached the service");
-    assert_eq!(allowed.code, 0, "{}", allowed.stderr);
-    assert_eq!((allowed.json()["told"].as_bool(), allowed.json()["error"].is_null()), (Some(true), true), "{}", allowed.stdout);
-    assert!(woke.starts_with("2:Notice from MUTHUR's hook, not typed by the user.") && woke.contains(cmd) && !woke.contains("mu.exe"), "{woke}");
-    assert_ne!(permissions(&e)[0]["permit"]["expires_at"], "");
-    assert_eq!(desktop(&e, json!({"AllowOnce": [pid, digest]})).code, 2, "not twice");
-
-    // exactly that command, once
-    assert_eq!(e.act(&short, &[&format!("bash:{cmd} -f force=true")]), "");
-    let answer = e.act(&short, &[&bash]);
-    assert!(answer.contains("\"permissionDecision\":\"allow\"") && answer.contains(&format!("allowed once by the user in MUTHUR's app ({pid})")), "{answer}");
-    assert_eq!(e.act(&short, &[&bash]), "", "used up");
+    assert_eq!(e.act(short, &["denied:echo blocked"]).trim(), "denied:echo blocked");
     assert!(permissions(&e).is_empty());
-
-    // a worker its CLI retired meanwhile has no hook waiting: it is resumed with the same notice
-    e.act(&short, &["prompt", &bash, &denied, "finish"]);
-    let p = permissions(&e)[0]["permit"].clone();
-    let o = desktop_with(&e, json!({"AllowOnce": [p["id"], p["digest"]]}), &[("MU_PERMIT_TOLD_SECS", "0")]);
-    assert_eq!((o.code, o.json()["told"].as_bool()), (0, Some(true)), "{} {}", o.stdout, o.stderr);
-    let resume = e.calls("claude").into_iter().rev().find(|a| a.contains(&"--resume".to_string())).unwrap();
-    assert!(resume.last().unwrap().starts_with(&format!("{FROM_MU} MUTHUR resumed this session. Notice from MUTHUR's hook, not typed by the user.")), "{resume:?}");
-    assert!(e.act(&short, &[&bash]).contains("\"permissionDecision\":\"allow\""));
-
-    // a yes the user typed in the worker's own window: the command runs without a new refusal, and the row leaves at the next stop
-    e.act(&short, &["prompt", "bash:deploy --live", "denied:deploy --live", "idle"]);
-    assert_eq!(permissions(&e).len(), 1);
-    e.act(&short, &["prompt:yes, run it", "bash:deploy --live", "idle:Deployed."]);
-    assert!(permissions(&e).is_empty());
-
-    // dismissed: nothing is allowed; a merge is allowed once like any command; the session's end takes the rest
-    e.act(&short, &["prompt", "denied:rm -rf build", "denied:gh pr merge 7 -R acme/alpha --merge", "denied:npm publish", "idle"]);
-    let r = permissions(&e);
-    assert_eq!(r.iter().map(|x| x["permit"]["allowable"].as_bool().unwrap()).collect::<Vec<_>>(), [true, true, true]);
-    assert_eq!(desktop(&e, json!({"AllowOnce": [r[1]["permit"]["id"], r[1]["permit"]["digest"]]})).code, 0);
-    assert!(e.act(&short, &["bash:gh pr merge 7 -R acme/alpha --merge"]).contains("\"permissionDecision\":\"allow\""));
-    assert_eq!(desktop(&e, json!({"Deny": r[0]["permit"]["id"]})).code, 0);
-    assert_eq!(e.act(&short, &["bash:rm -rf build"]), "");
-    assert_eq!(permissions(&e).len(), 1);
-    e.act(&short, &["end"]);
-    assert!(permissions(&e).is_empty());
+    assert!(e.ok(&["action", "list"]).as_array().unwrap().iter().all(|r| r["type"] != "permission"));
 }
 
 /// A native permission prompt: the user's answer in the app goes to exactly that call, and nobody else has to act.
@@ -5585,8 +5473,8 @@ fn a_permission_prompt_is_answered_in_the_app_or_in_the_terminal() {
         let of = |id: &str| l.iter().map(|x| &x["permit"]).find(|p| p["task"] == id).unwrap().clone();
         let (yes, no) = (of(&ids[0]), of(&ids[1]));
         assert_eq!(
-            (yes["prompt"].as_bool(), yes["tool"].as_str(), yes["text"].as_str(), yes["reason"].as_str(), yes["allowable"].as_bool()),
-            (Some(true), Some("Bash"), Some("npm install"), Some("mock"), Some(true))
+            (yes["tool"].as_str(), yes["text"].as_str(), yes["reason"].as_str()),
+            (Some("Bash"), Some("npm install"), Some("mock"))
         );
         let list = e.ok(&["agent", "list", "--json", "--fresh"]);
         assert!(list["problems"].as_array().unwrap().iter().any(|p| p["kind"] == "waiting_permission" && p["detail"].as_str().unwrap().contains("Allow or Deny under Needs you")), "{list}");
@@ -6235,7 +6123,7 @@ fn a_codex_worker_carries_out_an_approved_merge() {
     e.ok(&["respond", "acme/alpha#7", "--approve", "--sha", SHA_A]);
     let merge = chosen_merge(&action(&e, &rid));
     let p = w.asked(&format!("The user approved the merge. RUN<{merge}>"));
-    assert_eq!((p["text"].as_str(), p["allowable"].as_bool()), (Some(merge.as_str()), Some(true)));
+    assert_eq!(p["text"].as_str(), Some(merge.as_str()));
     w.answer("AllowOnce", &p);
     assert_eq!(w.list("ran"), [merge]);
 }
@@ -6856,10 +6744,8 @@ fn hooks_without_the_app_allow_nothing_and_block_nobody() {
     }
     assert_eq!(e.pipe(&["statusline"], "{}").stdout, "MUTHUR\n");
     // the hooks that wait for the user give up when their time is over, without an answer
-    for args in [&["hook", "permission"][..], &["hook", "after-turn"]] {
-        let o = e.pipe_with(args, &call(&sid, "npm i"), &[("MU_PROMPT_WAIT_SECS", "1"), ("MU_PERMIT_WAIT_SECS", "1")]);
-        assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (0, "", ""), "{args:?}");
-    }
+    let o = e.pipe_with(&["hook", "permission"], &call(&sid, "npm i"), &[("MU_PROMPT_WAIT_SECS", "1")]);
+    assert_eq!((o.code, o.stdout.as_str(), o.stderr.as_str()), (0, "", ""));
     e.host(&[]);
     assert!(e.reg(&sid)["state"] == "busy" && actions(&e, "permission").is_empty());
 }

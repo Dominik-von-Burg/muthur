@@ -67,7 +67,7 @@ fn claude_code_keeps_the_agent_contract() {
     std::fs::create_dir_all(&d).unwrap();
     let cli = ClaudeCode(Sessions::default());
     let p = Payloads {
-        guarded: true,
+        guarded: false,
         shell: |who, line| json!({"session_id": who, "tool_name": "Bash", "tool_input": {"command": line}}),
         write: |who, file| json!({"session_id": who, "tool_name": "Write", "tool_input": {"file_path": file}}),
         unknown_tool: |who, line| json!({"session_id": who, "tool_name": "FutureShell", "tool_input": {"command": line}}),

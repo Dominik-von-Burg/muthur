@@ -36,7 +36,7 @@ enum Act {
     Answer(Item, Action, String),
     ApprovePr(Item),
     Clear(Request),
-    /// "Allow once" for a refused command of a worker, or take it off the list (false).
+    /// Allow or deny a live native permission prompt.
     Permit(mu_core::desktop::Permission, bool),
     Due(mu_core::rec::DueItem, crate::due::DueOp),
     AskSkip(String),
@@ -304,44 +304,15 @@ impl App {
             What::Permission(r) => {
                 let pm = &r.permit;
                 let subject = self.snap.as_ref().and_then(|s| s.inbox.tasks.iter().find(|t| t.project == pm.project && t.id == pm.task)).map_or(pm.task.clone(), |t| t.title.clone());
-                let title = if pm.allowed() {
-                    "Allowed once: the worker may run this command"
-                } else if pm.prompt {
-                    "The worker asks for your permission"
-                } else {
-                    "Let the worker run this command once?"
-                };
-                head(ui, p, &subject, title, &[(pm.tool.clone(), Tone::Plain), (format!("{} at {}", if pm.prompt { "Asked" } else { "Refused" }, clock(&pm.asked_at)), Tone::Plain)]);
+                head(ui, p, &subject, "The worker asks for your permission", &[(pm.tool.clone(), Tone::Plain), (format!("Asked at {}", clock(&pm.asked_at)), Tone::Plain)]);
                 para(ui, p, if ["Bash", "PowerShell"].contains(&pm.tool.as_str()) { "The command" } else { "What it wants to do" }, &pm.text);
-                if !pm.prompt {
-                    para(ui, p, &format!("Why {}\u{2019}s safety check refused it", r.cli), if pm.reason.is_empty() { "No reason was given." } else { &pm.reason });
-                } else if !pm.reason.is_empty() {
+                if !pm.reason.is_empty() {
                     para(ui, p, "What the worker says it is for", &pm.reason);
                 }
                 if !pm.cwd.is_empty() {
                     para(ui, p, "Folder", &pm.cwd);
                 }
-                if pm.allowed() {
-                    let told = if pm.told {
-                        "The worker was told to run it again.".to_string()
-                    } else if pm.note.is_empty() {
-                        "The worker has not been told yet. The command is let through when the worker runs it again.".to_string()
-                    } else {
-                        format!("The worker could not be told: {} The command is let through when the worker runs it again.", pm.note)
-                    };
-                    para(ui, p, "Now", &format!("Allowed once until {}. {told} This leaves the list when the command ran.", clock(&pm.expires_at)));
-                } else if pm.prompt {
-                    para(
-                        ui,
-                        p,
-                        "What happens",
-                        "The worker waits for you. Your answer is for this one call; the next one asks again. You can also answer in the worker\u{2019}s own terminal. MUTHUR cannot answer for you.",
-                    );
-                } else if pm.allowable {
-                    para(ui, p, "What Allow once does", &format!("It lets exactly this command through one time, within {} minutes, and tells the worker to run it again. The safety check is not asked again for that one call. A command that differs in one character is refused again.\nMUTHUR cannot do this for you: only your click here, or your yes in the worker\u{2019}s own terminal, counts.", mu_core::permit::ALLOW_MINS));
-                } else {
-                    para(ui, p, "What you can do", "This call cannot be allowed from here: only a shell command can. Only your yes in the worker\u{2019}s own terminal counts. MUTHUR cannot give it.");
-                }
+                para(ui, p, "What happens", "Your answer applies to this call. You can also answer in the worker’s terminal.");
                 self.open_error(ui, p, &format!("permit:{}", pm.id));
             }
             What::Sending { item, answer, sent } => {
@@ -727,7 +698,7 @@ impl App {
                 let key = format!("permit:{}", r.permit.id);
                 let busy = self.queue_busy.contains(&key);
                 let ok = !busy && !offline && !self.permit_sent.contains_key(&key);
-                if let Some(allow) = permission_buttons(ui, p, r, ok) {
+                if let Some(allow) = permission_buttons(ui, p, ok) {
                     *act = Some(Act::Permit(r.clone(), allow));
                 }
                 if busy {
@@ -811,15 +782,11 @@ impl App {
             Act::Permit(r, allow) => {
                 let key = format!("permit:{}", r.permit.id);
                 self.queue_busy.insert(key.clone());
-                let (id, digest, prompt) = (r.permit.id, r.permit.digest, r.permit.prompt);
+                let (id, digest) = (r.permit.id, r.permit.digest);
                 self.run_open(key, move || {
                     let v = crate::client::submit(if allow { crate::client::AllowOnce(id, digest) } else { crate::client::Deny(id) })?;
                     let a: mu_core::desktop::Allowed = serde_json::from_value(v).map_err(|e| e.to_string())?;
-                    match a.error {
-                        Some(e) if prompt => Err(e),
-                        Some(e) => Err(format!("Allowed once, but the worker could not be told: {e} The command is let through when the worker runs it again.")),
-                        None => Ok(()),
-                    }
+                    a.error.map_or(Ok(()), Err)
                 });
             }
             Act::Due(d, op) => {
@@ -1130,25 +1097,12 @@ pub(crate) fn short_day(iso: &str) -> String {
     }
 }
 
-/// The buttons of a permission: Some(true) for "Allow once", Some(false) for "Deny" (a refused command: "Dismiss").
-/// Neither takes the keyboard by itself, so a key pressed elsewhere (Enter after an answer in the window before) allows nothing.
-fn permission_buttons(ui: &mut Ui, p: &Pal, r: &mu_core::desktop::Permission, enabled: bool) -> Option<bool> {
-    let pm = &r.permit;
-    if !pm.allowed()
-        && pm.allowable
-        && big_button(ui, p, "Allow once", true, enabled)
-            .on_hover_text(if pm.prompt { "The worker goes on with this one call" } else { "Lets exactly this command through one time and tells the worker" })
-            .clicked()
-    {
+/// Neither button takes the keyboard by itself.
+fn permission_buttons(ui: &mut Ui, p: &Pal, enabled: bool) -> Option<bool> {
+    if big_button(ui, p, "Allow once", true, enabled).on_hover_text("The worker goes on with this one call").clicked() {
         return Some(true);
     }
-    if pm.prompt {
-        return big_button(ui, p, "Deny", false, enabled).on_hover_text("The worker is told no and goes on without this call").clicked().then_some(false);
-    }
-    if text_button(ui, p, "Dismiss", enabled).on_hover_text("Takes this off your list. Nothing is allowed, an unused Allow once ends, and the worker is not told.").clicked() {
-        return Some(false);
-    }
-    None
+    big_button(ui, p, "Deny", false, enabled).on_hover_text("The worker is told no and goes on without this call").clicked().then_some(false)
 }
 
 #[cfg(test)]
@@ -1222,37 +1176,30 @@ mod tests {
     #[test]
     fn allow_once_is_a_click_and_never_a_key_pressed_elsewhere() {
         let ctx = egui::Context::default();
-        let permit = mu_core::permit::Permit { id: "p1".into(), text: "deploy --live".into(), allowable: true, ..Default::default() };
-        let r = mu_core::desktop::Permission { cli: "Claude Code".into(), permit };
-        let frame = |events: Vec<egui::Event>, r: &mu_core::desktop::Permission, enabled: bool| {
+        let frame = |events: Vec<egui::Event>, enabled: bool| {
             let mut out = (None, egui::Rect::NOTHING);
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(800.0, 600.0))), events, ..Default::default() };
             let _ = ctx.run_ui(input, |ui| {
                 let before = ui.cursor().min;
-                out.0 = permission_buttons(ui, &Pal::get(false), r, enabled);
+                out.0 = permission_buttons(ui, &Pal::get(false), enabled);
                 out.1 = egui::Rect::from_min_size(before + egui::Vec2::new(4.0, 4.0), egui::Vec2::splat(8.0));
             });
             out
         };
         let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
-        let (none, at) = frame(vec![], &r, true);
+        let (none, at) = frame(vec![], true);
         assert_eq!(none, None);
         for k in [egui::Key::Enter, egui::Key::Space] {
-            assert_eq!(frame(vec![key(k)], &r, true).0, None, "{k:?} with the keyboard elsewhere");
-            assert_eq!(frame(vec![], &r, true).0, None);
+            assert_eq!(frame(vec![key(k)], true).0, None, "{k:?} with the keyboard elsewhere");
+            assert_eq!(frame(vec![], true).0, None);
         }
         let press = |pressed| egui::Event::PointerButton { pos: at.center(), button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        // while it is sent, and once it is allowed, a click allows nothing
-        let _ = frame(vec![egui::Event::PointerMoved(at.center()), press(true)], &r, false);
-        assert_eq!(frame(vec![press(false)], &r, false).0, None, "disabled");
+        // while the answer is being sent, a click allows nothing
+        let _ = frame(vec![egui::Event::PointerMoved(at.center()), press(true)], false);
+        assert_eq!(frame(vec![press(false)], false).0, None, "disabled");
         // a press finds the buttons as the frame before drew them
-        let _ = frame(vec![], &r, true);
-        let _ = frame(vec![press(true)], &r, true);
-        assert_eq!(frame(vec![press(false)], &r, true).0, Some(true), "a click allows once");
-        let mut allowed = r.clone();
-        allowed.permit.expires_at = "2026-12-24T10:00:00Z".into();
-        let _ = frame(vec![], &allowed, true);
-        let _ = frame(vec![press(true)], &allowed, true);
-        assert_eq!(frame(vec![press(false)], &allowed, true).0, Some(false), "only Dismiss is left");
+        let _ = frame(vec![], true);
+        let _ = frame(vec![press(true)], true);
+        assert_eq!(frame(vec![press(false)], true).0, Some(true), "a click allows once");
     }
 }

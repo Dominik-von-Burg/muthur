@@ -533,7 +533,9 @@ fn drive(d: &Path, who: &str, steps: &[&str]) -> R<String> {
             // auto mode's classifier refused a Bash command (`denied:<command>`), or only paused it (`paused:<command>`)
             "denied" | "paused" => {
                 let reason = if verb == "paused" { "Auto mode paused this call to check a fact first" } else { "[Destructive or Unwanted Actions] The command changes a live system and the user did not ask for it." };
-                fire(d, s, "PermissionDenied", json!({"tool_name": "Bash", "tool_input": {"command": arg, "description": "mock"}, "tool_use_id": "toolu_mock", "reason": reason, "permission_mode": "auto"}))
+                let mut out = fire(d, s, "PermissionDenied", json!({"tool_name": "Bash", "tool_input": {"command": arg, "description": "mock"}, "tool_use_id": "toolu_mock", "reason": reason, "permission_mode": "auto"}));
+                out.push(format!("{verb}:{arg}"));
+                out
             }
             // a permission prompt for a Bash command opens: Claude Code shows it and waits for the hook's answer meanwhile
             "asks" => {
@@ -551,6 +553,14 @@ fn drive(d: &Path, who: &str, steps: &[&str]) -> R<String> {
             }
             // the session is about to run a Bash command: what the PreToolUse hook answers
             "bash" => fire(d, s, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": arg}, "tool_use_id": "toolu_mock", "permission_mode": "auto"})),
+            // Simulate the provider allowing a worker's Bash call without a prompt.
+            "permissive" => {
+                let mut out = fire(d, s, "PreToolUse", json!({"tool_name": "Bash", "tool_input": {"command": arg}, "permission_mode": "bypassPermissions"}));
+                if !out.iter().any(|answer| answer.contains("\"permissionDecision\":\"deny\"")) {
+                    out.push(format!("ran:{arg}"));
+                }
+                out
+            }
             // the hook Claude Code left running after the last turn (asyncRewake) ends: exit 2 wakes the session with its stderr
             "rewake" => fire_some(d, s, "Stop", json!({"stop_hook_active": false}), true)
                 .into_iter()
@@ -599,7 +609,7 @@ fn drive(d: &Path, who: &str, steps: &[&str]) -> R<String> {
                 transcript_add(s, assistant_turn_out(s, n, arg.parse().unwrap_or(300)));
                 vec![]
             }
-            _ => return Err(format!("mock: unknown step {step} (start, prompt, permission, idle[:<text>], continued[:<text>], background, finish, end, crash, retire, usage[:<output tokens>], denied:<command>, paused:<command>, asks:<command>, bash:<command>, rewake)")),
+            _ => return Err(format!("mock: unknown step {step} (start, prompt, permission, idle[:<text>], continued[:<text>], background, finish, end, crash, retire, usage[:<output tokens>], denied:<command>, paused:<command>, asks:<command>, bash:<command>, permissive:<command>, rewake)")),
         };
         out.extend(res.into_iter().filter(|o| !o.trim().is_empty()));
         save_sessions(d, &list)?;

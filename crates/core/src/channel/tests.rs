@@ -206,13 +206,13 @@ fn merge() -> Request {
     }
 }
 
-fn call(text: &str, allowable: bool) -> Request {
+fn call(text: &str) -> Request {
     Request {
         phase: Phase::Awaiting,
         kind: permit::KIND.into(),
         reference: "s1".into(),
         digest: Some("d1".into()),
-        subject: json!({"kind": permit::KIND, "prompt": false, "tool": "Bash", "text": text, "allowable": allowable}),
+        subject: json!({"kind": permit::KIND, "prompt": true, "tool": "Bash", "text": text}),
         ..Default::default()
     }
 }
@@ -357,11 +357,13 @@ fn what_may_be_answered_depends_on_what_can_be_seen_and_decided_there() {
     assert!(notice(&with(question(), "context", long.clone()), None, small).elsewhere.unwrap().contains("longer"));
 
     // one time, the whole command, or not at all
-    assert_eq!(offers(&call("npm i", true), None, FULL), [yes, Offer::Reject]);
-    assert_eq!(notice(&call("npm i", true), None, FULL).text, "npm i");
-    assert_eq!(no(&call(long.as_str().unwrap(), true), None, small, "too long"), [Offer::Reject]);
-    assert_eq!(no(&call("link", false), None, FULL, "cannot be allowed"), [Offer::Reject]);
-    assert!(no(&call("npm i", true), None, WORDS, "cannot be given").is_empty());
+    assert_eq!(offers(&call("npm i"), None, FULL), [yes, Offer::Reject]);
+    assert_eq!(notice(&call("npm i"), None, FULL).text, "npm i");
+    assert_eq!(no(&call(long.as_str().unwrap()), None, small, "too long"), [Offer::Reject]);
+    let legacy = with(call("npm i"), "prompt", json!(false));
+    let n = notice(&legacy, None, FULL);
+    assert!(n.offers.is_empty() && n.over.is_some());
+    assert!(no(&call("npm i"), None, WORDS, "cannot be given").is_empty());
 
     let ours = Request { task: Some("web-1".into()), ..merge() };
     let known = read(Ok(HEAD));
@@ -381,17 +383,16 @@ fn a_permission_is_given_for_one_time_only() {
     std::env::set_var("MU_PERMIT_TOLD_SECS", "0");
     let f = Fake::new(FULL);
     let c = start(&h, f);
-    let (a, b) = (ask(&h, call("npm i", true)), ask(&h, call("npm t", true)));
+    let (a, b) = (ask(&h, call("npm i")), ask(&h, call("npm t")));
     until(|| f.shown().len() == 2);
     let token = |id: &str| f.shown().into_iter().find(|n| n.request == id).unwrap().token;
     let (ta, tb) = (token(&a), token(&b));
     assert!(f.says("ann", &ta, Answer::Approve).recorded && f.says("ann", &tb, Answer::Reject).recorded);
     let (ra, rb) = (get(&h, &a), get(&h, &b));
     assert_eq!((ra.response.as_str(), ra.recorded_by, ra.state()), ("User: allow once", Some(By::Channel("fake")), State::Answered));
-    assert_eq!((rb.response.as_str(), rb.state()), ("User: no", State::Resolved));
+    assert_eq!((rb.response.as_str(), rb.state()), ("User: no", State::Answered));
     assert!(!f.says("ann", &ta, Answer::Approve).recorded);
-    let open = permit::open(&h);
-    assert!(open.len() == 1 && !open[0].expires_at.is_empty(), "it runs out");
+    assert!(permit::open(&h).is_empty(), "both prompts have been answered");
     c.stop();
     end(h);
 }
@@ -658,7 +659,7 @@ fn a_notice_is_never_longer_than_the_channel_shows() {
         let task = Some("web-1".to_string());
         all.push(Request { subject: subject("question"), task: task.clone(), project: long(size), ..question() });
         all.push(Request { subject: subject("approval"), task: task.clone(), binding: json!({"approved": false, "scope": long(size)}), ..approval() });
-        all.push(Request { subject: json!({"kind": permit::KIND, "tool": "Bash", "text": long(size), "reason": long(size), "cwd": long(size), "allowable": true}), task, ..call("", true) });
+        all.push(Request { subject: json!({"kind": permit::KIND, "tool": "Bash", "text": long(size), "reason": long(size), "cwd": long(size), "prompt": true}), task, ..call("") });
         let mut over = all[all.len() - 2].clone();
         over.withdraw(&long(size));
         all.push(over);

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 /// Payloads as the CLI under test sends them, all from the session `who`.
 pub struct Payloads {
-    /// Its workers have a hook that asks MUTHUR before a tool runs. Without one their permission requests reach MUTHUR by themselves.
+    /// Whether worker settings install a pretool hook.
     pub guarded: bool,
     pub shell: fn(who: &str, line: &str) -> Value,
     pub write: fn(who: &str, file: &str) -> Value,

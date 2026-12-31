@@ -360,8 +360,6 @@ pub enum Event {
     /// The CLI shows the user a permission prompt for this call and waits for MUTHUR's answer meanwhile (`Answer::AllowPrompt`,
     /// `Answer::DenyPrompt`, or none: only its own prompt decides).
     Asks(Refusal),
-    /// The CLI's own safety check refused a tool call. The session does not wait: it was told no and goes on or stops.
-    Refused(Refusal),
     /// Asked in the background when a turn ended: MUTHUR may wake the session later (`Answer::Wake`).
     AfterTurn,
     Idle,
@@ -376,7 +374,7 @@ pub enum Event {
     Other,
 }
 
-/// A tool call that needs the user: the CLI's safety check refused it, or it waits at a permission prompt.
+/// A tool call that waits at a native permission prompt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refusal {
     /// The tool as the CLI names it.
