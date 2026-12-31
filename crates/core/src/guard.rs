@@ -197,7 +197,7 @@ fn no_powershell() -> String {
 
 fn no_any_shell() -> String {
     let text = format!(
-        "This program does not say which shell runs a command, so MUTHUR runs one plain command in each call that means the same in every shell: skills/mu/mu.exe, {}, {}, or git that only reads, in MUTHUR's own folder. A word with other characters than letters, digits and -_./:=+ goes in double quotes as a whole (\"a text\"), without a line break, a quote, a backslash or & | < > ^ % ! $ ` in it. No ;, &&, pipes, variables, brackets or redirects. Write a text without these characters; project work goes to a worker.",
+        "This program does not say which shell runs a command, so MUTHUR runs one plain command in each call that means the same in every shell: mu, {}, {}, or git that only reads, in MUTHUR's own folder. A word with other characters than letters, digits and -_./:=+ goes in double quotes as a whole (\"a text\"), without a line break, a quote, a backslash or & | < > ^ % ! $ ` in it. No ;, &&, pipes, variables, brackets or redirects. Write a text without these characters; project work goes to a worker.",
         host_programs(),
         task_programs()
     );
@@ -323,35 +323,61 @@ fn any_shell(cmd: &str, cwd: &str, home: &Path) -> Option<Vec<String>> {
         return None;
     }
     let program = &t[0];
-    // cmd.exe looks into the folder before PATH, for every ending it knows, and takes `skills/mu/mu.exe` for the program `skills`
+    // cmd.exe checks the current folder before PATH.
     let first = program.strip_prefix("./").unwrap_or(program).split('/').next().unwrap_or("");
     let stem = |n: &str| n.split('.').next().unwrap_or("").to_lowercase();
-    let hidden = std::fs::read_dir(home).ok()?.any(|f| f.map_or(true, |f| stem(&f.file_name().to_string_lossy()) == stem(first) && !f.file_type().is_ok_and(|k| k.is_dir())));
+    let hidden = std::fs::read_dir(home).ok()?.any(|entry| {
+        entry.map_or(true, |f| {
+            let name = f.file_name();
+            stem(&name.to_string_lossy()) == stem(first) && !f.file_type().is_ok_and(|k| k.is_dir())
+        })
+    });
     if hidden {
         return None;
     }
     let plain = |w: &str| w.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
     // Bash would take `a=b/mu.exe` for a variable
-    let known = if program.contains('/') { !program.contains('=') && own_program(program, &crate::status::mu_skill_dir(home)) } else { plain(program) };
+    let known = if program.contains('/') { !program.contains('=') && own_program(program, &home.join("bin"), false) } else { plain(program) };
     known.then_some(t)
 }
 
 /// Is `program`, with forward slashes, MUTHUR's own in its folder `mu_dir`? No other file of that name, wherever it is.
-fn own_program(program: &str, mu_dir: &Path) -> bool {
-    let own = [format!("skills/mu/{}", crate::cmd::platform::MU), paths::slashes(&mu_dir.join(crate::cmd::platform::MU).to_string_lossy())];
-    own.iter().any(|o| o == program.strip_prefix("./").unwrap_or(program))
+fn own_program(program: &str, mu_dir: &Path, verified_mu: bool) -> bool {
+    if program == crate::cmd::platform::MU_TYPED {
+        return verified_mu;
+    }
+    program == paths::slashes(&mu_dir.join(crate::cmd::platform::MU).to_string_lossy())
+}
+
+/// Check the hook's PATH, not the service's. The packaged CLI must exist and the first entry must be its folder.
+pub fn verifies_mu_path(bin: &Path, path_first: Option<&Path>) -> bool {
+    let Some(first) = path_first.filter(|p| p.is_absolute()) else { return false };
+    let Ok(bin_path) = paths::canonical(bin) else { return false };
+    paths::canonical(first).is_ok_and(|p| p == bin_path)
+        && bin.join(crate::cmd::platform::MU).symlink_metadata().is_ok_and(|m| m.is_file())
+}
+
+/// Native settings can also allow mu, so refuse a mismatched PATH before returning to the provider.
+pub fn wrong_mu_path(call: &ToolCall, verified_mu: bool) -> bool {
+    let bare = match call {
+        ToolCall::Shell(Some(cmd)) => crate::shell::calls(cmd).iter().any(|c| c.program == crate::cmd::platform::MU_TYPED),
+        ToolCall::PowerShell(Some(cmd)) | ToolCall::AnyShell { command: Some(cmd), .. } =>
+            powershell::command(cmd).is_some_and(|t| t[0] == crate::cmd::platform::MU_TYPED),
+        _ => false,
+    };
+    bare && !verified_mu
 }
 
 /// May a call that passed the guard run without asking the user? Only one plain command: MUTHUR's own program in its folder
 /// `mu_dir`, or one that begins with the words of `commands`. The rest is up to the CLI and the user's settings in it.
-pub fn unasked(call: &ToolCall, mu_dir: &Path, commands: &[&str]) -> bool {
+pub fn unasked(call: &ToolCall, mu_dir: &Path, commands: &[&str], verified_mu: bool) -> bool {
     let cmd = match call {
         // plain words mean the same in Bash; a backslash does not
         ToolCall::Shell(Some(cmd)) if !cmd.contains('\\') => cmd,
         ToolCall::PowerShell(Some(cmd)) | ToolCall::AnyShell { command: Some(cmd), .. } => cmd,
         _ => return false,
     };
-    powershell::command(cmd).is_some_and(|t| own_program(&t[0], mu_dir) || commands.iter().any(|k| k.split(' ').enumerate().all(|(i, w)| t.get(i).is_some_and(|x| x == w))))
+    powershell::command(cmd).is_some_and(|t| own_program(&t[0], mu_dir, verified_mu) || commands.iter().any(|k| k.split(' ').enumerate().all(|(i, w)| t.get(i).is_some_and(|x| x == w))))
 }
 
 /// Does this call write MUTHUR's handoff, which its session may do unasked on every CLI? Exactly that file under its plain name, and it
@@ -471,7 +497,7 @@ mod tests {
         for tool in ["Bash", "PowerShell"] {
             let c = call(tool, &json!({"command": "gh pr merge 7 -R acme/alpha --merge"}));
             assert!(super::mu_tool_policy(&c, &ctx(1000)).unwrap().contains("Delegate the merge"));
-            assert!(!unasked(&c, Path::new("skills/mu"), &["gh pr view"]));
+            assert!(!unasked(&c, Path::new("."), &["gh pr view"], false));
             assert!(super::mu_tool_policy(&c, &ctx(250_000)).is_some());
         }
     }
@@ -531,11 +557,11 @@ mod tests {
 
     #[test]
     fn a_shell_that_is_not_known_is_denied() {
-        assert_eq!(pol("PowerShell", json!({"command": "skills/mu/mu.exe status"})), None);
-        for c in ["git -C C:/work/demo_app push", "Remove-Item C:/work/demo_app -Recurse", "skills/mu/mu.exe status; ls"] {
+        assert_eq!(pol("PowerShell", json!({"command": "./mu.exe status"})), None);
+        for c in ["git -C C:/work/demo_app push", "Remove-Item C:/work/demo_app -Recurse", "./mu.exe status; ls"] {
             assert!(denied("PowerShell", json!({"command": c})), "{c}");
         }
-        assert!(denied("SomeFutureShell", json!({"command": "skills/mu/mu.exe status"})));
+        assert!(denied("SomeFutureShell", json!({"command": "./mu.exe status"})));
         assert!(denied("PowerShell", json!({})));
         assert_eq!(pol("SomeFutureShell", json!({"command": "cargo build"})).as_deref(), Some(&*no_shell()), "any tool with a command line");
     }
@@ -629,7 +655,7 @@ mod tests {
 
     #[test]
     fn monitor_follows_the_bash_allowlist() {
-        assert!(!denied("Monitor", json!({"command": "skills/mu/mu.exe agent list"})));
+        assert!(!denied("Monitor", json!({"command": "./mu.exe agent list"})));
         assert!(denied("Monitor", json!({"command": "tail -f C:/work/demo_app/log.txt"})));
         assert!(denied("Monitor", json!({})));
     }
@@ -643,13 +669,11 @@ mod tests {
         let c = PolicyCtx { home: home.clone(), state: home.join("state"), ..ctx(1000) };
         let run = |cmd: &str, cwd: &Path| ToolCall::AnyShell { command: Some(cmd.into()), cwd: cwd.display().to_string() };
         let said = |cmd: &str| super::mu_tool_policy(&run(cmd, &home), &c);
-        let mu = format!("skills/mu/{}", crate::cmd::platform::MU);
+        let mu = crate::cmd::platform::MU_TYPED;
         for cmd in [
             format!("{mu} status"),
-            format!("./{mu} agent list --json"),
+            format!("{mu} agent list --json"),
             format!("{mu} respond r1 --text \"Yes, do (it): 100; #3 @x {{a}} [b] * ? ~\""),
-            // like in the other shells; it asks the user
-            "mu status".into(),
             "gh pr view 3 -R x/y".into(),
             "bd -C C:/work/demo_app list --json".into(),
             "git -C C:/work/demo_app diff".into(),
@@ -664,7 +688,7 @@ mod tests {
             "bd note t-1 \"a\\\"",
             "bd note t-1 \"a \\\" b\"",
             "bd -C C:\\work\\demo_app list",
-            "skills\\mu\\mu.exe status",
+            ".\\mu.exe status",
             // filled in, or the start of something else, also within a text and at the end of the line
             "bd note t-1 %PATH%",
             "bd note t-1 \"%PATH%\"",
@@ -699,7 +723,7 @@ mod tests {
             "mux status",
             "a=b/mu.exe status",
             "C:/tmp/mu.exe status",
-            "skills/mu/../x/mu.exe status",
+            "nested/../x/mu.exe status",
             "",
             " ",
         ] {
@@ -721,21 +745,25 @@ mod tests {
             assert_eq!(said(&format!("{program} status")), Some(no_any_shell()), "{f}");
             std::fs::remove_file(home.join(f)).unwrap();
         }
-        for f in ["skills.bat", "SKILLS.exe"] {
-            std::fs::write(home.join(f), "").unwrap();
-            for cmd in [format!("{mu} status"), format!("./{mu} status")] {
-                assert_eq!(said(&cmd), Some(no_any_shell()), "{f}");
-            }
-            std::fs::remove_file(home.join(f)).unwrap();
-        }
-        std::fs::create_dir_all(home.join("skills/mu")).unwrap();
-        assert_eq!(said(&format!("{mu} status")), None, "the folder itself is no program");
+        std::fs::create_dir_all(home.join("bin")).unwrap();
+        std::fs::write(home.join("bin").join(crate::cmd::platform::MU), "").unwrap();
+        assert_eq!(said(&format!("{mu} status")), None);
+        std::fs::write(home.join("mu.bat"), "").unwrap();
+        assert_eq!(said(&format!("{mu} status")), Some(no_any_shell()));
+        std::fs::remove_file(home.join("mu.bat")).unwrap();
+        let dir = home.join("bin");
+        let bare = run(&format!("{mu} status"), &home);
+        assert!(!super::verifies_mu_path(&dir, None));
+        assert!(!super::verifies_mu_path(&dir, Some(&home)));
+        assert!(super::verifies_mu_path(&dir, Some(&dir)));
+        assert!(super::wrong_mu_path(&bare, false));
+        assert!(!super::wrong_mu_path(&bare, true));
+        assert!(unasked(&bare, &dir, &[], true));
+        assert!(!unasked(&run(&format!("{mu} status"), &home), &dir, &[], false) && unasked(&run("bd list", &home), &dir, &["bd"], false) && !unasked(&run("gh pr view 3", &home), &dir, &["bd"], false));
         // A merge belongs to the worker, even when the command names a reviewed head.
-        let dir = home.join("skills/mu");
-        assert!(unasked(&run(&format!("{mu} status"), &home), &dir, &[]) && unasked(&run("bd list", &home), &dir, &["bd"]) && !unasked(&run("gh pr view 3", &home), &dir, &["bd"]));
         let merge = format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {}", "a".repeat(40));
         assert!(said(&merge).unwrap().contains("Delegate the merge"));
-        assert!(!unasked(&run(&merge, &home), &dir, &["bd", "gh pr view"]));
+        assert!(!unasked(&run(&merge, &home), &dir, &["bd", "gh pr view"], false));
         // the hard limit leaves mu.exe only
         let full = PolicyCtx { tokens: 210_000, ..c };
         assert_eq!(super::mu_tool_policy(&run(&format!("{mu} status"), &home), &full), None);
@@ -752,8 +780,8 @@ mod tests {
     #[test]
     fn powershell_runs_one_plain_command() {
         for c in [
-            "skills/mu/mu.exe status",
-            ".\\skills\\mu\\mu.exe agent list --json",
+            "./mu.exe status",
+            ".\\mu.exe agent list --json",
             "mu respond r1 --text 'cargo build; git push & more'",
             "mu ask demo_app t-1 --question x --content C:/work/demo_app/d.md",
             "gh pr view 3 -R x/y",
@@ -785,7 +813,7 @@ mod tests {
         }
         assert_eq!(super::mu_tool_policy(&ToolCall::PowerShell(None), &ctx(1000)), Some(no_powershell()));
         // the hard limit leaves mu.exe only
-        assert_eq!(powershell("skills/mu/mu.exe status", &ctx(210_000)), None);
+        assert_eq!(powershell("./mu.exe status", &ctx(210_000)), None);
         for c in ["bd list", "mu status; cargo build", "mu status\ncargo build"] {
             assert!(powershell(c, &ctx(210_000)).is_some_and(|why| why.contains("hard limit")), "{c}");
         }
@@ -793,20 +821,22 @@ mod tests {
 
     #[test]
     fn what_the_guard_lets_run_unasked() {
-        let dir = ctx(1000).home.join("skills/mu");
-        let may = |call: &ToolCall| unasked(call, &dir, &["gh pr view", "bd"]);
+        let dir = ctx(1000).home.join("bin");
+        assert!(super::wrong_mu_path(&ToolCall::Shell(Some("mu status".into())), false));
+        let may = |call: &ToolCall| unasked(call, &dir, &["gh pr view", "bd"], false);
         let both = |cmd: &str| [ToolCall::PowerShell(Some(cmd.into())), ToolCall::Shell(Some(cmd.into()))].map(|x| may(&x));
-        let exe = local("C:/mu/home/skills/mu/mu.exe status");
-        for cmd in ["skills/mu/mu.exe status", "./skills/mu/mu.exe respond r1 --text 'a b'", exe.as_str(), "gh pr view 3", "bd list"] {
+        let exe = local("C:/mu/home/bin/mu.exe status");
+        for cmd in [exe.as_str(), "gh pr view 3", "bd list"] {
             assert_eq!(both(&crate::cmd::platform::named(cmd)), [true; 2], "{cmd}");
         }
-        for cmd in ["skills\\mu\\mu.exe status", ".\\skills\\mu\\mu.exe agent list"] {
-            assert_eq!(both(&crate::cmd::platform::named(cmd)), [true, false], "a backslash means the same in PowerShell only: {cmd}");
+        for cmd in [".\\mu.exe status", ".\\mu.exe agent list"] {
+            assert_eq!(both(&crate::cmd::platform::named(cmd)), [false, false], "a workspace file cannot stand in for the packaged CLI: {cmd}");
         }
         for cmd in [
             "mu status",
+            "mu.exe status",
             "other/mu.exe status",
-            "skills/mu/other/mu.exe status",
+            "nested/other/mu.exe status",
             "C:/tmp/gh pr view 3",
             "tools/bd list",
             "gh.exe pr view 3",
@@ -830,9 +860,9 @@ mod tests {
     fn bash_allowlist() {
         for c in [
             "bd -C C:/work/demo_app list --json",
-            "skills/mu/mu.exe status && ./skills/mu/mu.exe inbox",
-            "\"C:/mu/home/skills/mu/mu.exe\" agent list",
-            "\"C:/x/my MUTHUR/workspace/skills/mu/mu.exe\" ask demo_app t-1 --question x --content C:/work/demo_app/d.md",
+            "./mu.exe status && ./mu.exe inbox",
+            "\"C:/mu/home/mu.exe\" agent list",
+            "\"C:/x/my MUTHUR/workspace/mu.exe\" ask demo_app t-1 --question x --content C:/work/demo_app/d.md",
             "gh pr view 3 -R x/y",
             "mu respond r1 --text \"cargo build; git push\"",
             "git status",
@@ -856,7 +886,7 @@ mod tests {
         ] {
             assert!(!denied("Bash", json!({"command": c})), "{c}");
         }
-        assert_eq!(denied("Bash", json!({"command": "\"C:\\x\\my MUTHUR\\workspace\\skills\\mu\\mu.exe\" status"})), !cfg!(windows));
+        assert_eq!(denied("Bash", json!({"command": "\"C:\\x\\my MUTHUR\\workspace\\mu.exe\" status"})), !cfg!(windows));
         for c in ["cargo build", "npm test", "FOO=1 pnpm i", "pytest -q", "make", "git commit -m x", "git -C x push", "git reset --hard", "bd list && cargo test", "git checkout -b x"] {
             assert_eq!(pol("Bash", json!({"command": c})).as_deref(), Some(&*no_bash()), "{c}");
         }
@@ -916,10 +946,10 @@ mod tests {
         let f = "C:/work/demo_app/draft.md";
         for c in [
             format!("mu ask demo_app t-1 --question \"Post?\" --approval --content {f}"),
-            format!("skills/mu/mu.exe ask demo_app t-1 --question x --content \"{f}\""),
-            format!("\"C:/mu/home/skills/mu/mu.exe\" ask demo_app t-1 --question x --content {f}"),
+            format!("./mu.exe ask demo_app t-1 --question x --content \"{f}\""),
+            format!("\"C:/mu/home/mu.exe\" ask demo_app t-1 --question x --content {f}"),
             format!("mu ask demo_app t-1 --question x --content C:\\work\\demo_app\\draft.md"),
-            format!("\"C:/x/my MUTHUR/workspace/skills/mu/mu.exe\" ask demo_app t-1 --question x --content {f}"),
+            format!("\"C:/x/my MUTHUR/workspace/mu.exe\" ask demo_app t-1 --question x --content {f}"),
             format!("MU_X=1 mu ask demo_app t-1 --question x --content {f}"),
         ] {
             assert!(!denied("Bash", json!({"command": c})), "{c}");
@@ -937,7 +967,7 @@ mod tests {
         assert!(!denied("Agent", json!({"prompt": "x"})));
         let unavailable = ToolCall::Subagent { available: false };
         assert_eq!(super::mu_tool_policy(&unavailable, &ctx(1000)).as_deref(), Some(NO_SUBAGENT));
-        assert!(!unasked(&call("Agent", &json!({"model": "opus"})), Path::new("skills/mu"), &[]));
+        assert!(!unasked(&call("Agent", &json!({"model": "opus"})), Path::new("."), &[], false));
         assert_eq!(pol("mcp__claude_ai_Atlassian__search", json!({})).as_deref(), Some(NO_MCP));
         for t in ["WebFetch", "WebSearch", "SendMessage", "ListAgents", "TodoWrite", "Skill", "ToolSearch"] {
             assert!(!denied(t, json!({"url": "https://x"})), "{t}");
@@ -962,8 +992,8 @@ mod tests {
         assert!(mu_tool_policy("Write", &json!({"file_path": "C:/mu/home/state/other.md"}), &c).is_some());
         assert!(mu_tool_policy("Write", &json!({"file_path": "C:/mu/home/state/handoff.md"}), &c).is_none());
         assert!(mu_tool_policy("Edit", &json!({"file_path": "state/handoff.md"}), &c).is_none());
-        assert!(mu_tool_policy("Bash", &json!({"command": "skills/mu/mu.exe status"}), &c).is_none());
-        assert!(mu_tool_policy("Bash", &json!({"command": "\"C:/x/skills/mu/mu.exe\" respond r1"}), &c).is_none());
+        assert!(mu_tool_policy("Bash", &json!({"command": "./mu.exe status"}), &c).is_none());
+        assert!(mu_tool_policy("Bash", &json!({"command": "\"C:/x/mu.exe\" respond r1"}), &c).is_none());
         assert!(mu_tool_policy("Read", &json!({"file_path": "C:/x/a"}), &ctx(199_999)).is_none());
     }
 }

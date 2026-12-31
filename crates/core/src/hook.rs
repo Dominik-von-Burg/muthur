@@ -63,7 +63,7 @@ pub fn statusline_text(tokens: u64, limit: u64) -> String {
 /// state/settings/<agent>.
 pub fn write_settings(home: &Path, agent: &dyn AgentCli) -> Result<Settings, String> {
     let exe =
-        status::mu_exe(home).ok_or_else(|| format!("{} is missing in {}: install the MUTHUR release again", crate::cmd::platform::MU, status::mu_skill_dir(home).display()))?.display().to_string();
+        status::mu_exe(home).ok_or_else(|| format!("{} is missing in {}: install the MUTHUR release again", crate::cmd::platform::MU, home.join("bin").display()))?.display().to_string();
     let exe = crate::paths::slashes(&exe);
     let mut dir = state_dir(home).join("settings");
     let mut hook_args = String::new();
@@ -233,7 +233,7 @@ fn set_acting(home: &Path, s: &Session, id: &str, what: &str) {
     }
 }
 
-fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, call: &ToolCall, cfg: &Value) -> Result<Option<Answer>, String> {
+fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, call: &ToolCall, cfg: &Value, caller: &Caller) -> Result<Option<Answer>, String> {
     if s.role == "worker" {
         return Ok(on_worker_call(home, s, call));
     }
@@ -261,7 +261,12 @@ fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, c
     if let Some(r) = reason {
         return Ok(Some(Answer::Deny(r)));
     }
-    let permitted = guard::unasked(call, &status::mu_skill_dir(home), &coordinator_commands()) || guard::writes_handoff(call, home);
+    let bin = home.join("bin");
+    let verified_mu = guard::verifies_mu_path(&bin, caller.path_first.as_deref());
+    if guard::wrong_mu_path(call, verified_mu) {
+        return Ok(Some(Answer::Deny("MUTHUR cannot verify mu on PATH. Restart the coordinator.".into())));
+    }
+    let permitted = guard::unasked(call, &bin, &coordinator_commands(), verified_mu) || guard::writes_handoff(call, home);
     Ok(permitted.then(|| Answer::Allow("MUTHUR's guard allows this".into())))
 }
 
@@ -308,10 +313,10 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
             set_state(home, &id, "busy", |s| s.turn_at = now())?;
             check_context(cli, home, &s, input, cfg)?;
         }
-        Event::Tool(call) => return on_pretool(cli, home, &s, input, call, cfg),
+        Event::Tool(call) => return on_pretool(cli, home, &s, input, call, cfg, caller),
         // a worker's permission requests come as `Event::Asks`
         Event::MayRun(call) if s.role == sessions::COORDINATOR => {
-            let answer = match on_pretool(cli, home, &s, input, call, cfg)? {
+            let answer = match on_pretool(cli, home, &s, input, call, cfg, caller)? {
                 Some(Answer::Allow(_)) => Some(Answer::AllowPrompt),
                 Some(Answer::Deny(why)) => Some(Answer::DenyPrompt(why)),
                 _ => None,
@@ -620,6 +625,16 @@ mod tests {
     #[test]
     fn mu_guard_and_renewal_flow() {
         let Some(h) = temp_home("guard") else { return };
+        let bin = h.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join(crate::cmd::platform::MU), "").unwrap();
+        let mut caller = Caller::default();
+        caller.path_first = Some(bin);
+        let cli = adapters::default_agent();
+        let from_coordinator = |event: &str, input: &Value, mu: bool, cfg: &Value| {
+            super::handle_as(cli, &h, &cli.read_event(event, input), cfg, mu, &caller)
+                .map(|a| a.map(|a| cli.answer(&a)).unwrap_or_default())
+        };
         let tp = h.join("t.jsonl");
         let line = |n: u64| json!({"type": "assistant", "message": {"usage": {"input_tokens": 1, "cache_read_input_tokens": n, "cache_creation_input_tokens": 0}}}).to_string();
         std::fs::write(&tp, format!("{}\n", line(1000))).unwrap();
@@ -627,10 +642,10 @@ mod tests {
         sessions::upsert(&h, Session { session_id: "w1".into(), role: "worker".into(), project: "p".into(), task: "p-1".into(), ..Default::default() }).unwrap();
         let cfg = json!({"mu": {"context_limit": 5000, "context_hard_limit": 9000}, "projects": [{"workspace": crate::platform::local("C:/code/demo_app")}]});
         let call = |sid: &str, tool: &str, ti: Value| {
-            handle(
-                &h,
+            from_coordinator(
                 "pretool",
                 &json!({"session_id": sid, "transcript_path": tp.to_string_lossy(), "tool_name": tool, "tool_input": serde_json::from_str::<Value>(&crate::platform::local(&ti.to_string())).unwrap()}),
+                false,
                 &cfg,
             )
             .unwrap()
@@ -640,10 +655,11 @@ mod tests {
         assert_eq!(call("w1", "Read", json!({"file_path": "C:/code/demo_app/a.py"})), "", "ordinary worker tools retain their permissions");
         assert_eq!(call("zz", "Write", json!({"file_path": "C:/x"})), "", "unknown sessions are never guarded");
         // chief#66: with MUTHUR's settings (pretool --mu) an unregistered session or a worker gets nothing; the registered MUTHUR is guarded as usual
-        let as_mu = |sid: &str, tool: &str| handle_as(&h, "pretool", &json!({"session_id": sid, "tool_name": tool, "tool_input": {"command": "mu status"}}), &cfg, true).unwrap();
+        let as_mu = |sid: &str, tool: &str| from_coordinator("pretool", &json!({"session_id": sid, "tool_name": tool, "tool_input": {"command": "mu status"}}), true, &cfg).unwrap();
         assert!(as_mu("zz", "Bash").contains(NOT_REGISTERED_MU), "a second MUTHUR nobody registered is denied");
         assert!(as_mu("w1", "Bash").contains(NOT_REGISTERED_MU), "a worker with MUTHUR's settings is denied");
-        assert_eq!(as_mu("c1", "Bash"), "", "the registered MUTHUR keeps its allowed commands");
+        assert!(as_mu("c1", "Bash").contains("\"permissionDecision\":\"allow\""), "the registered MUTHUR keeps its allowed commands");
+        assert!(handle_as(&h, "pretool", &json!({"session_id": "c1", "tool_name": "Bash", "tool_input": {"command": "mu status"}}), &cfg, true).unwrap().contains("cannot verify mu on PATH"), "a hook without its PATH must be denied");
         assert_eq!(handle_as(&h, "stop", &json!({"session_id": "zz"}), &cfg, true).unwrap(), "", "only the guard denies");
         assert_eq!(mu_state(&h)["rotate"].as_str().unwrap_or(""), "");
         // soft limit: the next prompt requests the renewal
@@ -661,7 +677,7 @@ mod tests {
         assert!(out.contains("Context is at 10k (hard limit 9k)"), "{out}");
         assert_eq!(mu_state(&h)["rotate"], "requested");
         assert!(call("c1", "Write", json!({"file_path": state_dir(&h).join("handoff.md").to_string_lossy()})).contains("\"allow\""), "without asking the user");
-        assert_eq!(call("c1", "Bash", json!({"command": "mu status"})), "");
+        assert!(call("c1", "Bash", json!({"command": "mu status"})).contains("\"permissionDecision\":\"allow\""));
         // the Stop hook still blocks once with the handoff instruction, then marks the renewal ready
         let stop = |active: bool| handle(&h, "stop", &json!({"session_id": "c1", "stop_hook_active": active}), &cfg).unwrap();
         assert!(stop(false).contains("state/handoff.md"));
@@ -686,7 +702,7 @@ mod tests {
     #[test]
     fn the_guards_yes_permits_nothing_new() {
         let Some(h) = temp_home("permits") else { return };
-        let dir = status::mu_skill_dir(&h);
+        let dir = h.join("bin");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(crate::cmd::platform::MU), "").unwrap();
         let cli = adapters::default_agent();
@@ -695,11 +711,13 @@ mod tests {
         assert!(rules.len() > 10, "{rules:?}");
         let ruled = |cmd: &str| rules.iter().any(|r| cmd == r || cmd.starts_with(&format!("{r} ")));
         let s = Session { session_id: "c1".into(), role: sessions::COORDINATOR.into(), ..Default::default() };
+        let mut caller = Caller::default();
+        caller.path_first = Some(dir.clone());
         let yes = |call: ToolCall| {
-            matches!(on_pretool(cli, &h, &s, &HookInput { session_id: "c1".into(), log: String::new(), event: Event::Other }, &call, &json!({"mu_repo": "acme/muthur"})), Ok(Some(Answer::Allow(_))))
+            matches!(on_pretool(cli, &h, &s, &HookInput { session_id: "c1".into(), log: String::new(), event: Event::Other }, &call, &json!({"mu_repo": "acme/muthur"}), &caller), Ok(Some(Answer::Allow(_))))
         };
         let exe = crate::paths::slashes(&dir.join(crate::cmd::platform::MU).to_string_lossy());
-        let mu = format!("skills/mu/{}", crate::cmd::platform::MU);
+        let mu = crate::cmd::platform::MU;
         // every rule itself, the same with an argument, and what comes close to one
         let mut commands: Vec<String> = rules
             .iter()
@@ -723,8 +741,8 @@ mod tests {
                 "gh issue create -R acme/other --title x",
                 "bd show t-1",
                 "cargo build",
-                "skills/mu/other/mu.exe status",
-                "skills/mu/../mu/mu.exe status",
+                "nested/other/mu.exe status",
+                "nested/../mu/mu.exe status",
             ]
             .map(String::from),
         );

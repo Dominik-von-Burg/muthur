@@ -1,5 +1,5 @@
 //! MUTHUR home discovery, the projects.yaml seed, the state folder, locks and atomic writes.
-pub use crate::cmd::home::{home_candidates, is_home, mu_skill_dir, MU_SKILL_DIR, WORKSPACE_DIR};
+pub use crate::cmd::home::{home_candidates, is_home, WORKSPACE_DIR};
 use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -56,11 +56,11 @@ pub fn find_home() -> PathBuf {
     home
 }
 
-/// mu.exe for hooks and the statusline: the one next to the running exe, else `<home>/skills/mu/mu.exe`.
+/// mu.exe for hooks and the statusline: the one next to the running exe, else `<home>/bin/mu.exe`.
 pub fn mu_exe(home: &Path) -> Option<PathBuf> {
     let name = crate::cmd::platform::MU;
     let beside = std::env::current_exe().ok().map(|e| e.with_file_name(name));
-    beside.into_iter().chain(std::iter::once(mu_skill_dir(home).join(name))).find(|p| p.is_file())
+    beside.into_iter().chain(std::iter::once(home.join("bin").join(name))).find(|p| p.is_file())
 }
 
 /// `<mu.exe> <words>`, as a session types it from any folder.
@@ -200,10 +200,10 @@ mod tests {
     fn fresh_unzip_is_a_home_and_gets_projects_seeded_once() {
         let t = std::env::temp_dir().join(format!("mu-seed-{}", std::process::id()));
         let ws = t.join(WORKSPACE_DIR);
-        std::fs::create_dir_all(mu_skill_dir(&ws)).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
         assert!(!is_home(&ws));
         std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
-        assert_eq!(home_candidates(&mu_skill_dir(&ws)).into_iter().find(|d| is_home(d)), Some(ws.clone()));
+        assert_eq!(home_candidates(&ws).into_iter().find(|d| is_home(d)), Some(ws.clone()));
         assert!(seed_projects(&ws).unwrap());
         assert_eq!(std::fs::read_to_string(ws.join("projects.yaml")).unwrap(), crate::cmd::platform::named(PROJECTS_SEED));
         std::fs::write(ws.join("projects.yaml"), "projects: []\n").unwrap();

@@ -217,6 +217,12 @@ impl Env {
         self.bin.join(program(name))
     }
 
+    fn install_cli(&self) {
+        let bin = self.home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        put(MU, &bin.join(program("mu")));
+    }
+
     fn cmd(&self, exe: &str) -> Command {
         let mut c = Command::new(exe);
         c.env("MU_HOME", &self.home)
@@ -495,6 +501,11 @@ impl Env {
     fn pipe_to(&self, exe: &str, args: &[&str], input: &str, env: &[(&str, &str)]) -> Out {
         use std::io::Write;
         let mut c = self.cmd(exe);
+        // Direct mock hooks skip the terminal that normally supplies this environment.
+        if args.first() == Some(&"hook") && args.contains(&"--mu") && args.contains(&"mock") {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            c.env("PATH", std::env::join_paths(std::iter::once(self.home.join("bin")).chain(std::env::split_paths(&path))).unwrap());
+        }
         c.args(args).envs(env.iter().copied()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = c.spawn().unwrap();
         child.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
@@ -1415,6 +1426,7 @@ fn an_answer_wakes_a_mu_session_that_no_hook_can_wake() {
 #[test]
 fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt() {
     let e = on_mock("confirm-first").0;
+    e.install_cli();
     let window = Proc::window();
     let what = "Mock wants you to trust MUTHUR's hooks: choose Trust in the terminal.";
     set_mock_agent(&e, |v| (v["confirm"], v["picks"]) = (json!(what), json!("its-own-id")));
@@ -1446,7 +1458,7 @@ fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt
         assert_eq!(o.code, 0, "{}", o.stderr);
         serde_json::from_str::<Value>(&o.stdout).map_or(String::new(), |v| v["verdict"].as_str().unwrap().to_string())
     };
-    let status = format!("skills/mu/{} status", mu_core::cmd::platform::MU);
+    let status = String::from("mu status");
     let other = std::env::temp_dir();
     for (line, cwd, before, prompt) in [
         (status.as_str(), &e.home, "yes", "yes"),
@@ -1457,6 +1469,14 @@ fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt
         (&status, &other, "no", "no"),
     ] {
         assert_eq!((ask("pretool", line, cwd, "its-own-id").as_str(), ask("permission", line, cwd, "its-own-id").as_str()), (before, prompt), "{line} in {cwd:?}");
+    }
+    // The service must use each hook's PATH, including a hook whose PATH no longer starts with MUTHUR's bin.
+    for event in ["pretool", "permission"] {
+        let input = json!({"run": "its-own-id", "do": "some-shell", "line": status, "in": e.home.display().to_string()});
+        let path = e.bin.to_str().unwrap();
+        let o = e.pipe_to(MU, &["hook", event, "--agent", "mock", "--mu"], &input.to_string(), &[("PATH", path)]);
+        assert_eq!(o.code, 0, "{}", o.stderr);
+        assert_eq!(o.json()["verdict"], "no", "{}", o.stdout);
     }
     assert_eq!((ask("pretool", &status, &e.home, "another").as_str(), ask("permission", &status, &e.home, "another").as_str()), ("no", ""), "no session of MUTHUR");
 }
@@ -1736,6 +1756,7 @@ fn wait_for(what: &str, ok: impl Fn() -> bool) {
 #[test]
 fn any_agent_cli_can_run_the_mu_session_as_it_declares() {
     let e = two("mock-mu").0;
+    e.install_cli();
     set_mock_agent(&e, |v| (v["coordinates"], v["unfit"]) = (json!(true), json!("Mock Agent is too old: update it")));
     e.ok(&["config", "set", "mu.agent_provider", "mock"]);
     let window = Proc::window();
@@ -1758,7 +1779,7 @@ fn any_agent_cli_can_run_the_mu_session_as_it_declares() {
         serde_json::from_str::<Value>(&o.stdout).unwrap_or_default()["verdict"].clone()
     };
     e.pipe(&["hook", "session-start", "--agent", "mock", "--mu"], &json!({"run": id}).to_string());
-    let mu = program("skills/mu/mu");
+    let mu = "mu";
     // the same rules in both shells, and the guard's yes is the permission
     for (line, want) in [
         (format!("{mu} status"), json!("yes")),
@@ -2947,13 +2968,12 @@ fn project_remove_and_new_projects_default_to_ten_workers() {
     assert_eq!(e.mu(&["project", "remove"]).code, 2);
 }
 
-/// A fresh coordinator has only the slim skill file and mu.exe: following what each call prints must lead it through the
-/// session start, the check-in, the shutdown and filing a workflow issue.
+/// A fresh coordinator can discover each routine from AGENTS.md and CLI help.
 #[test]
-fn the_slim_skill_and_mu_exe_explain_every_routine() {
-    let skill = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime/skills/mu/SKILL.md")).unwrap();
-    assert!(skill.len() < 700, "the skill only points to mu.exe: {} bytes", skill.len());
-    assert!(skill.contains("`skills/mu/mu.exe`") && skill.contains("--help"), "{skill}");
+fn the_workspace_and_mu_explain_every_routine() {
+    let rules = include_str!("../../../runtime/AGENTS.md");
+    assert!(rules.lines().count() <= 30);
+    assert!(rules.contains("`mu`") && rules.contains("--help"));
 
     let e = Env::new("help");
     let has = |text: &str, all: &[&str]| all.iter().for_each(|w| assert!(text.contains(w), "'{w}' missing in:\n{text}"));
@@ -4000,6 +4020,8 @@ fn run_mu(e: &Env, launch: &Out) -> (String, Proc) {
 fn run_mu_until(e: &Env, launch: &Out, state: &str, env: &[(&str, &str)]) -> (String, Proc) {
     assert_eq!(launch.code, 0, "{}", launch.stderr);
     let l: mu_core::coordinator::Launch = serde_json::from_str(&launch.stdout).unwrap();
+    let path = &l.env.iter().find(|(k, _)| k == "PATH").unwrap().1;
+    assert_eq!(std::env::split_paths(path).next(), Some(l.cwd.join("bin")));
     let mut c = e.cmd(&l.program);
     c.args(&l.args).current_dir(&l.cwd).envs(l.env).env("MU_MOCK_HOLD", "1").stdin(Stdio::piped()).stdout(Stdio::null());
     let p = Proc(c.spawn().unwrap());
@@ -4600,7 +4622,7 @@ fn an_unknown_mu_blocks_the_start_until_it_can_be_checked() {
     let before = std::fs::read(e.home.join("state").join("sessions.json")).unwrap();
     let o = desktop_with(&e, request, &fail);
     assert_eq!(o.code, 1);
-    for part in ["cannot tell whether an earlier MUTHUR session still runs", "no new one was started", "the background service does not answer", &format!("{} doctor", program("mu"))] {
+    for part in ["cannot tell whether an earlier MUTHUR session still runs", "no new one was started", "the background service does not answer", &format!("./bin/{} doctor", program("mu"))] {
         assert!(o.stderr.contains(part), "{part}: {}", o.stderr);
     }
     assert_eq!(std::fs::read(e.home.join("state").join("sessions.json")).unwrap(), before, "nothing is marked ended");
@@ -5196,10 +5218,9 @@ fn a_git_that_fails_loses_no_queued_issue() {
 fn an_install_writes_projects_yaml_once_and_an_update_keeps_it() {
     let e = Env::new("install");
     let ws = e.root.join("install").join("workspace");
-    let skill = ws.join("skills").join("mu");
-    let exe = skill.join(program("mu"));
+    let exe = ws.join("bin").join(program("mu"));
     let unzip = || {
-        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::create_dir_all(ws.join("bin")).unwrap();
         put(MU, &exe);
         std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
     };
@@ -5282,13 +5303,12 @@ fn install_app<'a>(e: &'a Env, root: &str) -> impl Fn() -> Host + 'a {
 fn a_new_install_starts_silently_with_the_empty_projects_yaml() {
     let e = Env::new("fresh-install");
     let ws = e.root.join("fresh").join("workspace");
-    let skill = ws.join("skills").join("mu");
-    std::fs::create_dir_all(&skill).unwrap();
-    put(MU, &skill.join(program("mu")));
+    std::fs::create_dir_all(ws.join("bin")).unwrap();
+    put(MU, &ws.join("bin").join(program("mu")));
     std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
     let _app = install_app(&e, "fresh")();
     for args in [&["startup"][..], &["doctor"]] {
-        let o = e.cmd(skill.join(program("mu")).to_str().unwrap()).env_remove("MU_HOME").current_dir(&e.root).args(args).output().unwrap();
+        let o = e.cmd(ws.join("bin").join(program("mu")).to_str().unwrap()).env_remove("MU_HOME").current_dir(&e.root).args(args).output().unwrap();
         let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
         assert!(!out.contains("missing") && !out.contains("config restore"), "{args:?}: {out}");
         assert!(ws.join("projects.yaml").is_file());
@@ -5895,9 +5915,10 @@ fn type_to_mu(e: &Env, id: &str, text: &str) {
 #[test]
 fn copilot_runs_the_mu_session() {
     let e = mu_on_copilot("copilot-mu");
+    e.install_cli();
     let id = e.new_task("On Copilot");
     let window = Proc::window();
-    let mu = program("skills/mu/mu");
+    let mu = "mu";
     let (first, mut term) = run_mu_until(&e, &start_mu(&e, &window, None), "idle", &[]);
     assert_eq!(e.reg(&first)["agent"], "copilot");
     let own = || copilot_terminal(&e, &first);
@@ -6318,10 +6339,11 @@ fn codex_is_not_asked_about_the_trust_once_the_user_has_left() {
 #[test]
 fn codex_runs_the_mu_session() {
     let e = on_codex("codex-mu");
+    e.install_cli();
     e.ok(&["config", "set", "providers.codex.coordinator_model", "gpt-6.2-sol"]);
     let id = e.new_task("On Codex");
     let window = Proc::window();
-    let mu = program("skills/mu/mu");
+    let mu = "mu";
     trust_codex_hooks(&e, &window);
     let (first, mut term) = run_mu_until(&e, &start_mu(&e, &window, None), "idle", &[]);
     assert_eq!(e.reg(&first)["agent"], "codex");

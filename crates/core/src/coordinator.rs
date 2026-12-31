@@ -9,7 +9,7 @@
 //! and does not list it as running. Everything else is unknown, and then no MUTHUR is started or marked ended.
 use crate::adapters::{self, default_agent};
 use crate::agent_cli::{AgentCli, CoordinatorSpec, Live, SessionRef, COORDINATOR_EFFORT, COORDINATOR_MODEL};
-use crate::cmd::platform::{MU, MU_TYPED};
+use crate::cmd::platform::MU_TYPED;
 use crate::ledger::{mu_state, now, set_mu_state};
 use crate::process::{kill_tree, Liveness, Process};
 use crate::provider::{self, Values};
@@ -107,7 +107,7 @@ pub fn start(home: &Path, host: u32, renew: Option<&str>) -> Result<Launch, Stri
     } else {
         START_PROMPT
     }
-    .replace("{mu}", &format!("skills/mu/{MU}"));
+    .replace("{mu}", MU_TYPED);
     let prompt = prompt.as_str();
     // a stored value that cannot be used never keeps MUTHUR from starting
     let (values, warning) = match cfg {
@@ -119,7 +119,16 @@ pub fn start(home: &Path, host: u32, renew: Option<&str>) -> Result<Launch, Stri
         Err(e) => (provider::values(cli, &json!({}), None), Some(format!("MUTHUR started with the default model and thinking level: {}", e.trim_start_matches('\u{2}')))),
     };
     let spec = CoordinatorSpec { session_id: &session_id, name: NAME, cwd: home, settings: &settings, prompt, values: &values };
-    let cmd = cli.coordinator(&spec)?;
+    let mut cmd = cli.coordinator(&spec)?;
+    // Keep the change local to the terminal. Preserve the provider's PATH if it supplied one.
+    let inherited = cmd.env.iter().rev().find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+        .map(|(_, v)| std::ffi::OsString::from(v.as_str())).or_else(|| std::env::var_os("PATH"));
+    let bin = home.join("bin");
+    let path = std::env::join_paths(std::iter::once(bin).chain(inherited.iter().flat_map(|p| std::env::split_paths(p))))
+        .map_err(|e| format!("Cannot add the MUTHUR bin directory to PATH: {e}"))?
+        .into_string().map_err(|_| "The coordinator PATH is not valid UTF-8".to_string())?;
+    cmd.env.retain(|(k, _)| !k.eq_ignore_ascii_case("PATH"));
+    cmd.env.push(("PATH".into(), path));
     if let Some(why) = cmd.confirm {
         // its terminal would take the place of the session that runs
         if renew.is_some() {
@@ -312,7 +321,7 @@ fn unknown(cli: &dyn AgentCli, e: &str) -> String {
         "MUTHUR cannot tell whether an earlier MUTHUR session still runs, so no new one was started: {} did not list its sessions ({}). Run {} doctor in the workspace folder to see what is wrong, then start MUTHUR again",
         cli.name(),
         e.trim_start_matches('\u{2}').trim(),
-        MU_TYPED
+        crate::cmd::platform::MU_LOCAL
     )
 }
 
@@ -476,7 +485,7 @@ mod tests {
     fn a_failed_listing_ends_and_starts_nothing() {
         let Some(h) = home(vec![mu("a")]) else { return };
         let e = clear(vec![Err("daemon down".into())], &h).unwrap_err();
-        assert!(e.contains("cannot tell") && e.contains("daemon down") && e.contains(&format!("{} doctor", crate::cmd::platform::MU_TYPED)), "{e}");
+        assert!(e.contains("cannot tell") && e.contains("daemon down") && e.contains(&format!("{} doctor", crate::cmd::platform::MU_LOCAL)), "{e}");
         assert!(!sessions::load(&h).unwrap()[0].ended());
         // also with an empty registry: a MUTHUR nobody registered may run
         sessions::update(&h, |l| {

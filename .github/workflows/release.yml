@@ -63,7 +63,7 @@ jobs:
           $archive = [IO.Compression.ZipFile]::OpenRead($zip)
           try {
             $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-            foreach ($file in 'mu-app.exe', 'workspace/AGENTS.md', 'workspace/skills/mu/mu.exe', 'workspace/skills/mu/SKILL.md', 'VERSION.txt', 'THIRD-PARTY-NOTICES.txt') {
+            foreach ($file in 'mu-app.exe', 'workspace/AGENTS.md', 'workspace/bin/mu.exe', 'VERSION.txt', 'THIRD-PARTY-NOTICES.txt') {
               if ($entries -cnotcontains $file) { throw "Missing package entry: $file" }
             }
             if ($entries | Where-Object { $_ -match '^workspace/(projects\.yaml$|state(/|$))' -or $_ -match '(^|/)(mu-mock|mu-testbed)\.exe$' }) {
@@ -131,7 +131,7 @@ jobs:
         run: |
           archive=$(scripts/package.sh --no-build | tail -n 1)
           entries=$(tar -tzf "$archive" | sed 's|^\./||')
-          for file in mu-app workspace/AGENTS.md workspace/skills/mu/mu workspace/skills/mu/SKILL.md muthur.png muthur.desktop.in VERSION.txt THIRD-PARTY-NOTICES.txt; do
+          for file in mu-app workspace/AGENTS.md workspace/bin/mu muthur.png muthur.desktop.in VERSION.txt THIRD-PARTY-NOTICES.txt; do
             grep -qxF "$file" <<< "$entries" || { echo "Missing package entry: $file"; exit 1; }
           done
           if grep -E '^workspace/(projects\.yaml$|state(/|$))|(^|/)(mu-mock|mu-testbed)$' <<< "$entries"; then
