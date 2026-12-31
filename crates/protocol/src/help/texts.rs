@@ -257,7 +257,7 @@ WRITES: a background session of the agent CLI in use (mu.agent_provider, the sam
 metadata exec_thread=<agent CLI>:<session id>, e.g. claude:<uuid>, one note line). The task is MUTHUR's from then on; refused (2) when it is assigned to somebody else. Projects with worktree: true get a worktree
 <workspace>/.mu/worktrees/<task-id> (another folder: worktree_folder) on branch mu/<task-id> from origin/<default branch> (an existing worktree of the task is reused, wherever in the project it is; refused (2) when that branch is checked out outside the project; a plain leftover folder is renamed <task-id>.stale-<time> and a fresh worktree is created).
 Model: --model, else the task's metadata `model` (mu task add --model), else the setting `model` of its agent CLI
-(providers.<agent CLI>.model: the project's, else the general one, else the CLI's default). Its other settings, such as the permission mode, come from there too. The worker prompt only names the task, plus --note: how to work, report, branch and merge is not in it.
+(providers.<agent CLI>.model: the project's, else the general one, else the CLI's default). Its other settings, such as the permission mode, come from there too (not set: the default that mu provider show <agent CLI> names). The worker prompt only names the task, plus --note: how to work, report, branch and merge is not in it.
 flags:
   --note T     what the worker hears first: a line in a new worker's prompt, or the message a parked one wakes up with. Before it always stands that it
                is from MUTHUR, not typed by the user and not the user's approval; no option leaves that out
