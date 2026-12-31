@@ -1,4 +1,4 @@
-//! The titlebar's Integrations: every provider MUTHUR has, one row each, and one dialog that sets any of them up. Both are drawn
+//! The titlebar's Integrations: every provider MUTHUR has, one row each, and one dialog that sets up any that has settings. Both are drawn
 //! from what the core says about a provider (`provider::View`), so nothing here knows one of them: a new provider, a new
 //! setting or a new category shows by itself.
 //!
@@ -345,6 +345,10 @@ fn row(ui: &mut Ui, p: &Pal, v: &View, first: bool, panel: &Panel) -> Option<Act
                     if let Some((_, c)) = panel.change.as_ref().filter(|(id, _)| *id == v.id) {
                         consequences(c, &v.name).into_iter().for_each(|t| drop(say(t, p.warn)));
                     }
+                    // one with nothing to set has no dialog, so what it can do is said here
+                    if v.settings.is_empty() {
+                        about(ui, p, v);
+                    }
                     state.rect.bottom()
                 });
                 // in the middle of the name and the state together; what is said below them does not move it
@@ -383,7 +387,8 @@ fn row(ui: &mut Ui, p: &Pal, v: &View, first: bool, panel: &Panel) -> Option<Act
                     Act::Ask(Some(v.id.clone()))
                 });
             }
-            if button(ui, widths[0], "Configure").clicked() {
+            // the last one, so the other buttons keep their column without it
+            if !v.settings.is_empty() && button(ui, widths[0], "Configure").clicked() {
                 act = Some(Act::Configure(v.id.clone()));
             }
         },
@@ -467,7 +472,6 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
         let height = (ctx.content_rect().height() - 330.0).max(160.0);
         egui::ScrollArea::vertical().id_salt(("provider", &d.provider)).max_height(height).min_scrolled_height(height).auto_shrink([false, true]).show(ui, |ui| match all {
             None => muted(ui, p, "Reading\u{2026}"),
-            Some(v) if v.settings.is_empty() => muted(ui, p, "There is nothing to set."),
             Some(v) => {
                 // keeps the scrollbar off the fields
                 egui::Frame::new().inner_margin(egui::Margin { right: 12, ..Default::default() }).show(ui, |ui| {
@@ -904,7 +908,13 @@ mod tests {
         for r in mu_core::adapters::providers() {
             assert!(w.shows(r.provider().name()) && w.shows(r.category().title()), "{:?}", w.all());
         }
-        assert_eq!(w.all().iter().filter(|t| **t == "Configure").count(), mu_core::adapters::providers().count());
+        let settable = mu_core::adapters::providers().filter(|r| !r.provider().settings().is_empty()).count();
+        assert!(settable < mu_core::adapters::providers().count(), "some have nothing to set");
+        assert_eq!(w.all().iter().filter(|t| **t == "Configure").count(), settable);
+        // those say what they can do in their row, as there is no dialog that does
+        for can in ["Can: keep tasks that only the user and MUTHUR write.", "Cannot: keep tasks that only the user and MUTHUR write."] {
+            assert!(w.shows(can), "{:?}", w.all());
+        }
         assert!(w.shows("Not set: App token, Bot token, Channel ID, Authorized users"), "{:?}", w.all());
         assert_eq!(w.click("Pager", "Configure"), Some(Act::Configure("pager".into())));
         assert_eq!(w.click("Forge", "Disable"), Some(Act::Switch("forge".into(), false)), "nothing depends on it");
