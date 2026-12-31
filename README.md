@@ -11,23 +11,32 @@ MUTHUR coordinates AI agents across projects. It creates tasks, delegates work, 
 
 Workers follow each project's instructions. Workflow approvals do not override native tool permissions or security boundaries.
 
-## How it works
+## How MUTHUR works
 
 ```mermaid
 flowchart TD
-    user([You]) <--> ui["Desktop UI"]
-    subgraph app["MUTHUR app"]
-        ui <--> core["Core service<br/>Queue, sessions, requests and approvals"]
+    U([You])
+    M["MUTHUR"]
+    T[("Beads & GitHub Issues")]
+
+    U -->|Instructions| M
+    M -->|Questions and results| U
+    M <-->|Tasks| T
+
+    M <-->|Delegate and review| W1
+    M <-->|Delegate and review| W2
+    M <-->|Delegate and review| W3
+
+    subgraph A["Project A"]
+        W1["Worker"]
+        W2["Worker"]
     end
-    ui <-->|Terminal| coordinator["MUTHUR coordinator"]
-    coordinator <-->|mu| core
-    coordinator <-->|Delegates and verifies| workers["Worker sessions"]
-    core -->|Starts and resumes| workers
-    core <-->|Tasks| tasks["Beads / GitHub Issues"]
-    workers -->|Work and merge| projects["Project repositories / GitHub PRs"]
-    ui -.->|Reads PRs| projects
-    user <-->|Answers| channel["Optional request channel"]
-    channel <--> core
+
+    subgraph B["Project B"]
+        W3["Worker"]
+    end
+
+    style M fill:#334155,color:#fff,stroke:#64748b,stroke-width:2px
 ```
 
 - **Tasks:** MUTHUR discovers Beads tasks and GitHub Issues across your projects. It creates tasks in Beads and leaves existing tasks and issues alone until you adopt them. Ready tasks run through a queue with configurable concurrency.
