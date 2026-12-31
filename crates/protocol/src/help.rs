@@ -84,8 +84,8 @@ Acting on an answer or approval and what ends it: mu help requests, for a PR mu 
     ),
     (
         "task",
-        "New work goes into the queue. Each project's Ready tasks start by themselves, top first, one after the other (setting queue_parallel). A task on
-hold never does. Change the order, a hold or the pause only on the user's word; the user does the same in the app's Queue.
+        "New work goes into the queue. Each project's Ready tasks start by themselves, top first, as many at once as the project allows (setting max_parallel).
+A task on hold never does. Change the order, a hold or the pause only on the user's word; the user does the same in the app's Queue.
 A start that failed puts the task on hold with the reason: fix that, then mu task ready. To start one now, ahead of the queue: mu agent start.",
     ),
     (

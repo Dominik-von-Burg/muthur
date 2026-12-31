@@ -46,7 +46,7 @@ pub fn resume_with(agents: &Agents, ctx: &Ctx, project_id: &str, id: &str, note:
         st => return Err(refuse(format!("the worker of {id} is {st}, not parked - start a new one with mu agent start {project_id} {id} --restart"))),
     }
     let running = super::start::slots_taken(&reg, &live, project_id);
-    let max = p["max_parallel"].as_u64().unwrap_or(1) as usize;
+    let max = crate::queue::limit(p);
     if running >= max {
         return Err(refuse(format!("{project_id} has {running} live worker(s) and max_parallel is {max} - wait for one to finish or stop one")));
     }

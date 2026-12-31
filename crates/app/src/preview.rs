@@ -1096,7 +1096,7 @@ fn answer_head(r: &Request) -> String {
 fn now_text(r: &Request) -> String {
     let mut s = match r.phase {
         Phase::Sending | Phase::Awaiting => return "Sending\u{2026}".into(),
-        Phase::Open if r.waits_for_slot() => "Every worker slot of the project is busy. It starts by itself when one is free.".to_string(),
+        Phase::Open if r.waits_for_slot() => "As many workers run as the project allows at once (max_parallel). It starts by itself when one is free.".to_string(),
         Phase::Open if r.is_merge() => "Approved. The worker merges exactly this version.".into(),
         Phase::Open if r.mu_notified_at.is_empty() => "Recorded. MUTHUR reads it at its next turn.".into(),
         Phase::Open => "With MUTHUR or the worker. It is done when its question or task is closed. Clear dismisses the active action.".into(),
