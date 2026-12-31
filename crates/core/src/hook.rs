@@ -262,9 +262,10 @@ fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, c
         return Ok(Some(Answer::Deny(r)));
     }
     let bin = home.join("bin");
-    let verified_mu = guard::verifies_mu_path(&bin, &caller.hook_path);
-    if guard::wrong_mu_path(call, verified_mu) {
-        return Ok(Some(Answer::Deny("MUTHUR cannot verify mu on PATH. Restart the coordinator.".into())));
+    let verification = guard::verify_mu_path(&bin, &caller.hook_path);
+    let verified_mu = verification.is_ok();
+    if let Some(reason) = verification.err().filter(|_| guard::wrong_mu_path(call, verified_mu)) {
+        return Ok(Some(Answer::Deny(format!("MUTHUR cannot verify mu on PATH because {reason}."))));
     }
     let permitted = guard::unasked(call, &bin, &coordinator_commands(), verified_mu) || guard::writes_handoff(call, home);
     Ok(permitted.then(|| Answer::Allow("MUTHUR's guard allows this".into())))
