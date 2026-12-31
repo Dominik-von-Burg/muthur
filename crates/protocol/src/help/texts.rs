@@ -133,7 +133,7 @@ approval: named by its request ID (r12), so the yes is for exactly what that req
   they end the request too ('User (own words): <text>') and approve nothing, whatever they say.
 Resource approvals (PRs): review in the desktop, or after the user approved the exact reviewed head:
   mu respond <task-id | owner/repo#n> --approve --sha <sha40> (the same as the desktop's Approve).
-  Records a scoped approval in the action ledger. It never merges: the worker does (mu help merges).
+  Records a scoped approval in the action ledger. It never merges: the worker does, and chooses the merge method (mu help merges).
   When the PR changed after the approval, mu action request merge puts it back in the inbox. A task with several PRs: use the PR (owner/repo#n) as the ref.
   --reject [text] / --comment <text> (PRs): appended as a note on the task, and its label review-ready is removed (nothing is posted
   on GitHub); refused for PRs without a task.
@@ -231,7 +231,7 @@ output: a JSON array of requests (mu action show).
 example: mu action list --pending"),
     ("action show <rid>", "one request in full", "read-only. The response is the exact words the user's answer was recorded with: it is authoritative; the note on the task is a copy.
 output: {id, type: what is asked (question, approval, merge, or instruction from the user), kind: what they did, state, replaces, asked_at, project, task, response, phase, status, subject, binding, revision, sha, digest, recorded_at, recorded_by (app | muthur | a request channel), mu_notified_at, mu_notified_via,
-  failed_at, result_note, closed_at, merge_command, read: {show: the command that shows its task, pr, task}}
+  failed_at, result_note, closed_at, merge_rule, read: {show: the command that shows its task, pr, task}}
 refused (2): unknown request id; one that is over and left the list is answered with what became of it.
 example: mu action show r12"),
     ("action history [<rid> | --since YYYY-MM-DD]", "the last requests that are over, every revision of one, or the answers since a day", "read-only. Without an id: the last 20 requests to the user that were resolved or withdrawn, newest first, as in mu action list.
@@ -645,7 +645,7 @@ Closing it again only changes the reason. refused (2): it is not MUTHUR's.",
 
 const PROJECT: &[Cmd] = &[
     (
-        "project add <id> --workspace PATH [--name N] [--prefix P] [--git] [--pr SPEC] [--no-database] [--merge-method M] [--max-parallel N] [--stealth] [--dry-run]",
+        "project add <id> --workspace PATH [--name N] [--prefix P] [--git] [--pr SPEC] [--no-database] [--max-parallel N] [--stealth] [--dry-run]",
         "create a new project: folder, optional git repo, task database, entry in projects.yaml",
         "WRITES: creates PATH (it must not exist, or be an empty folder), runs `git init` there with --git, runs
 the setup of the default task system (--dry-run prints its command; it may add its own files and git hooks; not with --no-database) and appends the
@@ -653,7 +653,7 @@ project to the projects: list of projects.yaml. The file is rewritten as by mu c
 old file is kept in state/projects.yaml.bak. Do it only when the user asked for the project.
 Which task systems a project has is no setting: MUTHUR finds them (the database in the folder, the issues of its repository, by pr or
   the origin) and shows the tasks of all of them.
-entry: id, name (default: the id), workspace, pr (default none), merge_method (only if given),
+entry: id, name (default: the id), workspace, pr (default none),
   worktree (true when there is a git repo with a github pr), max_parallel (default 10). Add workflows with mu config add.
 flags:
   --workspace PATH   absolute folder of the project (stored with forward slashes)
@@ -662,7 +662,6 @@ flags:
   --git              git init the folder
   --pr SPEC          'none' or 'github <owner/repo> <default-branch>' (needs --git; push and the GitHub repo are up to you)
   --no-database      set up no task database. MUTHUR then creates no task of its own there (mu project setup-tasks sets one up later)
-  --merge-method M   squash | merge | rebase: how an approved PR of this project is merged
   --max-parallel N   concurrent workers, 1 to 10 (default 10)
   --stealth          the files of the task database stay out of git
   --dry-run          check everything and print what would happen; change nothing
@@ -671,7 +670,7 @@ output: {project, workspace, entry, task_db: {prefix, existed}, git, pr, done: [
 example: mu project add budget-tool --workspace C:/work/budget-tool --name 'Budget tool' --git",
     ),
     (
-        "project import <id> --workspace PATH [--name N] [--prefix P] [--pr SPEC] [--no-database] [--merge-method M] [--max-parallel N] [--stealth] [--dry-run]",
+        "project import <id> --workspace PATH [--name N] [--prefix P] [--pr SPEC] [--no-database] [--max-parallel N] [--stealth] [--dry-run]",
         "register an existing folder or repo as a project; a task database is created only when it has none",
         "WRITES: creates the task database in PATH only when there is none (an existing one is kept, with its prefix;
 --dry-run prints the command), then appends the project to projects.yaml as in
@@ -681,7 +680,7 @@ detected: the git remote origin; a GitHub remote gives pr 'github <owner/repo> <
 flags: as mu project add (no --git). --prefix must match an existing task database's prefix if there is one.
 refused (2): bad id or flag, the id or the workspace is already registered, PATH does not exist.
 output: {project, workspace, entry, task_db: {prefix, existed}, git, pr, done: [steps], backup, next} (with --dry-run: would instead of done)
-example: mu project import web-dashboard --workspace C:/work/web-dashboard --merge-method squash --max-parallel 2",
+example: mu project import web-dashboard --workspace C:/work/web-dashboard --max-parallel 2",
     ),
 ];
 
@@ -731,9 +730,9 @@ const CONFIG: &[Cmd] = &[
         "read settings of projects.yaml: all, one project's, or one key",
         "Read-only. Without --project and KEY: every top-level setting, the project ids and the key names. With --project ID: that project's
 entry. With KEY: {setting, project, value, set}.
-keys without --project: timezone, attention_labels, mu_repo, merge_methods.<owner/repo>, mu.context_limit,
+keys without --project: timezone, attention_labels, mu_repo, mu.context_limit,
   mu.context_hard_limit, mu.agent_provider, mu.worktree_folder, providers.<provider>.<setting>
-keys with --project ID: name, workspace, pr, merge_method, attention_labels, worktree, worktree_folder, max_parallel, queue_parallel,
+keys with --project ID: name, workspace, pr, attention_labels, worktree, worktree_folder, max_parallel, queue_parallel,
   workflows (the id never changes), and those of the provider settings that a project can have for itself
 providers.<provider>.<setting>: a setting of an agent CLI, task system or code host, e.g. providers.claude.model. A wrong name is
   answered with the known ones. Without --project it counts for every project that has no value of its own
@@ -744,8 +743,8 @@ example: mu config get --project web-dashboard max_parallel",
         "change one setting of projects.yaml (validated; comments are not kept)",
         "WRITES projects.yaml (the old file is kept in state/projects.yaml.bak). Do it only when the user asked for the change.
 The whole file is written back in a standard layout: every setting and value stays, comments and hand formatting are lost. A file
-that is unreadable, invalid or cannot be written back without loss is left as it is (atomic write). A missing key is added; a missing mu: or
-merge_methods: section is created. Values are checked: timezone is an IANA name; merge_method(s) squash|merge|rebase; pr is
+that is unreadable, invalid or cannot be written back without loss is left as it is (atomic write). A missing key is added; a missing mu:
+section is created. Values are checked: timezone is an IANA name; pr is
 'none' or 'github <owner/repo> <branch>'; max_parallel and queue_parallel 1 to 10; worktree true|false; worktree_folder (and mu.worktree_folder
 for all projects) a folder inside the project for its worktrees, else .mu/worktrees (OpenAI Codex protects .git, .agents and .codex: its workers could not
 write in a worktree there); mu.agent_provider the agent CLI of the MUTHUR session and all workers,
@@ -766,7 +765,7 @@ example: mu config set --project web-dashboard max_parallel 4",
         "WRITES projects.yaml like mu config set. Removes the key. The key must be set. This also removes a key of a
 project, of mu: or of a provider that is still in the file although MUTHUR no longer knows it.
 flags and output: as mu config set.
-example: mu config unset --project web-dashboard merge_method",
+example: mu config unset --project web-dashboard queue_parallel",
     ),
     (
         "config add [--project ID] KEY VALUE [--dry-run]",

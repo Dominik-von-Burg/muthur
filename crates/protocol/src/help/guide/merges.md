@@ -5,7 +5,8 @@ Request   Review-ready tasks naming a PR appear in the inbox. Otherwise, or if i
 Approval  In the app or on the user's explicit word: mu respond <repo>#<n> --approve --sha <sha40>
           Chat approvals are marked as recorded by MUTHUR. It covers that head for 7 days, even if {host} refuses; then it returns to the inbox.
           MUTHUR's own repo follows its project rule: a worker merges without a separate approval record.
-Merge     Send the worker the recommended merge_command (mu action show <rid>) and any required approval. It pins the reviewed head.
+Merge     Send the worker the approval with its merge_rule (mu action show <rid>): the PR and the approved head, the only one it may merge.
+          Choose no merge method: the worker does, by the project's rules, what the repository allows and how earlier PRs were merged.
           Approval is guidance, not a native permission grant. Before retrying any merge, check its actual outcome at {host};
           after interruption, obtain fresh approval if needed.
 Done      With the task, or mu action done <rid>.

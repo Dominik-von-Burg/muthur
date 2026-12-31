@@ -457,16 +457,20 @@ impl Request {
     fn lapsed(&self) -> bool {
         !self.recorded_at.parse::<jiff::Timestamp>().is_ok_and(|t| jiff::Timestamp::now().as_second() - t.as_second() <= APPROVAL_DAYS * 86400)
     }
-    /// The recommended head-pinned native command for an outstanding decision.
-    /// It is guidance for the agent, not a tool-permission grant.
-    pub fn merge_command(&self) -> Option<String> {
+    /// What the agent that merges is told while the approval of this pull request can be used: only the reviewed head,
+    /// by a method of its own choice. It is guidance, not a tool-permission grant.
+    pub fn merge_rule(&self) -> Option<String> {
         if !self.is_merge() || self.phase != Phase::Open || self.lapsed() {
             return None;
         }
         let (spec, number) = crate::pr::split_spec(&self.reference).ok()?;
         let (host, repo) = crate::pr::host_of(&spec).ok()?;
-        let method = self.binding["method"].as_str().filter(|m| !m.is_empty())?.to_string();
-        Some(host.merge_command(&MergeOrder { repo: repo.into(), number, method, sha: self.sha.clone()?.to_lowercase() }))
+        let sha = self.sha.clone()?.to_lowercase();
+        let pinned = host.merge_at_head(&MergeOrder { repo: repo.into(), number, sha: sha.clone() });
+        Some(format!(
+            "Merge {} only at the approved head {sha}. You choose the merge method: follow the project's rules (e.g. AGENTS.md), what the repository allows and how earlier PRs were merged. Pin the head, e.g. `{pinned}` plus your method. Required checks, branch protection and reviews still apply. Note on the task which method you used.",
+            self.reference
+        ))
     }
 }
 
@@ -487,7 +491,7 @@ mod tests {
             task: Some("p-1".into()),
             sha: Some(A.into()),
             response: "User: approved".into(),
-            binding: json!({"operation":"merge","approved":true,"method":"squash"}),
+            binding: json!({"operation":"merge","approved":true}),
             ..Default::default()
         }
     }
@@ -507,7 +511,7 @@ mod tests {
         interrupted_approvals(&c.home, &session, true).unwrap();
         let interrupted = get(&c, "r1");
         assert_eq!(interrupted.phase, Phase::Failed);
-        assert!(interrupted.merge_command().is_none());
+        assert!(interrupted.merge_rule().is_none());
         assert_eq!(interrupted.response, "User: approved");
         assert_eq!(interrupted.sha.as_deref(), Some(A));
         assert_eq!(phase(&c, "r2"), Phase::Done);
@@ -697,7 +701,7 @@ mod tests {
         // an approval that was not used can no longer be used, and its PR comes back for review
         let id = sent(&c, draft());
         let r = clear_now(&c, &id);
-        assert!(r.phase == Phase::Done && r.merge_command().is_none());
+        assert!(r.phase == Phase::Done && r.merge_rule().is_none());
         assert!(inbox(&c, SPEC).is_some());
         // a card they have not answered is no entry of theirs
         let req = ask(&c, "org/repo#2");
@@ -721,23 +725,22 @@ mod tests {
         assert!(inbox(&c, SPEC).is_some());
         let id = sent(&c, draft());
         assert!(inbox(&c, SPEC).is_none(), "answered");
-        assert_eq!(get(&c, &id).merge_command().unwrap(), format!("gh pr merge 1 -R org/repo --squash --match-head-commit {A}"));
+        let rule = get(&c, &id).merge_rule().unwrap();
+        assert!(rule.contains(&format!("`gh pr merge 1 -R org/repo --match-head-commit {A}`")), "{rule}");
         assert!(submit(&c, draft(), false, || panic!("twice")).unwrap_err().contains("Already submitted"));
         let r = handled(&c.home, &id, Some("merged")).unwrap();
         assert_eq!((r.state(), r.result_note.as_str()), (ledger::State::Resolved, "merged"));
-        assert!(r.merge_command().is_none() && r.is_approval(), "what the user said stays");
+        assert!(r.merge_rule().is_none() && r.is_approval(), "what the user said stays");
         assert!(handled(&c.home, &ask(&c, "org/repo#2").id, None).unwrap_err().contains("only an answer"));
-        let no_method = Request { phase: Phase::Open, recorded_at: ledger::now(), binding: json!({"operation": "merge", "approved": true}), ..draft() };
-        assert!(no_method.merge_command().is_none());
     }
 
     #[test]
     fn an_approval_whose_record_failed_grants_nothing_and_can_be_given_again() {
         let c = ctx();
         assert!(submit(&c, draft(), false, || Err("connection lost".into())).is_err());
-        assert!(phase(&c, "r1") == Phase::Failed && get(&c, "r1").merge_command().is_none());
+        assert!(phase(&c, "r1") == Phase::Failed && get(&c, "r1").merge_rule().is_none());
         assert_eq!(sent(&c, draft()), "r2");
-        assert!(get(&c, "r1").cleared() && get(&c, "r2").merge_command().is_some());
+        assert!(get(&c, "r1").cleared() && get(&c, "r2").merge_rule().is_some());
     }
 
     /// The pull request changed after the approval (chief#91): it is asked for again, as a new request.
@@ -749,11 +752,11 @@ mod tests {
         assert_eq!((req.replaces.as_deref(), req.phase), (Some(old.as_str()), Phase::Awaiting));
         assert_eq!(ask(&c, SPEC).id, req.id, "asking again returns the same request");
         let was = get(&c, &old);
-        assert!(was.phase == Phase::Done && was.merge_command().is_none() && was.sha.as_deref() == Some(A));
+        assert!(was.phase == Phase::Done && was.merge_rule().is_none() && was.sha.as_deref() == Some(A));
         assert_eq!(inbox(&c, SPEC).expect("back for approval").replaces, Some((old.clone(), A.into())));
         let new = sent(&c, Request { sha: Some(B.into()), ..draft() });
         assert_eq!(new, req.id, "the approval answers the request");
-        assert!(get(&c, &new).merge_command().unwrap().ends_with(B));
+        assert!(get(&c, &new).merge_rule().unwrap().contains(B));
         assert!(inbox(&c, SPEC).is_none());
     }
 
@@ -773,7 +776,7 @@ mod tests {
                 let aged = std::fs::read_to_string(f).unwrap().replace(&was, &at);
                 std::fs::write(f, aged).unwrap();
             }
-            assert_eq!(get(&c, &id).merge_command().is_none(), over, "{days}");
+            assert_eq!(get(&c, &id).merge_rule().is_none(), over, "{days}");
             assert_eq!(inbox(&c, SPEC).is_some(), over, "{days}: asked again in the same refresh");
             let card = inbox(&c, SPEC);
             assert_eq!(card.and_then(|i| i.replaces).map(|r| r.0), over.then(|| id.clone()), "{days}");

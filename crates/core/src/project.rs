@@ -10,7 +10,6 @@ use crate::task_system::{Setup, TaskSystem};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-pub const METHODS: [&str; 3] = ["squash", "merge", "rebase"];
 /// Concurrent workers a new project gets when --max-parallel is not given.
 pub const DEFAULT_MAX_PARALLEL: u64 = 10;
 
@@ -41,7 +40,6 @@ pub struct Req<'a> {
     pub name: Option<&'a str>,
     pub prefix: Option<&'a str>,
     pub pr: Option<&'a str>,
-    pub merge_method: Option<&'a str>,
     pub max_parallel: Option<&'a str>,
     /// add: `git init` the new folder.
     pub git: bool,
@@ -125,9 +123,6 @@ pub fn register(r: &dyn Runner, home: &Path, req: &Req, import: bool) -> Result<
         None => DEFAULT_MAX_PARALLEL,
         Some(n) => n.trim().parse::<u64>().ok().filter(|n| (1..=10).contains(n)).ok_or_else(|| refuse(format!("--max-parallel must be a whole number from 1 to 10, got '{n}'")))?,
     };
-    if let Some(m) = req.merge_method.filter(|m| !METHODS.contains(m)) {
-        return Err(refuse(format!("--merge-method must be squash, merge or rebase, got '{m}'")));
-    }
     if let Some(p) = req.prefix.filter(|p| !valid_key(p)) {
         return Err(refuse(format!("--prefix '{p}' must be letters, digits, - or _")));
     }
@@ -195,9 +190,6 @@ pub fn register(r: &dyn Runner, home: &Path, req: &Req, import: bool) -> Result<
     let own = if req.no_database { Value::Null } else { json!(prefix) };
     let mut fields: Vec<(&str, Value)> = vec![("id", json!(id)), ("name", json!(name)), ("workspace", json!(ws))];
     fields.push(("pr", json!(pr)));
-    if let Some(m) = req.merge_method {
-        fields.push(("merge_method", json!(m)));
-    }
     // MUTHUR-made worktrees need a git repo; projects without PRs work in place
     fields.push(("worktree", json!(git && pr != "none")));
     fields.push(("max_parallel", json!(max_parallel)));
@@ -263,7 +255,6 @@ pub fn add(c: &cmd::ProjectAdd) -> Result<Value, String> {
         name: c.name.as_deref(),
         prefix: c.prefix.as_deref(),
         pr: c.pr.as_deref(),
-        merge_method: c.merge_method.as_deref(),
         max_parallel: c.max_parallel.as_deref(),
         git: c.git,
         stealth: c.stealth,
@@ -281,7 +272,6 @@ pub fn import(c: &cmd::ProjectImport) -> Result<Value, String> {
         name: c.name.as_deref(),
         prefix: c.prefix.as_deref(),
         pr: c.pr.as_deref(),
-        merge_method: c.merge_method.as_deref(),
         max_parallel: c.max_parallel.as_deref(),
         git: false,
         stealth: c.stealth,
@@ -385,7 +375,7 @@ mod tests {
     }
 
     fn req<'a>(id: &'a str, ws: &'a str) -> Req<'a> {
-        Req { id, workspace: ws, name: None, prefix: None, pr: None, merge_method: None, max_parallel: None, git: false, stealth: false, dry_run: false, no_database: false }
+        Req { id, workspace: ws, name: None, prefix: None, pr: None, max_parallel: None, git: false, stealth: false, dry_run: false, no_database: false }
     }
 
     fn ws_of(d: &Path, n: &str) -> String {
@@ -452,10 +442,9 @@ mod tests {
         std::fs::create_dir_all(Path::new(&ws).join(".tasks")).unwrap();
         let f = fake(Some("https://github.com/o/repo.git\n"));
         let mut r = req("repo", &ws);
-        r.merge_method = Some("squash");
         let out = register(&f, &d.join("home"), &r, true).unwrap();
         assert_eq!(out["entry"]["pr"], "github o/repo master");
-        assert_eq!((out["task_db"]["prefix"].as_str(), out["entry"]["worktree"].as_bool(), out["entry"]["merge_method"].as_str()), (Some("old"), Some(true), Some("squash")));
+        assert_eq!((out["task_db"]["prefix"].as_str(), out["entry"]["worktree"].as_bool()), (Some("old"), Some(true)));
         assert!(!f.calls.borrow().iter().any(|c| c.contains("Setup")), "an existing task database is not set up again");
         // a mismatching --prefix is refused
         let ws2 = ws_of(&d, "repo2");

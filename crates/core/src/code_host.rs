@@ -39,8 +39,8 @@ pub trait CodeHost: Provider + Sync {
     /// What a command line of `program` does; `args` are the words after the program. Anything not recognised as safe is
     /// `Other`. Native merges are classified only by operation; their permissions belong to the CLI.
     fn command(&self, args: &[String]) -> HostCommand;
-    /// The one command that merges exactly `order` and fails when the head moved.
-    fn merge_command(&self, order: &MergeOrder) -> String;
+    /// The command that merges `order` and fails when the head moved. It names no merge method: who merges adds it.
+    fn merge_at_head(&self, order: &MergeOrder) -> String;
     /// How the coordinator names the repo of an issue it files, and how it looks for a duplicate first: `with -R ..; ..`.
     fn issue_rule(&self) -> &'static str;
     /// Command prefixes the coordinator uses without a permission prompt (the guard still checks each call).
@@ -59,13 +59,11 @@ pub enum HostCommand {
     Other,
 }
 
-/// One merge: this pull request, at this head, with this method.
+/// One merge: this pull request, at this head.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MergeOrder {
     pub repo: String,
     pub number: String,
-    /// squash | merge | rebase
-    pub method: String,
     /// The full head commit, lowercase.
     pub sha: String,
 }
