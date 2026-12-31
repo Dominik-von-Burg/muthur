@@ -1,5 +1,5 @@
 //! The words for MUTHUR tasks.
-use crate::theme::Pal;
+use crate::theme::{Pal, TEXT_GAP};
 use eframe::egui::{self, RichText};
 use mu_core::tasks::MuTask;
 
@@ -15,5 +15,5 @@ pub fn start_tip(t: &MuTask) -> &'static str {
 pub fn task_tip(ui: &mut egui::Ui, p: &Pal, title: &str, project: &str, id: &str) {
     ui.set_max_width(360.0);
     ui.label(title);
-    ui.label(RichText::new(format!("{project} · {id}")).small().color(p.weak));
+    ui.label(RichText::new(format!("{project}{TEXT_GAP}{id}")).small().color(p.weak));
 }
