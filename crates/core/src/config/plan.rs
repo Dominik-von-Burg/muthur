@@ -165,7 +165,6 @@ pub(super) mod tests {
     fn a_change_sets_adds_and_removes_values() {
         let (_, before, after) = ch(Some("a"), "max_parallel", "set", Some("5")).unwrap();
         assert_eq!((before, after), (json!(2), json!(5)));
-        assert_eq!(ch(None, "merge_methods.x/y", "set", Some("squash")).unwrap().0["merge_methods"], json!({"o/r": "merge", "x/y": "squash"}));
         assert_eq!(ch(Some("a"), "workflows", "add", Some("new one")).unwrap().2, json!(["keep me", "drop: me", "new one"]));
         assert_eq!(ch(Some("a"), "workflows", "remove", Some("drop: me")).unwrap().2, json!(["keep me"]));
         assert_eq!(ch(Some("b"), "attention_labels", "add", Some("x1")).unwrap().2, json!(["x1"]));
@@ -198,8 +197,6 @@ pub(super) mod tests {
     fn invalid_values_and_keys_are_refused() {
         for (p, k, v) in [
             (None, "timezone", "Mars/Base"),
-            (None, "merge_methods.o/r", "fast-forward"),
-            (None, "merge_methods.nonsense", "merge"),
             (None, "providers.claude.permission_mode", "yolo"),
             (None, "providers.claude.coordinator_model", "gpt"),
             (None, "providers.claude.colour", "red"),
@@ -216,7 +213,6 @@ pub(super) mod tests {
             (Some("a"), "max_parallel", "11"),
             (Some("a"), "worktree", "yes"),
             (Some("a"), "pr", "github o/r"),
-            (Some("a"), "merge_method", "ff"),
             (Some("a"), "workspace", "relative/dir"),
             (Some("a"), "workspace", "C:/definitely/not/there"),
             (Some("zzz"), "name", "x"),

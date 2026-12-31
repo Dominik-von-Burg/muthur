@@ -182,6 +182,7 @@ impl Env {
                 put(MOCK, &to);
             }
         }
+        // merge_method(s) are settings of earlier releases: such a file still loads, and they do nothing
         let yaml = format!(
             "timezone: UTC\nmu_repo: acme/muthur\nmerge_methods:\n  acme/muthur: merge\nproviders:\n  claude:\n    permission_mode: auto\nprojects:\n  - id: alpha\n    name: Alpha project\n    workspace: {}\n    pr: github acme/alpha main\n    merge_method: squash\n    worktree: false\n    max_parallel: {max_parallel}\n",
             fwd(&ws)
@@ -2433,7 +2434,8 @@ fn a_merge_approval_is_guidance_not_a_native_permission() {
     assert_eq!(e.pretool(&cmd), "deny", "the coordinator delegates before approval");
     let id = e.approve_merge(spec, SHA_A, Some(&tref))["id"].as_str().unwrap().to_string();
     let a = action(&e, &id);
-    assert_eq!(a["merge_command"], cmd, "{a}");
+    let pinned = format!("`gh pr merge 7 -R acme/alpha --match-head-commit {SHA_A}`");
+    assert!(a["merge_rule"].as_str().unwrap().contains(&pinned) && a["binding"]["method"].is_null(), "{a}");
     assert!(e.issue(&task)["notes"].as_str().unwrap().contains(&format!("APPROVED {spec} head {SHA_A} by the user (recorded by MUTHUR from the chat)")));
     assert_eq!(e.pretool(&cmd), "deny", "approval does not change the coordinator role");
     // GitHub itself still rejects a head that no longer matches.
@@ -2444,10 +2446,10 @@ fn a_merge_approval_is_guidance_not_a_native_permission() {
     assert_eq!(action(&e, &second)["replaces"], id.as_str());
     let old = action(&e, &id);
     assert!(old["phase"] == "done" && old["sha"] == SHA_A && old["response"] == a["response"], "{old}");
-    assert!(old["merge_command"].is_null());
+    assert!(old["merge_rule"].is_null());
     assert_eq!(e.worker_merge(&sid, &merge(SHA_B)).code, 0);
     assert_eq!(e.ok(&["action", "done", &second])["phase"], "done");
-    assert!(e.ok(&["action", "history", &second]).as_array().unwrap().last().unwrap()["action"]["merge_command"].is_null());
+    assert!(e.ok(&["action", "history", &second]).as_array().unwrap().last().unwrap()["action"]["merge_rule"].is_null());
     assert_eq!(e.pretool(&merge(SHA_B)), "deny");
     assert!(e.gh_calls_but_finding().is_empty());
 }
@@ -2877,13 +2879,12 @@ fn config_reads_changes_and_refuses_projects_yaml_settings() {
     e.ok(&["config", "unset", "mu.context_hard_limit"]);
     e.ok(&["config", "unset", "mu.context_limit"]);
     e.ok(&["config", "set", "mu.context_limit", "120000"]);
-    e.ok(&["config", "set", "merge_methods.acme/other", "rebase"]);
     let t = yaml();
     assert!(
         t.contains("timezone: America/Chicago\n")
             && t.contains("mu:\n  context_limit: 120000\n")
             && t.contains("providers:\n  claude:\n    permission_mode: auto\n")
-            && t.contains("  acme/muthur: merge\n  acme/other: rebase\n"),
+            && t.contains("  acme/muthur: merge\n"),
         "{t}"
     );
 
@@ -2898,9 +2899,9 @@ fn config_reads_changes_and_refuses_projects_yaml_settings() {
     let set = e.ok(&["config", "set", "--project", "alpha", "workflows", "[\"Report: a/b.md\"]"]);
     assert_eq!(set["after"], json!(["Report: a/b.md"]));
 
-    // unset
+    // unset, also a setting of an earlier release that is still in the file
     e.ok(&["config", "unset", "--project", "alpha", "merge_method"]);
-    assert_eq!(e.ok(&["config", "get", "--project", "alpha", "merge_method"])["set"], false);
+    assert!(e.ok(&["config", "get", "--project", "alpha"])["settings"]["merge_method"].is_null());
     assert_eq!(e.mu(&["config", "unset", "--project", "alpha", "merge_method"]).code, 2);
 
     // refusals: nothing changes, exit 2
@@ -2908,7 +2909,7 @@ fn config_reads_changes_and_refuses_projects_yaml_settings() {
     for args in [
         &["config", "set", "timezone", "Mars/Base"][..],
         &["config", "set", "--project", "alpha", "max_parallel", "11"],
-        &["config", "set", "--project", "alpha", "merge_method", "ff"],
+        &["config", "set", "--project", "alpha", "merge_method", "squash"],
         &["config", "set", "--project", "alpha", "pr", "github nope"],
         &["config", "set", "--project", "alpha", "id", "beta"],
         &["config", "set", "--project", "nope", "name", "x"],
@@ -3150,7 +3151,7 @@ fn two(name: &str) -> (Env, PathBuf) {
     assert_eq!(e.run(e.tool("bd").to_str().unwrap(), &["-C", beta.to_str().unwrap(), "init", "--prefix", "beta"], &[]).code, 0);
     let p = e.home.join("projects.yaml");
     let yaml = std::fs::read_to_string(&p).unwrap();
-    let entry = format!("  - id: beta\n    name: Beta\n    workspace: {}\n    pr: forge beta main\n    merge_method: squash\n    max_parallel: 2\n", fwd(&beta));
+    let entry = format!("  - id: beta\n    name: Beta\n    workspace: {}\n    pr: forge beta main\n    max_parallel: 2\n", fwd(&beta));
     std::fs::write(&p, yaml + &entry).unwrap();
     (e, beta)
 }
@@ -3847,14 +3848,14 @@ fn two_code_hosts_never_share_an_approval() {
     let worker = e.ok(&["agent", "start", "beta", &b])["session_id"].as_str().unwrap().to_string();
     let asks = |c: &str| e.pretool_for(&worker, c);
     add_pr(&e, "acme/alpha", 7, SHA_A);
-    let land = format!("fg land beta 7 squash --if-tip {SHA_A}");
+    let land = format!("fg land beta 7 --if-tip {SHA_A}");
     let gh = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
     assert_eq!((e.pretool(&land).as_str(), e.pretool(&gh).as_str()), ("deny", "deny"));
     let req = e.ok(&["action", "request", "merge", "forge:beta#7", "--task", &format!("beta:{b}")]);
     let id = req["id"].as_str().unwrap().to_string();
     e.ok(&["respond", "forge:beta#7", "--approve", "--sha", SHA_A]);
     let shown = action(&e, &id);
-    assert_eq!(shown["merge_command"], land, "{shown}");
+    assert!(shown["merge_rule"].as_str().unwrap().contains(&format!("`{land}`")), "{shown}");
     assert_eq!(shown["ref"], "forge:beta#7");
     for c in [&land, &gh] {
         assert_eq!(e.pretool(c), "deny");
@@ -3862,7 +3863,7 @@ fn two_code_hosts_never_share_an_approval() {
         assert_eq!(asks(c), "");
     }
     e.ok(&["action", "done", &id]);
-    assert!(action(&e, &id)["merge_command"].is_null());
+    assert!(action(&e, &id)["merge_rule"].is_null());
 }
 
 /// The same life of a task as on Beads, for a project whose tasks live in another system. Nobody says so: it is found.
@@ -4431,7 +4432,7 @@ fn an_interrupted_worker_leaves_unconfirmed_approvals_unknown() {
     // No shell observation: both outstanding approvals of that busy task may have been acted on.
     for id in [&cut, &later] {
         let shown = action(&e, id);
-        assert!(shown["phase"] == "failed" && shown.to_string().contains("Result not known") && shown["merge_command"].is_null(), "{shown}");
+        assert!(shown["phase"] == "failed" && shown.to_string().contains("Result not known") && shown["merge_rule"].is_null(), "{shown}");
     }
     assert_eq!(action(&e, &done)["phase"], "done");
     e.close_to_edit();
@@ -5766,8 +5767,7 @@ fn a_copilot_worker_carries_out_an_approved_merge() {
     let rid = e.ok(&["action", "request", "merge", "acme/alpha#7", "--task", &format!("alpha:{id}")])["id"].as_str().unwrap().to_string();
     e.ok(&["respond", "acme/alpha#7", "--approve", "--sha", SHA_A]);
     let shown = action(&e, &rid);
-    let merge = shown["merge_command"].as_str().unwrap().to_string();
-    assert!(merge.starts_with("gh pr merge 7 -R acme/alpha ") && merge.ends_with(&format!(" --match-head-commit {SHA_A}")), "{merge}");
+    let merge = chosen_merge(&shown);
     assert!(shown.get("note").is_none(), "nothing says that this worker must not do it: {shown}");
 
     // Workflow approval is not the native Copilot permission decision.
@@ -6233,12 +6233,18 @@ fn a_codex_worker_carries_out_an_approved_merge() {
     add_pr(&e, "acme/alpha", 7, SHA_A);
     let rid = e.ok(&["action", "request", "merge", "acme/alpha#7", "--task", &format!("alpha:{id}")])["id"].as_str().unwrap().to_string();
     e.ok(&["respond", "acme/alpha#7", "--approve", "--sha", SHA_A]);
-    let merge = action(&e, &rid)["merge_command"].as_str().unwrap().to_string();
-    assert!(merge.ends_with(&format!(" --match-head-commit {SHA_A}")), "{merge}");
+    let merge = chosen_merge(&action(&e, &rid));
     let p = w.asked(&format!("The user approved the merge. RUN<{merge}>"));
     assert_eq!((p["text"].as_str(), p["allowable"].as_bool()), (Some(merge.as_str()), Some(true)));
     w.answer("AllowOnce", &p);
     assert_eq!(w.list("ran"), [merge]);
+}
+
+/// The merge a worker makes of the approved pull request 7 of `alpha`: the pinned command MUTHUR names, with a method of its own.
+fn chosen_merge(action: &Value) -> String {
+    let pinned = format!("gh pr merge 7 -R acme/alpha --match-head-commit {SHA_A}");
+    assert!(action["merge_rule"].as_str().unwrap().contains(&format!("`{pinned}`")), "{action}");
+    format!("{pinned} --squash")
 }
 
 /// What `StartMu` answers.
@@ -6361,7 +6367,7 @@ fn codex_runs_the_mu_session() {
     let shown = view(&e);
     let pr = shown.inbox.items.iter().find(|i| i.pr.as_deref() == Some("acme/alpha#7")).unwrap();
     desktop_ok(&e, json!({"ApproveReviewed": [mu_core::desktop::Target::item(pr), SHA_A]}));
-    let merge = action(&e, &rid)["merge_command"].as_str().unwrap().to_string();
+    let merge = chosen_merge(&action(&e, &rid));
     wait_for("it hears of the approval", || heard(SHA_A) + heard("acme/alpha#7") > 0);
     type_to_codex(&e, &first, &format!("RUN<{merge}>"));
     wait_for("the reviewed merge is refused", || refused("Delegate the merge") == 1);

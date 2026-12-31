@@ -89,8 +89,8 @@ impl CodeHost for MockHost {
             _ => HostCommand::Other,
         }
     }
-    fn merge_command(&self, o: &MergeOrder) -> String {
-        format!("fg land {} {} {} --if-tip {}", o.repo, o.number, o.method, o.sha)
+    fn merge_at_head(&self, o: &MergeOrder) -> String {
+        format!("fg land {} {} --if-tip {}", o.repo, o.number, o.sha)
     }
     fn issue_rule(&self) -> &'static str {
         "with its repo"
