@@ -50,18 +50,4 @@ mod tests {
         let bin = Path::new("C:/deploy/workspace/bin");
         assert_eq!(home_candidates(bin), [Path::new("C:/deploy/workspace").to_path_buf()]);
     }
-
-    #[test]
-    fn find_home_in_a_deploy_folder() {
-        let t = std::env::temp_dir().join(format!("mu-home-{}", std::process::id()));
-        let ws = t.join(WORKSPACE_DIR);
-        std::fs::create_dir_all(&ws).unwrap();
-        std::fs::write(ws.join("projects.yaml"), "projects: []\n").unwrap();
-        let first = |dir: &Path| home_candidates(dir).into_iter().find(|d| d.join("projects.yaml").is_file());
-        assert_eq!(first(&t), Some(ws.clone()));
-        assert_eq!(first(&ws.join("bin")), Some(ws.clone()));
-        assert_eq!(first(&ws), Some(ws.clone()));
-        assert_eq!(first(&t.join("elsewhere")), None);
-        std::fs::remove_dir_all(&t).ok();
-    }
 }

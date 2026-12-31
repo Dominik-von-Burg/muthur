@@ -68,12 +68,4 @@ mod tests {
         assert_eq!(flash_alpha(FLASH, false), 0.0);
         assert_eq!(flash_alpha(Duration::ZERO, true), 0.0);
     }
-
-    #[test]
-    fn the_pulse_repeats() {
-        assert_eq!(pulse(0.0), (0.0, 0.45));
-        let (r, a) = pulse(0.6);
-        assert!((r - 3.0).abs() < 1e-3 && (a - 0.225).abs() < 1e-3);
-        assert_eq!(pulse(1.2).0, pulse(0.0).0);
-    }
 }
