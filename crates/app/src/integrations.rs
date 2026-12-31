@@ -6,7 +6,7 @@
 //! which is also how a change made with the command line arrives.
 use crate::columns::{padded, POPUP_PAD};
 use crate::sync::{clean, Msg};
-use crate::theme::{big_button, card_frame, danger_text, item_row, muted, primary_button, secondary_button, semi, text_button, text_w, Pal, BODY, META, ROW_TITLE, SMALL};
+use crate::theme::{big_button, card_frame, danger_text, item_row, muted, primary_button, secondary_button, semi, text_button, text_w, Pal, BODY, META, ROW_TITLE, SMALL, TEXT_GAP};
 use crate::{client, icons, App};
 use eframe::egui::{self, Id, Label, RichText, TextEdit, Ui};
 use mu_core::agents::Change;
@@ -278,7 +278,7 @@ fn missing(v: &View) -> Vec<&str> {
 fn state_line(v: &View) -> (String, bool) {
     let missing = missing(v);
     let wrong = v.settings.iter().filter(|s| s.problem.is_some()).count();
-    let runs = if v.sessions == 0 { String::new() } else { format!(" \u{b7} {}", count(v.sessions, "session")) };
+    let runs = if v.sessions == 0 { String::new() } else { format!("\n{}", count(v.sessions, "session")) };
     if v.category == Category::Agent.id() && !v.enabled {
         (format!("{}{runs}", if v.choosable { "Not in use" } else { "Cannot run MUTHUR yet" }), false)
     } else if !v.enabled {
@@ -293,9 +293,9 @@ fn state_line(v: &View) -> (String, bool) {
         match &v.connection {
             None if v.category == Category::Agent.id() => (format!("In use for MUTHUR and all workers{runs}"), false),
             None => (format!("On{runs}"), false),
-            Some(Connection::Connected) => ("On \u{b7} connected".into(), false),
+            Some(Connection::Connected) => (format!("On{TEXT_GAP}connected"), false),
             // just switched on: the channel hears of it a moment later
-            Some(Connection::Connecting | Connection::Off) => ("On \u{b7} connecting\u{2026}".into(), false),
+            Some(Connection::Connecting | Connection::Off) => (format!("On{TEXT_GAP}connecting\u{2026}"), false),
             Some(Connection::Unusable(why)) => (format!("Not connected: {}", clean(why)), true),
             Some(Connection::Trouble(why)) => (format!("Not connected: {}. MUTHUR tries again by itself.", clean(why)), true),
         }
@@ -1011,9 +1011,9 @@ mod tests {
         let mut v = view_of("connection", "providers:\n  pager:\n    enabled: true\n", None).into_iter().find(|v| v.id == "pager").unwrap();
         v.settings.clear();
         for (connection, says, bad) in [
-            (Connection::Off, "On \u{b7} connecting\u{2026}", false),
-            (Connection::Connecting, "On \u{b7} connecting\u{2026}", false),
-            (Connection::Connected, "On \u{b7} connected", false),
+            (Connection::Off, "On   connecting\u{2026}", false),
+            (Connection::Connecting, "On   connecting\u{2026}", false),
+            (Connection::Connected, "On   connected", false),
             (Connection::Unusable("the token was refused".into()), "Not connected: the token was refused", true),
             (Connection::Trouble("\u{2}no answer in time".into()), "Not connected: no answer in time. MUTHUR tries again by itself.", true),
         ] {
@@ -1052,7 +1052,7 @@ mod tests {
         };
         let panel = Panel { state: Some(mock(true)), ..Default::default() };
         let mut w = Screen::new(|ui| overview(ui, &Pal::get(false), &panel));
-        assert!(w.shows("In use for MUTHUR and all workers \u{b7} 2 sessions") && w.shows("Not in use") && !w.shows("Used for"), "{:?}", w.all());
+        assert!(w.shows("In use for MUTHUR and all workers\n2 sessions") && w.shows("Not in use") && !w.shows("Used for"), "{:?}", w.all());
         assert_eq!(w.click("Mock Agent", "Use"), Some(Act::Use("mock".into(), false)));
         let panel = Panel { state: Some(mock(false)), ..Default::default() };
         let w = Screen::new(|ui| overview(ui, &Pal::get(false), &panel));

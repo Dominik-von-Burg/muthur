@@ -4,7 +4,7 @@ use crate::board::{Board, Group, What};
 use crate::columns::{padded, POPUP_PAD};
 use crate::due::{confirm_text, due_text, key_of, missed_text, next_text, DueOp};
 use crate::tasks::task_tip;
-use crate::theme::{danger_text, item_row, muted, semi, spinner, task_title, text_button, text_w, Pal, META};
+use crate::theme::{danger_text, item_row, muted, semi, spinner, task_title, text_button, text_w, Pal, META, TEXT_GAP, TEXT_GAP_W};
 use crate::App;
 use eframe::egui::{self, RichText, Ui};
 use mu_core::snapshot::Snapshot;
@@ -35,7 +35,7 @@ impl App {
         // Start, Skip (asked first when it also closes missed days) and Keep, done after drawing
         let (mut run, mut ask, mut keep) = (None, None, None);
         if due > 0 {
-            section(ui, format!("Due · {due}"));
+            section(ui, format!("Due {due}"));
             for (i, e) in b.due.iter().enumerate() {
                 let What::Due(d) = &e.what else { continue };
                 let key = key_of(d);
@@ -54,9 +54,9 @@ impl App {
                         task_title(ui, p, self.extras.task_provider(&d.project, &d.duty_id), &d.title).on_hover_ui(|ui| task_tip(ui, p, &d.title, &d.project, &d.duty_id));
                         ui.spacing_mut().interact_size.y = 0.0;
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 0.0;
+                            ui.spacing_mut().item_spacing.x = TEXT_GAP_W;
                             ui.label(RichText::new(due_text(d, &today)).size(META).color(p.danger));
-                            ui.label(RichText::new(format!(" · {}{}", d.project, if e.source.is_empty() { String::new() } else { format!(" · {}", e.source) })).size(META).color(p.weak));
+                            ui.label(RichText::new(format!("{}{}", d.project, if e.source.is_empty() { String::new() } else { format!("{TEXT_GAP}{}", e.source) })).size(META).color(p.weak));
                         });
                         if asking {
                             ui.label(RichText::new(confirm_text(d)).size(META).color(p.warn));
@@ -113,9 +113,9 @@ impl App {
                     match &d.next {
                         Ok(_) => ui.label(
                             RichText::new(format!(
-                                "{} · {}{}",
+                                "{}{TEXT_GAP}{}{}",
                                 d.project,
-                                mu_core::tasks::source_of(&s.data, &d.project, &d.duty_id).map_or_else(String::new, |f| format!("{} · ", f.mark())),
+                                mu_core::tasks::source_of(&s.data, &d.project, &d.duty_id).map_or_else(String::new, |f| format!("{}{TEXT_GAP}", f.mark())),
                                 d.schedule
                             ))
                             .size(META)

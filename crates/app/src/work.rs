@@ -4,7 +4,7 @@ use crate::columns::{group_head, padded, GROUP_TEXT, POPUP_PAD};
 use crate::preview::{self, capital, close_button, error, head, para, short_day};
 use crate::review::Tone;
 use crate::tasks::task_tip;
-use crate::theme::{self, big_button, item_row, list_card, muted, spinner, task_title, text_button, text_w, Pal, BODY, META, SMALL};
+use crate::theme::{self, big_button, item_row, list_card, muted, spinner, task_title, text_button, text_w, Pal, BODY, META, SMALL, TEXT_GAP, TEXT_GAP_W};
 use crate::{icons, App, Local};
 use eframe::egui::{self, Id, Rect, RichText, Ui};
 use mu_core::desktop::TaskDetail;
@@ -44,7 +44,7 @@ impl App {
     /// The state of a recorded instruction, and what came of it.
     fn action_progress(&mut self, ui: &mut Ui, p: &Pal, r: &mu_core::ledger::Request) {
         let color = if r.phase == mu_core::ledger::Phase::Failed { p.danger } else { p.accent };
-        ui.label(RichText::new(format!("{} · {} · {}", r.id, r.response, r.phase.label())).size(META).color(color));
+        ui.label(RichText::new(format!("{}{TEXT_GAP}{}{TEXT_GAP}{}", r.id, r.response, r.phase.label())).size(META).color(color));
         if !r.result_note.is_empty() {
             ui.label(RichText::new(crate::sync::clean(&r.result_note)).size(META).color(p.weak));
         }
@@ -80,7 +80,7 @@ impl App {
         padded(ui, |ui| muted(ui, p, "Open tasks MUTHUR did not start. Adopt one to hand it to MUTHUR; open one to read or drop it."));
         notes(ui);
         for (project, list) in &s.inbox.other {
-            let mut group = group_head(ui, p, Id::unique(("backlog-group", project)), &format!("{project} · {}", list.len()));
+            let mut group = group_head(ui, p, Id::unique(("backlog-group", project)), &format!("{project} {}", list.len()));
             group.show_body_unindented(ui, |ui| {
                 list_card(ui, p, |ui| {
                     for (i, t) in list.iter().enumerate() {
@@ -117,10 +117,10 @@ impl App {
                                         task_title(ui, p, self.extras.task_provider(&t.project, &t.id), &t.title).on_hover_ui(|ui| task_tip(ui, p, &t.title, &t.project, &t.id));
                                         ui.spacing_mut().interact_size.y = 0.0;
                                         ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 0.0;
+                                            ui.spacing_mut().item_spacing.x = TEXT_GAP_W;
                                             let from = source_of(&s.data, &t.project, &t.id);
                                             theme::source_mark(ui, p, from.as_ref());
-                                            ui.label(RichText::new(if from.is_some() { format!(" \u{b7} {status}") } else { status }).size(META).color(p.weak));
+                                            ui.label(RichText::new(status).size(META).color(p.weak));
                                         });
                                         for r in &progress {
                                             self.action_progress(ui, p, r);
@@ -319,8 +319,8 @@ impl App {
                     ui.label(RichText::new("No description.").size(BODY).color(p.weak));
                 }
                 for c in &f.comments {
-                    let by = [c.author.clone(), short_day(&c.created_at)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
-                    para(ui, p, &format!("Comment \u{b7} {by}"), c.text.trim_end());
+                    let by = [c.author.clone(), short_day(&c.created_at)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(TEXT_GAP);
+                    para(ui, p, &format!("Comment{TEXT_GAP}{by}"), c.text.trim_end());
                 }
                 if let Some(e) = &f.comments_error {
                     error(ui, p, &format!("Could not read the comments: {e}"));
