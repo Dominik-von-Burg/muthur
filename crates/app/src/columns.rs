@@ -191,7 +191,6 @@ pub fn empty_text(g: Group) -> &'static str {
         Group::Answered => "No answered requests.",
         Group::Verify => "Nothing to check.",
         Group::Running => "No open tasks.",
-        Group::Due => "Nothing is due.",
     }
 }
 

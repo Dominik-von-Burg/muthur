@@ -29,8 +29,6 @@ pub enum Group {
     Answered,
     Verify,
     Running,
-    /// The due duties of the titlebar's Scheduled: no column section, only the list its previews step through.
-    Due,
 }
 
 impl Group {
@@ -47,7 +45,6 @@ impl Group {
             Group::Answered => "Answered",
             Group::Verify => "To verify",
             Group::Running => "Running",
-            Group::Due => "Scheduled",
         }
     }
 }
@@ -59,6 +56,7 @@ pub enum What {
     Item(Item),
     /// An action that failed or is blocked: retry it, check its result, or clear it once MUTHUR reported on it.
     Blocked(Arc<Request>),
+    /// A due duty whose Start was pressed here.
     Due(DueItem),
     /// A worker's native permission prompt
     Permission(mu_core::desktop::Permission),
@@ -107,7 +105,7 @@ pub struct Board {
     pub verify: Vec<Entry>,
     pub running: Vec<Entry>,
     /// The duties of the titlebar's Scheduled that are due and not started.
-    pub due: Vec<Entry>,
+    pub due: Vec<DueItem>,
     /// The tasks of the titlebar's Queue: they wait to be started.
     pub queue: Vec<MuTask>,
     /// Some project's tasks could not be read: the sentence that says so. Then no list here is complete, and an empty
@@ -122,7 +120,6 @@ impl Board {
             Group::Answered => &self.answered,
             Group::Verify => &self.verify,
             Group::Running => &self.running,
-            Group::Due => &self.due,
         }
     }
 
@@ -330,20 +327,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
             });
             continue;
         }
-        b.due.push(Entry {
-            key,
-            group: Group::Due,
-            repo: d.project.clone(),
-            source: String::new(),
-            system: None,
-            by: None,
-            reference: d.duty_id.clone(),
-            tag: "Due".into(),
-            warn: false,
-            title: d.title.clone(),
-            detail: d.duty_id.clone(),
-            what: What::Due(d.clone()),
-        });
+        b.due.push(d.clone());
     }
     // Needs you: the items in MUTHUR's order, then failures
     let mut items: Vec<&Item> = ib.items.iter().collect();
@@ -416,7 +400,8 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
         |t: &MuTask| t.place().is_some() && (starting(&crate::queue::key_of(t)) || ib.task_actions(t).any(|r| r.starting()) || ib.actions.iter().any(|r| r.starting() && crate::due::creates(r, t)));
     let has_worker = |t: &MuTask| i.workers.is_some_and(|w| w.contains_key(&(t.project.clone(), t.id.clone())));
     // a due duty's row stands for its occurrence
-    let due_row = |t: &MuTask| i.due.iter().any(|d| d.project == t.project && d.issue_id.as_ref() == Some(&t.id) && b.due.iter().chain(&b.running).any(|e| e.key == crate::due::key_of(d)));
+    let has_row = |d: &DueItem| b.due.contains(d) || b.running.iter().any(|e| e.key == crate::due::key_of(d));
+    let due_row = |t: &MuTask| i.due.iter().any(|d| d.project == t.project && d.issue_id.as_ref() == Some(&t.id) && has_row(d));
     b.queue = ib.tasks.iter().filter(|t| t.place().is_some() && !starts_now(t) && !has_worker(t) && !due_row(t)).cloned().collect();
     for r in &actions {
         // it shows on its task in the Queue
@@ -559,7 +544,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
         let id = task_of(&e.what);
         e.source = id.and_then(|id| mu_core::tasks::source_of(&s.data, &e.repo, id)).map(|f| f.mark()).unwrap_or_default();
     };
-    [&mut b.need, &mut b.answered, &mut b.verify, &mut b.running, &mut b.due].into_iter().flatten().for_each(mark);
+    [&mut b.need, &mut b.answered, &mut b.verify, &mut b.running].into_iter().flatten().for_each(mark);
     let identify = |e: &mut Entry| {
         e.system = task_of(&e.what).and_then(|id| i.activity?.task_provider(&e.repo, id));
         e.by = match &e.what {
@@ -569,7 +554,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
             _ => None,
         };
     };
-    [&mut b.need, &mut b.answered, &mut b.verify, &mut b.running, &mut b.due].into_iter().flatten().for_each(identify);
+    [&mut b.need, &mut b.answered, &mut b.verify, &mut b.running].into_iter().flatten().for_each(identify);
     b
 }
 
@@ -875,9 +860,8 @@ mod tests {
         let q = item(Kind::Question, "p-1.1", None);
         let b = build(&snap(Inbox { items: vec![q], ..Default::default() }), &Input { due: &due, ..Default::default() });
         assert_eq!(rows(&b.need).iter().map(|r| r.1).collect::<Vec<_>>(), ["Question"]);
-        assert_eq!(rows(&b.due), [("due:p/p-8@2026-12-22T07:00:00-06:00", "Due")]);
+        assert_eq!(b.due, due);
         assert!(next_after(b.list(Group::Need), &b.need[0].key).is_none(), "Next does not step into it");
-        assert!(b.find(Group::Due, &b.due[0].key).is_some(), "its preview opens from Scheduled");
     }
 
     #[test]
