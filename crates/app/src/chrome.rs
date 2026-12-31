@@ -102,19 +102,14 @@ pub struct Mark {
 }
 
 impl Mark {
-    /// The two differ in words, not only in colour. `short`: where there is no room for all of it.
-    fn text(&self, short: bool) -> String {
-        let projects = match (short, self.count) {
-            (true, _) => "",
-            (_, 1) => "project ",
-            _ => "projects ",
-        };
-        format!("{} {projects}{}", self.count, if self.warning { "not updating" } else { "delayed" })
+    /// The two differ in words, not only in colour. That it is projects, the tooltip says.
+    fn text(&self) -> String {
+        format!("{} {}", self.count, if self.warning { "not updating" } else { "delayed" })
     }
 }
 
-fn mark(ui: &mut Ui, p: &Pal, m: &Mark, short: bool) -> Response {
-    let r = tb_link(ui, p, &m.text(short), if m.warning { p.warn } else { p.weak });
+fn mark(ui: &mut Ui, p: &Pal, m: &Mark) -> Response {
+    let r = tb_link(ui, p, &m.text(), if m.warning { p.warn } else { p.weak });
     let name = format!("{}: {}", if m.warning { "Warning" } else { "Notice" }, m.tip);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, &name));
     r.on_hover_text(&m.tip)
@@ -316,6 +311,8 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
     }
     let mut clicks = vec![];
     let mut anchors = [Rect::NOTHING; 6];
+    // under about 1300 px the meters move closer and "Paste image" shortens to "Image"
+    let (first, between, paste) = if rect.width() < 1300.0 { (12.0, 14.0, "Image") } else { (18.0, 22.0, "Paste image") };
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(crate::columns::EDGE);
@@ -372,37 +369,27 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
                 clicks.push(Click::Warnings);
             }
         }
-        // what the buttons on the left leave, and what the right side needs of it
-        let room_beside = |ui: &Ui, short| ui.available_width() - bar.tasks.as_ref().map_or(0.0, |m| link_w(ui, &m.text(short)));
-        let mut room = room_beside(ui, false);
-        let paste = |narrow| if narrow { "Image" } else { "Paste image" };
-        let gaps = |narrow| if narrow { (12.0, 14.0) } else { (18.0, 22.0) };
-        let need = |ui: &Ui, meters: &[&Meter], narrow: bool, bars: bool| {
-            let (first, between) = gaps(narrow);
-            let shown = meters.iter().map(|m| meter_w(ui, m, bars)).sum::<f32>() + between * meters.len().saturating_sub(1) as f32;
-            let links = bar.can_paste.then_some(paste(narrow)).into_iter().chain(bar.update).map(|t| link_w(ui, t)).sum::<f32>();
-            3.0 * CONTROL_W + first + shown + 14.0 + links
-        };
-        let mut meters: Vec<&Meter> = bar.meters.iter().collect();
-        // under about 1300 px, or without room, the meters move closer and "Paste image" shortens to "Image"
-        let narrow = rect.width() < 1300.0 || need(ui, &meters, false, true) > room;
-        // then the meters drop their bars, the late projects shorten, and last the meter with the most left goes
-        let bars = rect.width() >= 1200.0 && need(ui, &meters, narrow, true) <= room;
-        let short = need(ui, &meters, narrow, bars) > room;
-        if short {
-            room = room_beside(ui, true);
-        }
-        while need(ui, &meters, narrow, bars) > room {
-            let left = |m: &Meter| m.left.unwrap_or(f64::INFINITY);
-            let Some(most) = (0..meters.len()).max_by(|a, b| left(meters[*a]).total_cmp(&left(meters[*b]))) else { break };
-            meters.remove(most);
-        }
         if let Some(m) = &bar.tasks {
-            let t = mark(ui, p, m, short);
+            let t = mark(ui, p, m);
             anchors[5] = t.rect;
             if t.clicked() {
                 clicks.push(Click::Tasks);
             }
+        }
+        // what the buttons on the left leave, and what the right side needs of it
+        let room = ui.available_width();
+        let mut meters: Vec<&Meter> = bar.meters.iter().collect();
+        let need = |ui: &Ui, meters: &[&Meter], bars: bool| {
+            let shown = meters.iter().map(|m| meter_w(ui, m, bars) + between).sum::<f32>();
+            let links = bar.can_paste.then_some(paste).into_iter().chain(bar.update).map(|t| link_w(ui, t)).sum::<f32>();
+            3.0 * CONTROL_W + shown + 14.0 + links
+        };
+        // without room the meters drop their bars, as they do near the smallest window, and then the one with the most left goes
+        let bars = rect.width() >= 1200.0 && need(ui, &meters, true) <= room;
+        while need(ui, &meters, bars) > room {
+            let left = |m: &Meter| m.left.unwrap_or(f64::INFINITY);
+            let Some(most) = (0..meters.len()).max_by(|a, b| left(meters[*a]).total_cmp(&left(meters[*b]))) else { break };
+            meters.remove(most);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -415,7 +402,6 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
             if control(ui, Control::Minimize).clicked() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
-            let (first, between) = gaps(narrow);
             ui.add_space(first);
             for (i, m) in meters.into_iter().rev().enumerate() {
                 if i > 0 {
@@ -425,7 +411,7 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
             }
             ui.add_space(14.0);
             if bar.can_paste {
-                let r = tb_link(ui, p, paste(narrow), p.weak).on_hover_text("Saves the clipboard image as a PNG and types its path into MUTHUR's prompt");
+                let r = tb_link(ui, p, paste, p.weak).on_hover_text("Saves the clipboard image as a PNG and types its path into MUTHUR's prompt");
                 if r.clicked() {
                     clicks.push(Click::PasteImage);
                 }
@@ -640,10 +626,8 @@ mod tests {
 
     #[test]
     fn waiting_and_warning_say_different_words() {
-        let text = |count, warning| Mark { count, warning, tip: String::new() }.text(false);
-        assert_eq!([text(1, false), text(5, false)], ["1 project delayed", "5 projects delayed"]);
-        assert_eq!([text(1, true), text(5, true)], ["1 project not updating", "5 projects not updating"]);
-        assert_eq!([false, true].map(|warning| Mark { count: 5, warning, tip: String::new() }.text(true)), ["5 delayed", "5 not updating"]);
+        let text = |warning| Mark { count: 5, warning, tip: String::new() }.text();
+        assert_eq!([text(false), text(true)], ["5 delayed", "5 not updating"]);
     }
 
     #[test]
