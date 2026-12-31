@@ -31,7 +31,6 @@ const COMMANDS: &[(&str, &str)] = &[
     ("task", "the queue: add a task, change the order, hold one, pause all"),
     ("issue", "tasks that are issues of a repository: read, note, close"),
     ("recurring", "recurring duties and their occurrences"),
-    ("remind", "reminders"),
     ("deliverable", "finished files and web pages for the user"),
     ("attach", "copy files into MUTHUR's attachments"),
     ("learn", "log the user's rules and corrections"),

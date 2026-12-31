@@ -4,8 +4,7 @@
 //! in `adapters`.
 //!
 //! Saved in projects.yaml, only what differs from the default: `providers: {<id>: {<field>: <value>}}` for all projects, and the
-//! same block in a project's entry for that project alone. A field that only makes sense for one project can have a key of its own
-//! in the entry (`Field::in_project`). Nothing is kept twice: a value is resolved each time it is used.
+//! same block in a project's entry for that project alone. Nothing is kept twice: a value is resolved each time it is used.
 use crate::refuse;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -86,9 +85,6 @@ pub enum Kind {
     Text,
     /// One line that is never shown again. It is not kept in projects.yaml.
     Secret,
-    Bool,
-    /// A whole number in this range.
-    Number(i64, i64),
     /// One of these; `other`: or a value that is not listed, as `Field::check` allows.
     Choice {
         options: &'static [&'static str],
@@ -101,8 +97,6 @@ pub enum Kind {
     },
     /// An existing file, with its full path.
     File,
-    /// An existing folder, with its full path.
-    Folder,
 }
 
 /// One setting of a provider. Made with `new` and the methods below, so that a list of them can be a constant.
@@ -120,15 +114,13 @@ pub struct Field {
     pub required: bool,
     /// A project can have a value of its own.
     pub per_project: bool,
-    /// Each project has its own value and there is none for all: the key in the project's entry that holds it.
-    pub entry: Option<&'static str>,
     /// What only the provider knows about a valid value (for `Choices`: about each). It must not repeat a secret.
     pub check: Option<fn(&str) -> Result<(), String>>,
 }
 
 impl Field {
     pub const fn new(id: &'static str, label: &'static str, description: &'static str, kind: Kind) -> Field {
-        Field { id, label, description, kind, default: None, required: false, per_project: false, entry: None, check: None }
+        Field { id, label, description, kind, default: None, required: false, per_project: false, check: None }
     }
     pub const fn default(self, value: &'static str) -> Field {
         Field { default: Some(value), ..self }
@@ -138,9 +130,6 @@ impl Field {
     }
     pub const fn per_project(self) -> Field {
         Field { per_project: true, ..self }
-    }
-    pub const fn in_project(self, key: &'static str) -> Field {
-        Field { per_project: true, entry: Some(key), ..self }
     }
     pub const fn check(self, check: fn(&str) -> Result<(), String>) -> Field {
         Field { check: Some(check), ..self }
@@ -165,23 +154,8 @@ impl Field {
             }
             one(s)
         };
-        let path = |there: bool, what: &str| {
-            if !Path::new(s).is_absolute() || !there {
-                return Err(must(what));
-            }
-            one(s)
-        };
         match self.kind {
             Kind::Text | Kind::Secret => one(s).map(|()| json!(s)),
-            Kind::Bool => match s {
-                "true" => Ok(json!(true)),
-                "false" => Ok(json!(false)),
-                _ => Err(must("true or false")),
-            },
-            Kind::Number(lo, hi) => {
-                let n = s.parse::<i64>().ok().filter(|n| (lo..=hi).contains(n)).ok_or_else(|| must(&format!("a whole number from {lo} to {hi}")))?;
-                one(s).map(|()| json!(n))
-            }
             Kind::Choice { options, other } => listed(s, options, other).map(|()| json!(s)),
             Kind::Choices { options, other } => {
                 let items: Vec<&str> = s.split(',').map(str::trim).filter(|i| !i.is_empty()).collect();
@@ -194,8 +168,8 @@ impl Field {
                 items.iter().try_for_each(|i| listed(i, options, other))?;
                 Ok(json!(items))
             }
-            Kind::File => path(Path::new(s).is_file(), "the full path of an existing file").map(|()| json!(s)),
-            Kind::Folder => path(Path::new(s).is_dir(), "the full path of an existing folder").map(|()| json!(s)),
+            Kind::File if Path::new(s).is_absolute() && Path::new(s).is_file() => one(s).map(|()| json!(s)),
+            Kind::File => Err(must("the full path of an existing file")),
         }
     }
 
@@ -258,31 +232,6 @@ const NOT_SHOWN: &str = "(not shown: no setting that belongs here)";
 /// Keys in a provider's block that are MUTHUR's own.
 const RESERVED: [&str; 1] = [ENABLED];
 
-/// Err: `p` declares something MUTHUR cannot keep its promises with. Checked when MUTHUR starts.
-pub(crate) fn check_declaration(p: &(impl Provider + ?Sized)) -> Result<(), String> {
-    let id = p.id();
-    let plain = |s: &str, also: char| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == also);
-    if !plain(id, '-') {
-        return Err(format!("provider id '{id}': lowercase letters, digits and -"));
-    }
-    for (n, f) in p.settings().iter().enumerate() {
-        let bad = |why: String| Err(format!("setting '{}' of {id}: {why}", f.id));
-        if !plain(f.id, '_') || RESERVED.contains(&f.id) || p.settings()[..n].iter().any(|o| o.id == f.id) {
-            return bad("the id is not allowed or used twice".into());
-        }
-        if f.entry.is_some_and(|k| !plain(k, '_')) {
-            return bad("the key in a project's entry is not allowed".into());
-        }
-        if f.secret() && (f.per_project || f.default.is_some()) {
-            return bad("a secret has no default and is the same for all projects".into());
-        }
-        if let Some(Err(e)) = f.default.map(|d| f.parse(d)) {
-            return bad(format!("the default {e}"));
-        }
-    }
-    Ok(())
-}
-
 /// The settings of one provider as they count now. A secret is never among them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Values {
@@ -300,12 +249,6 @@ impl Values {
     }
     pub fn text(&self, field: &str) -> Option<&str> {
         self.get(field)?.as_str()
-    }
-    pub fn flag(&self, field: &str) -> bool {
-        self.get(field) == Some(&json!(true))
-    }
-    pub fn number(&self, field: &str) -> Option<i64> {
-        self.get(field)?.as_i64()
     }
     pub fn list(&self, field: &str) -> Vec<&str> {
         self.get(field).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect()
@@ -327,10 +270,10 @@ impl Values {
 pub fn values(p: &(impl Provider + ?Sized), cfg: &Value, project: Option<&Value>) -> Values {
     let mut out = Values::default();
     for f in p.settings() {
-        let own = project.filter(|_| f.per_project).map(|e| (f.entry.map_or_else(|| &e["providers"][p.id()][f.id], |k| &e[k]), of(project)));
-        let all = Some((&cfg["providers"][p.id()][f.id], String::new())).filter(|_| f.entry.is_none());
+        let own = project.filter(|_| f.per_project).map(|e| (&e["providers"][p.id()][f.id], of(project)));
+        let all = (&cfg["providers"][p.id()][f.id], String::new());
         let mut value = None;
-        for (v, whose) in own.into_iter().chain(all).filter(|(v, _)| !v.is_null()) {
+        for (v, whose) in own.into_iter().chain([all]).filter(|(v, _)| !v.is_null()) {
             match f.stored(v) {
                 Ok(v) => {
                     value = Some(v);
@@ -352,12 +295,7 @@ pub fn values(p: &(impl Provider + ?Sized), cfg: &Value, project: Option<&Value>
 
 /// The key of `f` as `mu config` takes it.
 pub fn key(p: &(impl Provider + ?Sized), f: &Field) -> String {
-    f.entry.map_or_else(|| format!("providers.{}.{}", p.id(), f.id), String::from)
-}
-
-/// The provider and the field whose value the key `k` of a project's entry holds.
-pub fn field_of_entry(k: &str) -> Option<(&'static dyn Provider, &'static Field)> {
-    crate::adapters::providers().map(|p| p.provider()).find_map(|p| Some((p, p.settings().iter().find(|f| f.entry == Some(k))?)))
+    format!("providers.{}.{}", p.id(), f.id)
 }
 
 /// `values` for all projects, from the settings in use. For a provider that needs its own; without readable settings the defaults.
@@ -371,12 +309,6 @@ pub fn problems(cfg: &Value) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = check_agent(cfg).err().into_iter().collect();
     let projects = cfg["projects"].as_array().into_iter().flatten().map(|p| (Some(p), format!("--project {} ", p["id"].as_str().unwrap_or("?"))));
     for (project, flag) in std::iter::once((None, String::new())).chain(projects) {
-        for (p, f) in crate::adapters::providers().map(|p| p.provider()).flat_map(|p| p.settings().iter().map(move |f| (p, f))) {
-            let Some((v, k)) = project.zip(f.entry).map(|(e, k)| (&e[k], k)).filter(|(v, _)| !v.is_null()) else { continue };
-            if let Err(e) = f.stored(v) {
-                out.push((format!("{k}{} {e} ({})", of(project), p.name()), format!("mu config set {flag}{k} <value>")));
-            }
-        }
         let by_hand = || "correct it by hand while MUTHUR is closed: `<setting>: <value>` lines under `providers:` and the provider's id".to_string();
         let blocks = &project.unwrap_or(cfg)["providers"];
         if !blocks.is_null() && !blocks.is_object() {
@@ -398,8 +330,7 @@ pub fn problems(cfg: &Value) -> Vec<(String, String)> {
                 match field(p, key) {
                     None if RESERVED.contains(&key.as_str()) => {}
                     None if agent && matches!(key.as_str(), "model" | "effort") => {} // obsolete worker defaults
-                    Some(f) if f.entry.is_none() && (project.is_none() || f.per_project) => {}
-                    Some(Field { entry: Some(k), .. }) => out.push((format!("providers.{id}.{key}{} in projects.yaml has no effect: it is `{k}` in the entry of a project", of(project)), remove)),
+                    Some(f) if project.is_none() || f.per_project => {}
                     Some(_) => out.push((format!("providers.{id}.{key}{} in projects.yaml has no effect: it is the same for all projects", of(project)), remove)),
                     None => out.push((format!("providers.{id}.{key}{} in projects.yaml: {} has no such setting", of(project), p.name()), remove)),
                 }
@@ -421,8 +352,7 @@ pub fn problems(cfg: &Value) -> Vec<(String, String)> {
                 out.push((format!("providers.{id}.{ENABLED} in projects.yaml must be true or false"), format!("mu provider enable {id}, or disable")));
             }
             // those of all projects are reported once, not again with every project that has a block
-            let here = |f: &str, why: &str| field(p, f).is_some_and(|f| f.entry.is_none()) && (project.is_none() || why.contains(&of(project)));
-            let wrong = values(p, cfg, project).problems.into_iter().filter(|(f, why)| here(f, why));
+            let wrong = values(p, cfg, project).problems.into_iter().filter(|(_, why)| project.is_none() || why.contains(&of(project)));
             if project.is_none() && !agent && !enabled(p, cfg) {
                 let r = crate::adapters::provider(id).map(|r| needed_by(r, cfg)).unwrap_or_default();
                 if !r.is_empty() {
@@ -454,15 +384,12 @@ mod tests {
     const FIELDS: &[Field] = &[
         Field::new("text", "Text", "", Kind::Text).required().check(short),
         Field::new("token", "Token", "", Kind::Secret).required().check(short),
-        Field::new("on", "On", "", Kind::Bool).default("true"),
-        Field::new("count", "Count", "", Kind::Number(1, 9)).default("3").per_project(),
+        Field::new("count", "Count", "", Kind::Choice { options: &["3", "5", "7"], other: false }).default("3").per_project(),
         Field::new("one", "One", "", Kind::Choice { options: &["a", "b"], other: false }).per_project(),
         Field::new("open", "Open", "", Kind::Choice { options: &["a"], other: true }).check(short),
         Field::new("some", "Some", "", Kind::Choices { options: &["a", "b"], other: false }).default("a, b"),
         Field::new("users", "Users", "", Kind::Choices { options: &[], other: true }).check(short),
         Field::new("file", "File", "", Kind::File),
-        Field::new("folder", "Folder", "", Kind::Folder),
-        Field::new("board", "Board", "", Kind::Text).in_project("made_board"),
     ];
 
     struct Made(&'static str, &'static [Field]);
@@ -490,14 +417,11 @@ mod tests {
         for (id, raw, is) in [
             ("text", " abc ", json!("abc")),
             ("token", "abc", json!("abc")),
-            ("on", "false", json!(false)),
-            ("count", "9", json!(9)),
             ("one", "b", json!("b")),
             ("open", "xyz", json!("xyz")),
             ("some", "b", json!(["b"])),
             ("users", "U1, U2,", json!(["U1", "U2"])),
             ("file", exe, json!(exe)),
-            ("folder", dir, json!(dir)),
         ] {
             assert_eq!(parse(id, raw), Ok(is), "{id}");
         }
@@ -505,10 +429,6 @@ mod tests {
             ("text", ""),
             ("text", "a\nb"),
             ("text", "toolong"),
-            ("on", "yes"),
-            ("count", "0"),
-            ("count", "10"),
-            ("count", "1.5"),
             ("one", "c"),
             ("one", ""),
             ("open", "toolong"),
@@ -518,8 +438,6 @@ mod tests {
             ("users", "U1,toolong"),
             ("file", dir),
             ("file", "rel.exe"),
-            ("folder", exe),
-            ("folder", "."),
         ] {
             assert!(parse(id, raw).is_err(), "{id}: {raw}");
         }
@@ -533,43 +451,24 @@ mod tests {
         let cfg = json!({"providers": {"made": {"text": "t", "count": 5, "one": null}}, "projects": [{"id": "a", "providers": {"made": {"count": 7, "one": "b", "text": "no"}}}, {"id": "b"}]});
         let of = |n: usize| values(&P, &cfg, Some(&cfg["projects"][n]));
         let (all, a, b) = (values(&P, &cfg, None), of(0), of(1));
-        assert_eq!((all.number("count"), a.number("count"), b.number("count")), (Some(5), Some(7), Some(5)));
+        assert_eq!((all.text("count"), a.text("count"), b.text("count")), (Some("5"), Some("7"), Some("5")));
         assert_eq!((all.text("one"), a.text("one"), b.text("one")), (None, Some("b"), None), "null is not set");
         assert_eq!(a.text("text"), Some("t"), "not a setting of one project");
-        assert_eq!((all.flag("on"), all.list("some")), (true, vec!["a", "b"]), "the defaults");
-        let cfg = json!({"providers": {"made": {"board": "x"}}, "projects": [{"id": "a", "made_board": "b1", "providers": {"made": {"board": "y"}}}]});
-        assert_eq!((values(&P, &cfg, None).text("board"), values(&P, &cfg, Some(&cfg["projects"][0])).text("board")), (None, Some("b1")), "only under its own key");
+        assert_eq!(all.list("some"), ["a", "b"], "the defaults");
         assert_eq!(all.usable(&P, &[]), Ok(()), "a missing secret is not known here");
         let none = values(&P, &Value::Null, None);
-        assert_eq!((none.missing.as_slice(), none.number("count")), (&["text"][..], Some(3)));
+        assert_eq!((none.missing.as_slice(), none.text("count")), (&["text"][..], Some("3")));
         assert!(none.usable(&P, &[]).unwrap_err().contains("text is not set"));
     }
 
     #[test]
     fn a_stored_value_that_cannot_be_used_is_said_and_not_used() {
-        let cfg = json!({"providers": {"made": {"text": "t", "count": 5, "token": "abc", "on": "perhaps"}}, "projects": [{"id": "a", "providers": {"made": {"count": 70}}}]});
+        let cfg = json!({"providers": {"made": {"text": "t", "count": 5, "token": "abc", "one": "perhaps"}}, "projects": [{"id": "a", "providers": {"made": {"count": 70}}}]});
         let v = values(&P, &cfg, Some(&cfg["projects"][0]));
-        assert_eq!((v.number("count"), v.flag("on"), v.get("token")), (Some(5), true, None));
-        assert_eq!(v.usable(&P, &["count", "on", "token"]), Ok(()));
+        assert_eq!((v.text("count"), v.text("one"), v.get("token")), (Some("5"), None, None));
+        assert_eq!(v.usable(&P, &["count", "one", "token"]), Ok(()));
         let e = v.usable(&P, &[]).unwrap_err();
-        assert!(e.contains("providers.made.count of project a must be") && e.contains("providers.made.on must be") && e.contains("providers.made.token is a secret") && !e.contains("abc"), "{e}");
-    }
-
-    #[test]
-    fn a_declaration_mu_cannot_keep_is_refused() {
-        assert_eq!(check_declaration(&P), Ok(()));
-        const BAD: [&[Field]; 6] = [
-            &[Field::new("enabled", "", "", Kind::Bool)],
-            &[Field::new("a", "", "", Kind::Bool), Field::new("a", "", "", Kind::Text)],
-            &[Field::new("a.b", "", "", Kind::Bool)],
-            &[Field::new("a", "", "", Kind::Number(1, 2)).default("3")],
-            &[Field::new("a", "", "", Kind::Secret).default("x")],
-            &[Field::new("a", "", "", Kind::Secret).per_project()],
-        ];
-        for fields in BAD {
-            assert!(check_declaration(&Made("made", fields)).is_err(), "{fields:?}");
-        }
-        assert!(check_declaration(&Made("Made up", &[])).is_err());
+        assert!(e.contains("providers.made.count of project a must be") && e.contains("providers.made.one must be") && e.contains("providers.made.token is a secret") && !e.contains("abc"), "{e}");
     }
 
     #[test]

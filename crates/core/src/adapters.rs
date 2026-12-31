@@ -3,7 +3,7 @@
 use crate::agent_cli::AgentCli;
 use crate::channel::RequestChannel;
 use crate::code_host::CodeHost;
-use crate::provider::{self, Capability, Category, Provider};
+use crate::provider::{Capability, Category, Provider};
 use crate::task_system::TaskSystem;
 use std::sync::OnceLock;
 
@@ -89,11 +89,6 @@ pub fn install(a: Adapters) {
     let mut ids: Vec<&str> = list(&a).map(|p| p.provider().id()).collect();
     ids.sort_unstable();
     assert!(ids.windows(2).all(|w| w[0] != w[1]), "two providers share an id: {ids:?}");
-    for p in list(&a) {
-        if let Err(e) = provider::check_declaration(p.provider()) {
-            panic!("{e}");
-        }
-    }
     let _ = INSTALLED.set(a);
 }
 

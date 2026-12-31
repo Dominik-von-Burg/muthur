@@ -219,8 +219,6 @@ commands! {
     }
     DeliverableList("deliverable" "list") { task: Option<String> = ["--task"] }
     Attach("attach") { task: Option<String> = ["--task"], files: Vec<String> = [] }
-    RemindAdd("remind" "add") { when: Option<String> = ["--when"], what: Option<String> = ["--what"], project: Option<String> = ["--project"] }
-    RemindDone("remind" "done") { which: Option<String> = [] }
     LearnAdd("learn" "add") {
         project: Option<String> = ["--project"],
         source: Option<String> = ["--source"],

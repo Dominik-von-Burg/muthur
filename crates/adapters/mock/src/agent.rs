@@ -46,12 +46,10 @@ const SETTINGS: &[Field] = &[
     Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session.", Kind::Choice { options: &["low", "high"], other: false }),
     Field::new("greeting", "Greeting", "The first words of a run.", Kind::Text).per_project(),
     Field::new("key", "Key", "Signs in.", Kind::Secret),
-    Field::new("verbose", "Verbose", "Write more into the log.", Kind::Bool).default("false").per_project(),
-    Field::new("retries", "Retries", "How often a run is tried again.", Kind::Number(0, 5)).default("2").per_project(),
+    Field::new("retries", "Retries", "How often a run is tried again.", Kind::Choice { options: &["0", "1", "2", "3", "4", "5"], other: false }).default("2").per_project(),
     Field::new("mood", "Mood", "How it answers.", Kind::Choice { options: &["calm", "brisk"], other: false }).default("calm"),
     Field::new("tools", "Tools", "What a run may use.", Kind::Choices { options: &["read", "write", "shell"], other: false }).default("read,write").per_project(),
     Field::new(PATH, "Program", "The full path of its program.", Kind::File),
-    Field::new("logs", "Log folder", "Where it writes its logs.", Kind::Folder),
 ];
 
 fn known_model(m: &str) -> Result<(), String> {
@@ -130,7 +128,7 @@ impl AgentCli for MockAgent {
     fn start(&self, spec: &StartSpec) -> Result<Started, AgentError> {
         let id = change(|l| {
             let id = format!("run-{}", l.len() + 1);
-            l.push(json!({"id": id, "name": spec.name, "cwd": spec.cwd.to_string_lossy(), "model": spec.model, "effort": spec.effort, "prompt": spec.prompt, "retries": spec.values.number("retries"), "tools": spec.values.list("tools"), "state": "busy"}));
+            l.push(json!({"id": id, "name": spec.name, "cwd": spec.cwd.to_string_lossy(), "model": spec.model, "effort": spec.effort, "prompt": spec.prompt, "retries": spec.values.text("retries"), "tools": spec.values.list("tools"), "state": "busy"}));
             Ok(id)
         })?;
         Ok(Started { session_id: id, short_id: String::new() })
@@ -152,7 +150,7 @@ impl AgentCli for MockAgent {
             return Err(AgentError::Refused(format!("no settings at {}", spec.settings.display())));
         }
         change(|l| {
-            l.iter_mut().filter(|r| r["id"] == spec.session.session_id).for_each(|r| r["retries"] = json!(spec.values.number("retries")));
+            l.iter_mut().filter(|r| r["id"] == spec.session.session_id).for_each(|r| r["retries"] = json!(spec.values.text("retries")));
             Ok(())
         })?;
         set(spec.session.session_id, "busy")
@@ -256,7 +254,7 @@ fn tool_call(input: &Value) -> ToolCall {
         Some("shell") => ToolCall::Shell(input["line"].as_str().map(String::from)),
         Some("power") => ToolCall::PowerShell(input["line"].as_str().map(String::from)),
         Some("write") => ToolCall::Write(input["file"].as_str().unwrap_or("").into()),
-        Some("read") => ToolCall::ReadFile(input["file"].as_str().unwrap_or("").into()),
+        Some("read") => ToolCall::Other,
         Some("some-shell") => ToolCall::AnyShell { command: input["line"].as_str().map(String::from), cwd: input["in"].as_str().unwrap_or("").into() },
         // an unknown step may run anything
         _ => ToolCall::OtherShell(input["line"].as_str().map(String::from)),

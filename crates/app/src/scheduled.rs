@@ -1,6 +1,6 @@
-//! The titlebar's Scheduled: the recurring duties that are due now, each with Open, Start and Skip, and when every duty
+//! The titlebar's Scheduled: the recurring duties that are due now, each with Start and Skip, and when every duty
 //! is next. Due duties show nowhere else.
-use crate::board::{Board, Group, What};
+use crate::board::Board;
 use crate::columns::{padded, POPUP_PAD};
 use crate::due::{confirm_text, due_text, key_of, missed_text, next_text, DueOp};
 use crate::tasks::task_tip;
@@ -15,6 +15,7 @@ impl App {
         let today = now.date().to_string();
         let next = mu_core::desktop::scheduled(s);
         let due = b.due.len();
+        let source = |d: &mu_core::rec::DueItem| mu_core::tasks::source_of(&s.data, &d.project, &d.duty_id);
         let pads = (POPUP_PAD, POPUP_PAD);
         let section = |ui: &mut Ui, text: String| {
             ui.add_space(6.0);
@@ -29,17 +30,15 @@ impl App {
             padded(ui, |ui| muted(ui, p, gap.as_deref().unwrap_or("Nothing is scheduled. Tell MUTHUR what should come back every day or week.")));
             return;
         }
-        let mut open = None;
         // Start, Skip (asked first when it also closes missed days) and Keep, done after drawing
         let (mut run, mut ask, mut keep) = (None, None, None);
         if due > 0 {
             section(ui, format!("Due {due}"));
-            for (i, e) in b.due.iter().enumerate() {
-                let What::Due(d) = &e.what else { continue };
+            for (i, d) in b.due.iter().enumerate() {
                 let key = key_of(d);
                 let busy = self.due_busy.contains_key(&key);
                 let asking = !busy && self.due_confirm.contains(&key);
-                let labels: &[&str] = if asking { &["Keep", "Skip all"] } else { &["Open", "Start", "Skip"] };
+                let labels: &[&str] = if asking { &["Keep", "Skip all"] } else { &["Start", "Skip"] };
                 let pad = 2.0 * ui.spacing().button_padding.x;
                 let right_w = labels.iter().map(|t| text_w(ui, t, META, true) + pad).sum::<f32>() + 8.0 * (labels.len() - 1) as f32;
                 item_row(
@@ -54,7 +53,7 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = TEXT_GAP_W;
                             ui.label(RichText::new(due_text(d, &today)).size(META).color(p.danger));
-                            ui.label(RichText::new(format!("{}{}", d.project, if e.source.is_empty() { String::new() } else { format!("{TEXT_GAP}{}", e.source) })).size(META).color(p.weak));
+                            ui.label(RichText::new(format!("{}{}", d.project, source(d).map_or_else(String::new, |f| format!("{TEXT_GAP}{}", f.mark())))).size(META).color(p.weak));
                         });
                         if asking {
                             ui.label(RichText::new(confirm_text(d)).size(META).color(p.warn));
@@ -86,9 +85,6 @@ impl App {
                             }
                             if text_button(ui, p, "Start", true).on_hover_text("Start a worker on it now").clicked() {
                                 run = Some((d.clone(), DueOp::Start));
-                            }
-                            if text_button(ui, p, "Open", true).on_hover_text("What it does, in a window").clicked() {
-                                open = Some(e.key.clone());
                             }
                         }
                     },
@@ -133,10 +129,6 @@ impl App {
         self.due_confirm.extend(ask);
         if let Some(key) = keep {
             self.due_confirm.remove(&key);
-        }
-        if let Some(key) = open {
-            self.popup = None;
-            self.open_preview(Group::Due, key, None);
         }
     }
 }

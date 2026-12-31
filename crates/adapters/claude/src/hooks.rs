@@ -113,12 +113,8 @@ pub fn tool_call(tool: &str, input: &Value) -> ToolCall {
         // Monitor runs a shell command too
         "Monitor" => ToolCall::Watch(command()),
         "PowerShell" => ToolCall::PowerShell(command()),
-        "Read" => ToolCall::ReadFile(input["file_path"].as_str().unwrap_or("").into()),
-        // Grep prints lines only in its `content` mode; its default names the files
-        "Grep" => ToolCall::Search { path: input["path"].as_str().unwrap_or("").into(), content: input["output_mode"] == "content" },
-        "Glob" => ToolCall::ListFiles,
         _ if !input["command"].is_null() => ToolCall::OtherShell(command()),
-        _ => ToolCall::Other(input_paths(input)),
+        _ => ToolCall::Other,
     }
 }
 
@@ -133,11 +129,6 @@ pub fn read_status(v: &Value) -> StatusLine {
     let used = |k: &str| Some(Used { percent: limits[k]["used_percentage"].as_f64()?, resets_at: Some(limits[k]["resets_at"].as_i64()?) });
     let plan = limits.is_object().then(|| Plan { session: used("five_hour"), week: used("seven_day") });
     StatusLine { tokens, window: c["context_window_size"].as_u64().filter(|w| *w > 0), plan }
-}
-
-/// Path-like inputs of a tool call.
-fn input_paths(input: &Value) -> Vec<String> {
-    ["file_path", "path", "notebook_path", "cwd"].iter().filter_map(|k| input[*k].as_str()).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
 /// Claude settings for a session: state hooks and the PreToolUse hook for MUTHUR’s guard, no worktree isolation, cross-session messages accepted, no auto memory; MUTHUR also gets the statusline.

@@ -38,8 +38,6 @@ enum Act {
     Clear(Request),
     /// Allow or deny a live native permission prompt.
     Permit(mu_core::desktop::Permission, bool),
-    Due(mu_core::rec::DueItem, crate::due::DueOp),
-    AskSkip(String),
     CloseDone(mu_core::done::DoneItem),
     CloseAll,
     /// "Close all N" was clicked (true), or its question was cancelled.
@@ -56,7 +54,7 @@ enum Act {
 impl Act {
     /// Whether it decides something for the user (an answer, an approval, a start, a close), not only what the window shows.
     fn decides(&self) -> bool {
-        matches!(self, Act::Answer(..) | Act::ApprovePr(_) | Act::Clear(_) | Act::Permit(..) | Act::Due(..) | Act::CloseDone(_) | Act::CloseAll | Act::Rework(..))
+        matches!(self, Act::Answer(..) | Act::ApprovePr(_) | Act::Clear(_) | Act::Permit(..) | Act::CloseDone(_) | Act::CloseAll | Act::Rework(..))
     }
 }
 
@@ -289,18 +287,7 @@ impl App {
                 para(ui, p, "What you can do", what);
                 self.open_error(ui, p, &format!("action:{}", r.id));
             }
-            What::Due(d) => {
-                let today = jiff::Zoned::now().strftime("%Y-%m-%d").to_string();
-                let mut chips = vec![(crate::due::due_text(d, &today), if d.overdue { Tone::Warn } else { Tone::Plain })];
-                if let Some(m) = crate::due::missed_text(d) {
-                    chips.push((m, Tone::Warn));
-                }
-                head(ui, p, "Recurring duty", &format!("Run \u{201c}{}\u{201d} now?", d.title), &chips);
-                para(ui, p, "What happens", "Start authorizes today's execution on the existing task. Skip records the date (and missed days) without running it.");
-                if let Some(err) = self.due_errors.get(&crate::due::key_of(d)) {
-                    error(ui, p, err);
-                }
-            }
+            What::Due(d) => head(ui, p, &e.repo, &d.title, &[(e.detail.clone(), Tone::Plain)]),
             What::Permission(r) => {
                 let pm = &r.permit;
                 let subject = self.snap.as_ref().and_then(|s| s.inbox.tasks.iter().find(|t| t.project == pm.project && t.id == pm.task)).map_or(pm.task.clone(), |t| t.title.clone());
@@ -641,24 +628,6 @@ impl App {
                     crate::theme::spinner(ui, p, 0.0);
                 }
             }
-            What::Due(d) => {
-                let key = crate::due::key_of(d);
-                let busy = self.due_busy.contains_key(&key);
-                let ok = !busy && !offline;
-                if big_button(ui, p, "Start", true, ok).clicked() {
-                    *act = Some(Act::Due(d.clone(), crate::due::DueOp::Start));
-                }
-                if self.due_confirm.contains(&key) {
-                    if big_button(ui, p, &crate::due::confirm_text(d), false, ok).clicked() {
-                        *act = Some(Act::Due(d.clone(), crate::due::DueOp::Skip));
-                    }
-                } else if big_button(ui, p, "Skip", false, ok).clicked() {
-                    *act = Some(if d.missed.is_empty() { Act::Due(d.clone(), crate::due::DueOp::Skip) } else { Act::AskSkip(key) });
-                }
-                if busy {
-                    crate::theme::spinner(ui, p, 0.0);
-                }
-            }
             What::Done(d) => {
                 let busy = self.queue_busy.contains(&d.key) || self.dismissed.contains(&d.key);
                 let ok = !busy && !offline;
@@ -705,7 +674,7 @@ impl App {
                     crate::theme::spinner(ui, p, 0.0);
                 }
             }
-            What::Sending { .. } | What::Task(_) => {}
+            What::Sending { .. } | What::Task(_) | What::Due(_) => {}
         }
     }
 
@@ -789,13 +758,7 @@ impl App {
                     a.error.map_or(Ok(()), Err)
                 });
             }
-            Act::Due(d, op) => {
-                self.due_act(&d, op);
-            }
             Act::AskCloseAll(ask) => self.close_all_ask = ask,
-            Act::AskSkip(k) => {
-                self.due_confirm.insert(k);
-            }
             Act::CloseDone(d) => {
                 let all = self.snap.as_ref().map(|s| s.inbox.done.clone()).unwrap_or_default();
                 self.dismiss(all, Some(format!("{}/{}", d.project, d.id)));
@@ -1067,7 +1030,7 @@ fn now_text(r: &Request) -> String {
         Phase::Open if r.is_merge() => "Approved. The worker merges exactly this version.".into(),
         Phase::Open if r.mu_notified_at.is_empty() => "Recorded. MUTHUR reads it at its next turn.".into(),
         Phase::Open => "With MUTHUR or the worker. It is done when its question or task is closed. Clear dismisses the active action.".into(),
-        Phase::Done => "Done. Answers stay here until their task is accepted.".into(),
+        Phase::Done => "Done.".into(),
         Phase::Failed => "Failed.".into(),
         Phase::Withdrawn => "Withdrawn.".into(),
     };
@@ -1167,7 +1130,7 @@ mod tests {
             assert!(a.decides());
         }
         // what only changes the window is never held back: closing it, the next item, a note box, the question of "Close all"
-        for a in [Act::Close, Act::Select(None), Act::ToggleNote(String::new()), Act::AskCloseAll(true), Act::AskSkip(String::new())] {
+        for a in [Act::Close, Act::Select(None), Act::ToggleNote(String::new()), Act::AskCloseAll(true)] {
             assert!(!a.decides());
         }
         assert_eq!(close_all_question(3), "Accept all 3 as good, also the ones you have not opened?");

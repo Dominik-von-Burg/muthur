@@ -1,7 +1,7 @@
 //! The one rule for shell commands of MUTHUR's session: it does no project work itself. What is recognised as work is refused:
 //! changing files, building, running code, committing, pushing, merging. Every other command is left to the permissions of the
 //! agent CLI. A guardrail, not a sandbox: a program that is not named here passes.
-use super::{in_project, is_mu_cmd, is_secret, is_state_write, norm, project_roots, PolicyCtx, NO_SECRET, NO_WORK};
+use super::{in_project, is_mu_cmd, is_state_write, norm, project_roots, PolicyCtx, NO_WORK};
 use crate::code_host::{CodeHost, HostCommand};
 use crate::{adapters, paths, pr, shell};
 use std::path::Path;
@@ -137,17 +137,7 @@ fn judge(t: &[String], dir: &Path, c: &PolicyCtx) -> Option<String> {
             SCRIPTS.iter().any(|s| n.ends_with(s)) || path.contains('/') && in_project(&norm(&path, dir), &project_roots(c))
         }
     };
-    if work {
-        return refused();
-    }
-    // a file that usually holds secrets, named in a project
-    let roots = project_roots(c);
-    let secret = |a: &String| {
-        let spelled = norm(a, dir);
-        !a.starts_with('-')
-            && paths::canonical(&spelled).is_ok_and(|real| (in_project(&spelled, &roots) || in_project(&real, &roots)) && (is_secret(&spelled, &roots) || is_secret(&real, &roots)))
-    };
-    args.iter().any(secret).then(|| NO_SECRET.into())
+    if work { refused() } else { None }
 }
 
 /// git, only in the forms that read.

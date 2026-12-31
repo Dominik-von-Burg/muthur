@@ -408,15 +408,8 @@ pub enum ToolCall {
     Subagent { available: bool },
     /// Reaches a system outside this machine through a connector.
     Connector,
-    /// A read-only file tool that shows what one file holds.
-    ReadFile(String),
-    /// A read-only text search below `path` (empty: the session's folder); `content`: it prints lines of the files,
-    /// not only their names or counts.
-    Search { path: String, content: bool },
-    /// A read-only tool that only lists file names.
-    ListFiles,
-    /// Anything else, with the paths it names.
-    Other(Vec<String>),
+    /// Anything else, such as reading and searching: the CLI's own permissions decide.
+    Other,
 }
 
 impl ToolCall {

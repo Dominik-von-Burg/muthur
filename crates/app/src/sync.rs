@@ -94,7 +94,6 @@ impl App {
         work::prune_dismissed(&mut self.dismissed, &s.inbox.done);
         self.permit_sent.retain(|_, sent| *sent > v.at);
         (self.snap, self.extras) = (Some(v.snapshot.clone()), v.activity.clone());
-        self.retained_answers = v.retained_answers.clone();
         self.load_history();
     }
 
