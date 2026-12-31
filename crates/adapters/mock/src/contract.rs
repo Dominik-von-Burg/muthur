@@ -225,7 +225,7 @@ pub fn task_system_at(sys: &dyn TaskSystem, ws: &str, prefix: &str, seed: Option
     assert_eq!((child.kind.as_str(), child.parent.as_deref(), &child.labels, &child.metadata["options"]), ("task", Some(id.as_str()), &vec!["part".to_string()], &options), "{who}");
     let due = NewTask { title: "Duty 2026-12-24", parent: Some(&id), due: Some("2026-12-24"), metadata: json!({}), ..Default::default() };
     children.push(sys.create(ws, &due).unwrap());
-    assert!(mu_core::status::is_occurrence(&show(&children[1]), &id), "{who}");
+    assert_eq!(show(&children[1]).parent.as_deref(), Some(id.as_str()), "{who}");
 
     // one update changes what it names and nothing else; notes grow at the end
     let all = Update {

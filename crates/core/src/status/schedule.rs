@@ -93,17 +93,13 @@ pub fn window_end(now: &Timestamp, days: i64, local: &TimeZone) -> Result<Timest
     d.to_zoned(local.clone()).map(|z| z.timestamp()).map_err(|e| e.to_string())
 }
 
-/// Open adopted tasks with schedules. Historical child occurrences never become schedules themselves.
+/// Open adopted tasks with schedules.
 pub fn duties<'a>(issues: &'a [Task], own: &crate::queue::Own) -> Vec<&'a Task> {
     issues.iter().filter(|i| own.contains(&i.id) && !i.closed() && crate::rec::is_scheduled(i)).collect()
 }
 
-/// Is `i` an occurrence of `duty`: its child, by its ID (`<duty>.<n>`) or its parent.
-pub fn is_occurrence(i: &Task, duty: &str) -> bool {
-    i.id.strip_prefix(duty).is_some_and(|r| r.starts_with('.')) || i.parent.as_deref() == Some(duty)
-}
-
-pub fn occurrences(duty: &Task, issues: &[Task], since: &Timestamp, now: &Timestamp, days: i64, local: &TimeZone) -> Vec<Value> {
+/// When `duty` is due, from its schedule alone. What became of each date is in the execution records (`rec::overlay`).
+pub fn occurrences(duty: &Task, since: &Timestamp, now: &Timestamp, days: i64, local: &TimeZone) -> Vec<Value> {
     let (id, title) = (duty.id.as_str(), duty.title.as_str());
     let schedule = duty.meta("schedule").unwrap_or("");
     let err = |e: String| vec![json!({"duty_id": id, "title": title, "error": e})];
@@ -120,20 +116,8 @@ pub fn occurrences(duty: &Task, issues: &[Task], since: &Timestamp, now: &Timest
     let born = duty.meta("recurring_since").or(duty.created_at.as_deref()).and_then(|c| parse_ts(c, local).ok());
     let mut out = vec![];
     for due in dues.into_iter().filter(|d| born.is_none_or(|b| d.timestamp() >= b)) {
-        let day = due.date().to_string();
-        let hits: Vec<&Task> = issues.iter().filter(|i| i.has("recurring") && is_occurrence(i, id) && i.due.as_deref().and_then(|d| d.get(..10)) == Some(day.as_str())).collect();
-        let hit = hits.iter().find(|i| i.closed()).or(hits.first()).copied();
-        let closed = hit.is_some_and(|i| i.closed());
         let today = now.to_zoned(due.time_zone().clone()).date();
-        let state = if closed {
-            "done"
-        } else if due.date() < today {
-            "missed"
-        } else if hit.is_some() {
-            "open"
-        } else {
-            "missing"
-        };
+        let state = if due.date() < today { "missed" } else { "missing" };
         let opens = match prep {
             Some(p) => {
                 let back = (due.weekday().to_monday_zero_offset() as i64 - p as i64).rem_euclid(7);
@@ -141,9 +125,9 @@ pub fn occurrences(duty: &Task, issues: &[Task], since: &Timestamp, now: &Timest
             }
             None => Some(due.date()),
         };
-        let window = !closed && opens.is_some_and(|o| today >= o);
+        let window = opens.is_some_and(|o| today >= o);
         out.push(json!({"duty_id": id, "title": title, "due": fmt(&due), "state": state,
-            "issue_id": hit.map(|i| i.id.as_str()), "prep_window_open": window}));
+            "issue_id": null, "prep_window_open": window}));
     }
     out
 }
@@ -204,16 +188,16 @@ mod tests {
             "metadata": {"schedule": sched, "prepare_from": prep}})
     }
 
-    fn occ(d: &Value, issues: &[Value], now: &str, days: i64) -> Vec<Value> {
+    fn occ(d: &Value, now: &str, days: i64) -> Vec<Value> {
         let now: Timestamp = now.parse().unwrap();
         let since = now.checked_sub((14 * 86400).seconds()).unwrap();
-        occurrences(&task(d), &issues.iter().map(task).collect::<Vec<_>>(), &since, &now, days, &TimeZone::UTC)
+        occurrences(&task(d), &since, &now, days, &TimeZone::UTC)
     }
 
     #[test]
     fn today_past_time_is_missing_not_missed() {
         // Wed 2026-12-16 at 12:00; the 07:00 occurrence today is past its time but the day has not ended
-        let o = occ(&duty("daily 07:00", None), &[], "2026-12-16T12:00:00Z", 0);
+        let o = occ(&duty("daily 07:00", None), "2026-12-16T12:00:00Z", 0);
         let today: Vec<&Value> = o.iter().filter(|r| r["due"].as_str().unwrap().starts_with("2026-12-16")).collect();
         assert_eq!(today.len(), 1);
         assert_eq!(today[0]["state"], "missing");
@@ -225,7 +209,7 @@ mod tests {
 
     #[test]
     fn window_ends_at_end_of_local_day() {
-        let o = occ(&duty("daily 23:30", None), &[], "2026-12-16T00:10:00Z", 1);
+        let o = occ(&duty("daily 23:30", None), "2026-12-16T00:10:00Z", 1);
         let dues: Vec<&str> = o.iter().filter(|r| r["state"] != "missed").map(|r| r["due"].as_str().unwrap()).collect();
         assert_eq!(dues, ["2026-12-16T23:30:00+00:00", "2026-12-17T23:30:00+00:00"]);
     }
@@ -234,28 +218,16 @@ mod tests {
     fn weekly_without_prepare_from_opens_on_due_day() {
         // Wed 2026-12-16: a Wed duty without prepare_from is open today; a Fri duty is not yet
         let at = |o: Vec<Value>, d: &str| o.into_iter().find(|r| r["due"].as_str().unwrap().starts_with(d)).unwrap()["prep_window_open"].clone();
-        assert_eq!(at(occ(&duty("weekly Wed 10:00", None), &[], "2026-12-16T08:00:00Z", 7), "2026-12-16"), true);
-        assert_eq!(at(occ(&duty("weekly Fri 10:00", None), &[], "2026-12-16T08:00:00Z", 7), "2026-12-18"), false);
-        assert_eq!(at(occ(&duty("weekly Fri 10:00", Some("Mon")), &[], "2026-12-16T08:00:00Z", 7), "2026-12-18"), true);
+        assert_eq!(at(occ(&duty("weekly Wed 10:00", None), "2026-12-16T08:00:00Z", 7), "2026-12-16"), true);
+        assert_eq!(at(occ(&duty("weekly Fri 10:00", None), "2026-12-16T08:00:00Z", 7), "2026-12-18"), false);
+        assert_eq!(at(occ(&duty("weekly Fri 10:00", Some("Mon")), "2026-12-16T08:00:00Z", 7), "2026-12-18"), true);
     }
 
     #[test]
     fn bad_duty_schedule_is_an_error_entry() {
-        let o = occ(&duty("weekly Mon 25:00", None), &[], "2026-12-16T08:00:00Z", 7);
+        let o = occ(&duty("weekly Mon 25:00", None), "2026-12-16T08:00:00Z", 7);
         assert_eq!(o.len(), 1);
         assert!(o[0]["error"].as_str().unwrap().contains("25:00"));
-    }
-
-    #[test]
-    fn existing_child_counts() {
-        let kid = json!({"id": "x-1.3", "title": "Renamed historical child", "status": "open", "labels": ["recurring"], "due": "2026-12-16"});
-        let o = occ(&duty("daily 07:00", None), &[kid], "2026-12-16T12:00:00Z", 0);
-        let t = o.iter().find(|r| r["due"].as_str().unwrap().starts_with("2026-12-16")).unwrap();
-        assert_eq!(t["state"], "open");
-        assert_eq!(t["issue_id"], "x-1.3");
-        // a task system without dotted IDs says it with the parent; x-10.1 is another duty's
-        let t = |id: &str, parent: &str| task(&json!({"id": id, "parent": parent}));
-        assert!(is_occurrence(&t("77", "x-1"), "x-1") && !is_occurrence(&t("x-10.1", "x-10"), "x-1") && !is_occurrence(&t("x-1", ""), "x-1"));
     }
 
     #[test]
