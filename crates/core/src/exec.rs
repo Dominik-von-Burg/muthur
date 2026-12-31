@@ -4,8 +4,6 @@ use crate::task_system::{Assignee, Task, TaskDb, Update, Write};
 use crate::{pr, refuse};
 use serde_json::{json, Value};
 
-const METHODS: [&str; 3] = ["squash", "merge", "rebase"];
-
 fn ids(ctx: &Ctx) -> String {
     let l: Vec<&str> = ctx.cfg["projects"].as_array().into_iter().flatten().filter_map(|p| p["id"].as_str()).collect();
     l.join(", ")
@@ -86,12 +84,11 @@ fn note_approval(r: &dyn Runner, ctx: &Ctx, spec: &str, sha: &str, task: Option<
 /// Record the approval of a pull request at the head the user reviewed. `answers`: as in `action::submit`.
 pub(crate) fn approve_reviewed(ctx: &Ctx, item: &crate::inbox::Item, sha: &str, answers: Option<&str>) -> Result<Value, String> {
     let spec = item.pr.as_deref().ok_or_else(|| refuse("Not a PR request"))?;
-    let (repo, _) = pr::split_spec(spec)?;
+    pr::split_spec(spec)?;
     if !is_sha40(sha) {
         return Err(refuse("the reviewed head must be the full 40-character commit"));
     }
     let sha = sha.to_lowercase();
-    let method = configured_method_by(&ctx.cfg, &|r| r.eq_ignore_ascii_case(&repo))?.ok_or_else(|| refuse(no_method(&ctx.cfg, &repo)))?;
     let task = item.task.as_ref().map(|id| tasks(ctx, &item.project).map(|db| (db, id.clone()))).transpose()?;
     let mut reviewed = item.clone();
     reviewed.head_sha = sha.clone();
@@ -104,46 +101,14 @@ pub(crate) fn approve_reviewed(ctx: &Ctx, item: &crate::inbox::Item, sha: &str, 
         task: item.task.clone(),
         response: format!("User: approved {spec} head {sha}"),
         sha: Some(sha.clone()),
-        binding: json!({"operation": "merge", "approved": true, "method": method, "scope": format!("merge: {spec}")}),
+        binding: json!({"operation": "merge", "approved": true, "scope": format!("merge: {spec}")}),
         ..Default::default()
     };
     let mut out = crate::action::submit(ctx, draft, false, || note_approval(&Real, ctx, spec, &sha, task))?;
     if let Some(id) = out["request"]["id"].as_str() {
-        out["merge_command"] = json!(crate::ledger::get(&ctx.home, id)?.merge_command());
+        out["merge_rule"] = json!(crate::ledger::get(&ctx.home, id)?.merge_rule());
     }
     Ok(out)
-}
-
-/// Method from projects.yaml: merge_method of the project whose pr: names the repo, else the top-level
-/// merge_methods map (repo -> method, for repos that are not projects). None when neither is set.
-#[cfg(test)]
-fn configured_method(cfg: &Value, repo: &str) -> Result<Option<String>, String> {
-    configured_method_by(cfg, &|r| r.eq_ignore_ascii_case(repo))
-}
-
-fn configured_method_by(cfg: &Value, is_repo: &dyn Fn(&str) -> bool) -> Result<Option<String>, String> {
-    let valid = |m: &Value, what: String| m.as_str().filter(|m| METHODS.contains(m)).map(String::from).ok_or_else(|| refuse(format!("{what} in projects.yaml must be squash, merge or rebase")));
-    let project = cfg["projects"].as_array().into_iter().flatten().find(|p| pr::project_repo(p).is_some_and(|r| is_repo(&r.repo)));
-    if let Some(m) = project.and_then(|p| p.get("merge_method")).filter(|m| !m.is_null()) {
-        let id = project.and_then(|p| p["id"].as_str()).unwrap_or("?");
-        return valid(m, format!("merge_method of project {id}")).map(Some);
-    }
-    let entry = cfg["merge_methods"].as_object().and_then(|m| m.iter().find(|(r, _)| is_repo(r)));
-    match entry {
-        Some((r, m)) if !m.is_null() => valid(m, format!("merge_methods.{r}")).map(Some),
-        _ => Ok(None),
-    }
-}
-
-/// Why `repo` has no merge method: its project sets none, or no project's `pr:` names it (a renamed repo, usually).
-fn no_method(cfg: &Value, repo: &str) -> String {
-    let projects: Vec<(&str, String)> = cfg["projects"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str().unwrap_or("?"), pr::project_repo(p)?.repo))).collect();
-    if let Some((id, _)) = projects.iter().find(|(_, r)| r.eq_ignore_ascii_case(repo)) {
-        return format!("Set a merge method before approval: mu config set --project {id} merge_method squash|merge|rebase");
-    }
-    let have = projects.iter().map(|(id, r)| format!("{r} ({id})")).collect::<Vec<_>>().join(", ");
-    let have = if have.is_empty() { "none".to_string() } else { have };
-    format!("Set a merge method before approval: PR repo {repo} matches no project's pr setting; projects.yaml has {have}. If one was renamed, fix it (mu config set --project <id> pr \"{}\"; mu doctor finds renames), else mu config set merge_methods.{repo} squash|merge|rebase", pr::setting(repo, "<branch>"))
 }
 
 #[cfg(test)]
@@ -158,32 +123,5 @@ mod tests {
         assert!(!is_sha40("55c7ebb"));
         assert!(!is_sha40(&format!("{SHA}0")));
         assert!(!is_sha40(&SHA.replace('5', "g")));
-    }
-
-    #[test]
-    fn missing_method_names_the_mismatch() {
-        let cfg = json!({"projects": [{"id": "mu", "pr": "github old/muthur master"}]});
-        let m = no_method(&cfg, "new/muthur");
-        assert!(m.contains("PR repo new/muthur matches no project's pr setting") && m.contains("old/muthur (mu)"), "{m}");
-        assert!(no_method(&cfg, "OLD/muthur").ends_with("--project mu merge_method squash|merge|rebase"));
-    }
-
-    #[test]
-    fn merge_method_precedence() {
-        let cfg = json!({
-            "projects": [
-                {"id": "a", "pr": "github o/a main", "merge_method": "squash"},
-                {"id": "b", "pr": "github o/b main"},
-                {"id": "c", "pr": "github o/c main", "merge_method": "fast"},
-            ],
-            "merge_methods": {"o/a": "rebase", "O/B": "merge", "o/x": "rebase", "o/bad": "nope"},
-        });
-        assert_eq!(configured_method(&cfg, "o/a").unwrap().as_deref(), Some("squash"));
-        assert_eq!(configured_method(&cfg, "o/b").unwrap().as_deref(), Some("merge"));
-        assert_eq!(configured_method(&cfg, "o/x").unwrap().as_deref(), Some("rebase"));
-        assert_eq!(configured_method(&cfg, "o/none").unwrap(), None);
-        assert!(configured_method(&cfg, "o/c").is_err());
-        assert!(configured_method(&cfg, "o/bad").is_err());
-        assert_eq!(configured_method(&json!({}), "o/a").unwrap(), None);
     }
 }

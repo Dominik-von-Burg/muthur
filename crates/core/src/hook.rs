@@ -824,12 +824,13 @@ mod tests {
             st.requests.push(ledger::Request {
                 id: "r1".into(), kind: "approval".into(), project: "p".into(), task: Some("p-1".into()),
                 reference: "acme/alpha#7".into(), sha: Some(sha.clone()), phase: ledger::Phase::Open,
-                recorded_at: now(), binding: json!({"operation": "merge", "approved": true, "method": "merge"}),
+                recorded_at: now(), binding: json!({"operation": "merge", "approved": true}),
                 ..Default::default()
             });
             Ok(())
         }).unwrap();
-        let cmd = ledger::get(&h, "r1").unwrap().merge_command().unwrap();
+        let cmd = format!("gh pr merge 7 -R acme/alpha --merge --match-head-commit {sha}");
+        assert!(ledger::get(&h, "r1").unwrap().merge_rule().is_some());
         for call in [ToolCall::Shell(Some(cmd.clone())), ToolCall::PowerShell(Some(cmd.clone())), ToolCall::OtherShell(Some(cmd.clone()))] {
             assert_eq!(on_worker_call(&h, &worker, &call), None);
         }

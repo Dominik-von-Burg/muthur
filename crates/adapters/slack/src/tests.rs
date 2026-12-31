@@ -360,7 +360,7 @@ impl Served {
         assert!(self.service.is_none());
         // the next start reads it from the disk, as a new process does
         mu_core::store::forget(&self.home);
-        std::fs::write(self.home.join("projects.yaml"), json!({"timezone": "UTC", "projects": [], "merge_methods": {"acme/shop": "squash"}, "providers": {"slack": slack}}).to_string()).unwrap();
+        std::fs::write(self.home.join("projects.yaml"), json!({"timezone": "UTC", "projects": [], "providers": {"slack": slack}}).to_string()).unwrap();
     }
     fn start(&mut self) {
         self.service = Some(Service::start(&self.home).unwrap_or_else(|_| panic!("the service starts")));

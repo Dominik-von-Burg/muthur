@@ -81,8 +81,8 @@ impl CodeHost for GitHub {
     fn command(&self, args: &[String]) -> HostCommand {
         command::classify(args)
     }
-    fn merge_command(&self, o: &MergeOrder) -> String {
-        format!("gh pr merge {} -R {} --{} --match-head-commit {}", o.number, o.repo, o.method, o.sha)
+    fn merge_at_head(&self, o: &MergeOrder) -> String {
+        format!("gh pr merge {} -R {} --match-head-commit {}", o.number, o.repo, o.sha)
     }
     fn issue_rule(&self) -> &'static str {
         "with -R <owner/repo>; search for a duplicate first (gh issue list --state all --search)"

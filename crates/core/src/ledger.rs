@@ -237,7 +237,7 @@ impl Request {
             "status": self.status(), "replaces": self.replaces, "asked_at": nz(&self.asked_at), "recorded_at": self.recorded_at, "recorded_by": self.recorded_by.map(By::key),
             "mu_notified_at": nz(&self.mu_notified_at), "mu_notified_via": nz(&self.mu_notified_via), "delivered_to": nz(&self.delivered_to),
             "claimed_at": nz(&self.claimed_at), "failed_at": nz(&self.failed_at), "result_note": nz(&self.result_note), "closed_at": nz(&self.closed_at),
-            "merge_command": self.merge_command()})
+            "merge_rule": self.merge_rule()})
     }
 
     /// Its place in the lifecycle. An answer whose delivery failed is still an answer: it is resolved once it is over
@@ -859,9 +859,9 @@ mod tests {
         }
         // a phase nobody knows grants nothing and is not taken for an answer MUTHUR still has
         assert_eq!(Phase::parse("Reworded"), Phase::Failed);
-        assert!(Request::from_json(&json!({"phase": "Reworded", "kind": "approval", "binding": {"operation": "merge", "approved": true, "method": "merge"}, "ref": "o/r#1", "sha": "a",
+        assert!(Request::from_json(&json!({"phase": "Reworded", "kind": "approval", "binding": {"operation": "merge", "approved": true}, "ref": "o/r#1", "sha": "a",
             "recorded_at": now()}))
-        .merge_command()
+        .merge_rule()
         .is_none());
     }
 

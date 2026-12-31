@@ -142,7 +142,7 @@ fn save(h: &Path, cfg: Value) {
 }
 
 fn settings(h: &Path, on: bool, people: &[&str], place: &str) {
-    save(h, json!({"timezone": "UTC", "merge_methods": {"acme/web": "squash"}, "providers": {"fake": {"enabled": on, "people": people, "place": place}}}));
+    save(h, json!({"timezone": "UTC", "providers": {"fake": {"enabled": on, "people": people, "place": place}}}));
 }
 
 /// A folder where the channel is on and Ann may answer. None: the environment names another state folder.
@@ -431,7 +431,7 @@ fn a_merge_is_approved_for_the_head_that_was_shown() {
         assert!(v.recorded, "{v:?}");
         let r = get(&h, &id);
         assert_eq!((r.is_merge(), r.sha.as_deref(), r.recorded_by), (true, Some(NEXT), Some(By::Channel("fake"))));
-        assert!(r.merge_command().unwrap().contains(NEXT), "the merge refuses every other head");
+        assert!(r.merge_rule().unwrap().contains(NEXT), "the merge refuses every other head");
         c.stop();
         end(h);
     }

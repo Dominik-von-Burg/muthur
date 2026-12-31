@@ -75,7 +75,7 @@ pub fn doctor(agents: &Agents, ctx: &Ctx) -> Value {
 }
 
 /// One check per project with pull requests: its host still calls the repo that. A renamed or transferred repo redirects,
-/// so the host's tool keeps working while approvals and merge methods no longer find the project.
+/// so the host's tool keeps working while the project is no longer found by it.
 fn pr_repo_checks(ctx: &Ctx) -> Vec<Value> {
     let repos: Vec<(&str, crate::pr::ProjectRepo)> = ctx.cfg["projects"].as_array().into_iter().flatten().filter_map(|p| Some((p["id"].as_str().unwrap_or(""), crate::pr::project_repo(p)?))).collect();
     std::thread::scope(|s| {
