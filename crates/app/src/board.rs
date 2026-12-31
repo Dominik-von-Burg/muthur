@@ -212,7 +212,6 @@ pub fn answer_text(response: &str) -> String {
 pub fn stage(r: &mu_core::ledger::Request) -> (usize, &'static str) {
     match r.phase {
         Phase::Awaiting | Phase::Sending => (0, "Sending"),
-        Phase::Open if r.waits_for_slot() => (0, "Waiting for a slot"),
         Phase::Open => (1, "With MUTHUR"),
         Phase::Done => (2, "Done"),
         Phase::Withdrawn => (2, "Withdrawn"),
@@ -303,8 +302,9 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
     let starting = |key: &str| i.starting.is_some_and(|s| s.contains(key));
     for d in i.due {
         // once its occurrence has a start of its own, that one shows how it goes
+        let waits = ib.tasks.iter().any(|t| t.project == d.project && Some(&t.id) == d.issue_id.as_ref() && t.queue.as_ref().is_some_and(|q| q.asked));
         let started = |r: &&Request| r.kind == "start" && r.project == d.project && Some(&r.reference) == d.issue_id.as_ref();
-        if d.running || ib.actions.iter().any(|r| crate::due::belongs_to(r, d) && !r.nothing_started()) || ib.actions.iter().any(|r| started(&r)) {
+        if d.running || waits || ib.actions.iter().any(|r| crate::due::belongs_to(r, d) && !r.nothing_started()) || ib.actions.iter().any(|r| started(&r)) {
             continue;
         }
         let key = crate::due::key_of(d);
@@ -403,7 +403,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
     b.queue = ib.tasks.iter().filter(|t| t.place().is_some() && !starts_now(t) && !has_worker(t) && !due_row(t)).cloned().collect();
     for r in &actions {
         // it shows on its task in the Queue
-        if r.kind == "start" && (r.waits_for_slot() || r.nothing_started()) && b.queue.iter().any(|t| t.project == r.project && t.id == r.reference) {
+        if r.kind == "start" && r.nothing_started() && b.queue.iter().any(|t| t.project == r.project && t.id == r.reference) {
             continue;
         }
         let reference = if r.is_merge_request() { pr_ref(&r.reference) } else { r.reference.clone() };
@@ -786,11 +786,9 @@ mod tests {
         let b = build(&snap(Inbox { tasks: vec![occ.clone()], actions: vec![outer], ..Default::default() }), &input(&due, None));
         assert!(b.need.is_empty() && going(&b.running) == [("task:p/p-8", "Worker starting")], "{:?}", rows(&b.need));
         // waiting for a slot: only in the Queue
-        occ.queued = true;
-        let mut waiting = start("r2", "start", "p-8", Phase::Open);
-        waiting.binding = json!({"queued": {}});
-        let b = build(&snap(Inbox { tasks: vec![occ], actions: vec![waiting], ..Default::default() }), &input(&due, None));
-        assert!(b.need.is_empty() && b.running.is_empty() && b.answered.is_empty(), "{:?}", rows(&b.need));
+        occ.queue = Some(mu_core::queue::Place { ready: true, asked: true, ..Default::default() });
+        let b = build(&snap(Inbox { tasks: vec![occ], ..Default::default() }), &input(&due, None));
+        assert!(b.need.is_empty() && b.running.is_empty() && b.due.is_empty(), "{:?}", rows(&b.need));
         assert_eq!(queued(&b), ["p-8"]);
         // a duty that is due has one row, in Scheduled
         let b = build(&snap(Inbox { tasks: vec![task("p-8", "")], ..Default::default() }), &input(&due, None));

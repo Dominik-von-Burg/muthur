@@ -313,7 +313,7 @@ impl App {
             for (i, (t, q)) in l.ready.iter().enumerate() {
                 let r = self.row(ui, p, t, q, source_of(&s.data, &t.project, &t.id), i > 0, next == Some(i), full.as_deref(), runs, act);
                 rects.push(r.rect);
-                if !q.asked && (r.dragged() || r.drag_stopped()) {
+                if r.dragged() || r.drag_stopped() {
                     drag = Some((i, r));
                 }
             }
@@ -335,10 +335,8 @@ impl App {
     fn dragging(&self, ui: &mut egui::Ui, p: &Pal, l: &Lane, from: usize, r: &egui::Response, rects: &[egui::Rect], act: &mut Option<Act>) {
         let Some(at) = r.interact_pointer_pos().or(ui.input(|i| i.pointer.latest_pos())) else { return };
         ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        // starts that were asked for stay on top
-        let first = l.ready.iter().filter(|(_, q)| q.asked).count();
         let mids: Vec<f32> = rects.iter().map(|r| r.center().y).collect();
-        let to = drop_at(&mids, from, at.y).map(|i| i.max(first)).filter(|i| *i != from);
+        let to = drop_at(&mids, from, at.y);
         if let Some(i) = to {
             if r.drag_stopped() {
                 let before = l.ready.get(i).map(|(t, _)| t.id.clone());
@@ -383,7 +381,7 @@ impl App {
         if divide {
             padded(ui, |ui| hairline(ui, p));
         }
-        let sense = if q.ready && !q.asked { Sense::click_and_drag() } else { Sense::click() };
+        let sense = if q.ready { Sense::click_and_drag() } else { Sense::click() };
         let out = ui.scope_builder(egui::UiBuilder::new().id_salt(&key).sense(sense), |ui| {
             let r = ui.response();
             if r.dragged() {
@@ -492,7 +490,7 @@ impl App {
             if !q.asked && !q.duty && text_button(ui, p, "Start now", true).on_hover_text(start_tip(t)).clicked() {
                 *act = Some(Act::Start(t.clone()));
             }
-            if q.ready && !q.asked && !next && text_button(ui, p, "Move to top", true).clicked() {
+            if q.ready && !next && text_button(ui, p, "Move to top", true).clicked() {
                 *act = Some(Act::Edit(Edit::Move(t.project.clone(), t.id.clone(), self.first_ready(&t.project))));
             }
             if t.queued && danger_text(ui, p, "Remove").on_hover_text("Close the task without doing it").clicked() {
@@ -505,7 +503,7 @@ impl App {
     fn first_ready(&self, project: &str) -> Option<String> {
         let s = self.snap.as_deref()?;
         let own: Vec<MuTask> = s.inbox.tasks.iter().filter(|t| t.project == project).cloned().collect();
-        lanes(s, &own, &self.queue_edits).first()?.ready.iter().find(|(_, q)| !q.asked).map(|(t, _)| t.id.clone())
+        lanes(s, &own, &self.queue_edits).first()?.ready.first().map(|(t, _)| t.id.clone())
     }
 
     /// Show a change at once and hand it to the core.
@@ -599,7 +597,7 @@ mod tests {
     #[test]
     fn lanes_follow_mu_and_show_edits_at_once() {
         let asked = Some(Place { ready: true, asked: true, ..Default::default() });
-        let tasks = [t("a", ready(1)), t("b", ready(0)), t("c", None), t("d", asked), t("e", ready(2))];
+        let tasks = [t("a", ready(2)), t("b", ready(1)), t("c", None), t("d", asked), t("e", ready(3))];
         let s = Snapshot { data: json!({"queue": {"projects": {"none": {}, "p": {"name": "Pro", "workers": 2, "limit": 2}}}}), inbox: Inbox::default() };
         let get = |edits: &[Edit]| lanes(&s, &tasks, &edits.iter().map(|e| (e.clone(), Sent::No)).collect()).remove(0);
         let l = get(&[]);

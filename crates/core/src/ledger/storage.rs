@@ -131,7 +131,7 @@ pub(super) fn load(home: &Path) -> Result<Vec<Request>, String> {
     Ok(held(home)?.requests.clone())
 }
 
-/// The parts of a request's binding that belong to what was asked and answered. The rest (`queued`, `cleared_at`, ...) is
+/// The parts of a request's binding that belong to what was asked and answered. The rest (`safe_restart`, `cleared_at`, ...) is
 /// about carrying it out.
 const AGREED: [&str; 6] = ["operation", "approved", "method", "scope", "digest", "requested"];
 

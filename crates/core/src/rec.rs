@@ -167,7 +167,7 @@ fn add(ctx: &Ctx, c: &cmd::RecurringAdd) -> Result<Value, String> {
             return Err(refuse("Stop its existing worker before scheduling this task"));
         }
         meta["recurring_since"] = json!(ctx.now.to_string());
-        if crate::starts::find(&crate::ledger::load(&ctx.home)?, project, id).is_some() {
+        if queue::asked(&ctx.home, project, id)?.is_some() {
             return Err(refuse("Cancel its pending worker start first"));
         }
         queue::forget(&ctx.home, project, id)?;
@@ -504,7 +504,7 @@ pub fn run_complete(c: &cmd::RecurringComplete) -> Result<Value, String> {
         let agents = crate::agents::Agents::in_use(&ctx.home, &ctx.cfg);
         let live = crate::agents::live_map(&agents)?;
         if crate::sessions::load(&ctx.home)?.iter().filter(|s| s.project == project && s.task == task).any(|s| !s.ended() || live.get(&s.session_id).is_some_and(|l| l.alive))
-            || crate::starts::find(&crate::ledger::load(&ctx.home)?, project, task).is_some()
+            || queue::asked(&ctx.home, project, task)?.is_some()
         {
             return Err(refuse("Stop the worker and cancel any queued start before cancelling this execution"));
         }

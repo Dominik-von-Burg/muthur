@@ -126,16 +126,6 @@ pub(crate) fn submit(ctx: &Ctx, mut draft: Request, local: bool, write: impl FnO
         if answers && !st.requests.iter().any(|r| r.id == draft.id && r.phase == Phase::Awaiting) {
             return Err(refuse(format!("{} was answered or withdrawn meanwhile. Nothing was recorded.", draft.id)));
         }
-        // a start that waited for a slot goes on under its own ID, and only while it still waits
-        let waited = st.requests.iter().position(|r| r.waits_for_slot() && draft.kind == "start" && same_subject(r, &draft));
-        if !answers && !draft.id.is_empty() && waited.is_none_or(|i| st.requests[i].id != draft.id) {
-            return Err(refuse(crate::starts::WITHDRAWN));
-        }
-        if draft.kind == "remove" {
-            for r in st.requests.iter_mut().filter(|r| r.waits_for_slot() && same_subject(r, &draft)) {
-                crate::starts::withdraw(r, "The user removed the task from the queue.");
-            }
-        }
         if draft.is_merge() {
             end_approvals(st, &draft.reference, "The pull request was approved again");
         }
@@ -147,12 +137,6 @@ pub(crate) fn submit(ctx: &Ctx, mut draft: Request, local: bool, write: impl FnO
         }
         draft.replaces = failed;
         draft.phase = Phase::Sending;
-        if let Some(i) = waited {
-            let r = &mut st.requests[i];
-            (r.phase, r.binding) = (Phase::Sending, draft.binding.clone());
-            r.result_note.clear();
-            return Ok(r.id.clone());
-        }
         draft.recorded_at = ledger::now();
         draft.recorded_by = (!local).then_some(ctx.by);
         if let Some(r) = st.requests.iter_mut().find(|r| r.phase == Phase::Awaiting && same_subject(r, &draft)) {
@@ -295,6 +279,11 @@ pub fn recover(home: &Path) -> Result<(), String> {
     let dir = status::state_dir(home);
     let Ok(_guard) = status::lock_wait(&dir, "submission", 0) else { return Ok(()) };
     ledger::update(home, |st| {
+        // written by a MUTHUR that kept waiting starts here, not in the queue
+        for r in st.requests.iter_mut().filter(|r| r.kind == "start" && r.phase == Phase::Open) {
+            fail(r, "Nothing was started. This start was waiting for a free worker when MUTHUR was updated. Start the task again.");
+            r.binding = json!({"safe_restart": true});
+        }
         for r in st.requests.iter_mut().filter(|r| r.phase == Phase::Sending) {
             if status::lock_wait(&dir, &attempt(&r.id), 0).is_ok() {
                 if r.on_decision() {
@@ -338,10 +327,6 @@ pub fn clear(home: &Path, id: &str, revision: u64) -> Result<Request, String> {
         }
         if !r.clearable() {
             return Err(refuse(format!("{id} is {} and cannot be cleared yet", r.phase.label())));
-        }
-        if r.waits_for_slot() {
-            crate::starts::withdraw(r, "The user withdrew the start before a worker slot was free.");
-            return Ok(r.clone());
         }
         if r.phase == Phase::Open {
             r.end("Dismissed by the user");

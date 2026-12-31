@@ -20,7 +20,7 @@ pub use live::{brought_up, current_workers, is_live, joined, live_map, live_mu, 
 pub use provider_change::{change_provider, Change};
 pub(crate) use provider_change::{check_before_mu, check_no_session_elsewhere, hold, hold_for};
 pub use stalled::{reported, stalled};
-pub(crate) use start::{start_queued, start_ready, stored_id};
+pub(crate) use start::{start_ready, stored_id};
 pub use start::{start_with, StartArgs};
 pub(crate) use worktree::check_folder;
 pub use worktree::norm_path;

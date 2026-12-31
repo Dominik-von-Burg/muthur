@@ -44,23 +44,16 @@ pub fn start_with(agents: &Agents, ctx: &Ctx, a: &StartArgs) -> Result<Value, St
 
 /// Who wants the start.
 #[derive(PartialEq)]
-enum By<'a> {
+enum By {
     /// The user or MUTHUR, now. It takes over a start of the task that already waits.
     Asked,
-    /// This waiting request.
-    Waited(&'a str),
-    /// The queue: the task is Ready.
+    /// The queue: the task is Ready, or a start of it was asked for (`queue::Asked`).
     Queue,
 }
 
 /// Start a Ready task (`starts::run_waiting`). `waiting: true` when the project has no free slot now.
 pub(crate) fn start_ready(agents: &Agents, ctx: &Ctx, project: &str, task: &str) -> Result<Value, String> {
     start_as(agents, ctx, &StartArgs { project, task, note: None, model: None, effort: None, replace: false, restart: false }, By::Queue)
-}
-
-/// Start a request that waited for a worker slot (`starts::run_waiting`), as it was asked for. Refused once it no longer waits.
-pub(crate) fn start_queued(agents: &Agents, ctx: &Ctx, r: &ledger::Request) -> Result<Value, String> {
-    start_as(agents, ctx, &StartArgs { project: &r.project, task: &r.reference, note: None, model: None, effort: None, replace: false, restart: false }, By::Waited(&r.id))
 }
 
 fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, String> {
@@ -74,13 +67,10 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         return Err(refuse("a shutdown is in progress - no new workers until `mu shutdown clear`"));
     }
     let (p, id) = (project(ctx, a.project)?, a.task);
-    let waited = crate::starts::find(&ledger::load(&ctx.home)?, a.project, id).cloned();
-    if matches!(by, By::Waited(id) if waited.as_ref().is_none_or(|r| r.id != id)) {
-        return Err(refuse(crate::starts::WITHDRAWN));
-    }
-    let how = waited.as_ref().map_or(Value::Null, |r| r.binding["queued"].clone());
-    let (note, asked, replace) = (a.note.or(how["note"].as_str()), a.model.or(how["model"].as_str()), a.replace || how["replace"] == true);
-    let asked_effort = a.effort.or(how["effort"].as_str());
+    let waited = crate::queue::asked(&ctx.home, a.project, id)?;
+    let how = waited.clone().unwrap_or_default();
+    let (said, asked, replace) = (a.note.or(how.note.as_deref()), a.model.or(how.model.as_deref()), a.replace || how.replace);
+    let asked_effort = a.effort.or(how.effort.as_deref());
     let ws = p["workspace"].as_str().ok_or("project has no workspace")?.to_string();
     let db = TaskDb::of(&ctx.cfg, p)?;
     let t = show_task(&db, id)?;
@@ -94,31 +84,27 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
     }
     let execution = if crate::rec::is_scheduled(&t) {
         let r = crate::rec::active(&ctx.home, a.project, id)?.filter(|r| r.outcome.is_none()).ok_or_else(|| refuse("Start this scheduled task using mu recurring start"))?;
-        if by == By::Queue {
+        if by == By::Queue && waited.is_none() {
             return Err(refuse("Only the user starts a scheduled task"));
+        }
+        if waited.is_some() && how.run.as_ref() != Some(&r.id) {
+            return Err(refuse("The queued start belongs to another execution; cancel it first"));
         }
         Some(r)
     } else {
         None
     };
-    if let Some(waited) = waited.as_ref() {
-        if let Some(run) = execution.as_ref() {
-            if waited.subject["run_id"] != run.id {
-                return Err(refuse("The queued start belongs to another execution; cancel it first"));
-            }
-        }
-    }
     let instruction = execution.as_ref().map(|r| {
         let mut n = r.prompt();
         if let Some(method) = t.meta("method") {
             n.push_str(&format!(" Follow the method in {method}."));
         }
-        if let Some(note) = note {
+        if let Some(note) = said {
             n.push_str(&format!(" {note}"));
         }
         n
     });
-    let note = instruction.as_deref().or(note);
+    let note = instruction.as_deref().or(said);
     let bound = t.meta("exec_thread").unwrap_or("");
     let agents = &agents.and_named(std::iter::once(bound));
     let cli = agents.chosen(ctx)?;
@@ -202,7 +188,6 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         (model.unwrap_or_else(|| cli.default_worker_model()), effort)
     };
     let draft = ledger::Request {
-        id: waited.as_ref().map(|r| r.id.clone()).unwrap_or_default(),
         kind: "start".into(),
         project: a.project.into(),
         reference: id.into(),
@@ -217,12 +202,20 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
         if by == By::Queue {
             return later();
         }
-        let v = crate::starts::queue(ctx, draft, json!({"note": a.note.or(how["note"].as_str()), "model": asked, "effort": asked_effort, "replace": replace}), running, max)?;
-        // it goes before the Ready tasks now, and only once
-        crate::queue::forget(&ctx.home, a.project, id)?;
-        return Ok(v);
+        // an earlier start whose outcome is unknown comes first
+        crate::action::admit(&ledger::Store { counter: 0, requests: ledger::load(&ctx.home)? }, &draft)?;
+        let own = |v: Option<&str>| v.map(String::from);
+        let how = crate::queue::Asked { note: own(said), model: own(asked), effort: own(asked_effort), replace, run: execution.map(|r| r.id) };
+        crate::queue::ask(&ctx.home, a.project, id, how)?;
+        return Ok(json!({"task": id, "project": a.project, "waiting": true, "reason": format!("waiting for a free worker slot: {running} of {max} workers running")}));
     }
+    // out of the queue before anything runs, so that it cannot start twice
+    let claim = || crate::queue::claim(&ctx.home, a.project, id, by == By::Queue);
     if let Some(s) = parked {
+        match claim() {
+            Err(_) if by == By::Queue => return later(),
+            r => r?,
+        }
         let done = crate::action::submit(ctx, draft, true, || {
             let _one = hold_for(&ctx.home, cli)?;
             let v = resume::wake(agents, ctx, &db, &s, &live, note)?;
@@ -253,7 +246,7 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
     let settings = crate::hook::write_settings(&ctx.home, cli)?.worker;
     let attach = state_dir(&ctx.home).join("attachments");
     std::fs::create_dir_all(&attach).ok();
-    match crate::queue::claim(&ctx.home, a.project, id, by == By::Queue) {
+    match claim() {
         Err(_) if by == By::Queue => return later(), // put on hold or paused a moment ago
         r => r?,
     }

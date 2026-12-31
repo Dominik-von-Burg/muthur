@@ -37,10 +37,10 @@ fn failed(r: &Request) -> bool {
     r.phase == ledger::Phase::Failed && !r.cleared()
 }
 
-/// The requests MUTHUR or a worker still has (recorded, notified), those that failed and the starts that wait for a slot.
+/// The requests MUTHUR or a worker still has (recorded, notified) and those that failed.
 pub fn responses(all: &[Request]) -> Value {
     let of = |f: fn(&Request) -> bool| all.iter().filter(|r| f(r)).map(req_json).collect::<Vec<_>>();
-    json!({"pending": of(Request::to_handle), "failed": of(failed), "waiting_for_slot": of(|r| r.waits_for_slot() && !r.cleared())})
+    json!({"pending": of(Request::to_handle), "failed": of(failed)})
 }
 
 /// state/maintenance-summary.md: its first line, its age and whether the weekly pass is due (Friday or later, and the
@@ -189,7 +189,7 @@ pub fn build(st: &Value) -> Briefing {
         }
         done += arr(&p["closed_since"]).filter(|t| t["mu"] == true).count();
         new += arr(&p["created_since"]).count();
-        queued += arr(&p["mu_tasks"]).filter(|t| t["queued"] == true || t["waits"]["on"] == "slot").count();
+        queued += arr(&p["mu_tasks"]).filter(|t| t["queued"] == true || t["queue"]["asked"] == true).count();
     }
     let repo = &st["mu_repo"];
     if let Some(r) = repo["repo"].as_str() {

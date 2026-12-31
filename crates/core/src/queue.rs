@@ -27,11 +27,25 @@ pub struct Entry {
     /// Failures in a row before anything was tried (the task system or the CLI did not answer).
     #[serde(default)]
     pub tries: u64,
+    /// Somebody started the task while every worker was busy. None: it is only Ready.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<Asked>,
+}
+
+/// A start as it was asked for.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Asked {
+    pub note: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub replace: bool,
+    /// The execution of a recurring task it is for.
+    pub run: Option<String>,
 }
 
 impl Entry {
     fn new(project: &str, id: &str) -> Entry {
-        Entry { project: project.into(), id: id.into(), tries: 0 }
+        Entry { project: project.into(), id: id.into(), tries: 0, asked: None }
     }
     fn is(&self, project: &str, id: &str) -> bool {
         self.project == project && self.id == id
@@ -87,6 +101,17 @@ impl Queue {
             self.drop_task(project, id);
             self.ready.push(Entry::new(project, id));
         }
+    }
+    /// Before what is only Ready, behind the starts that were asked for earlier. One that was asked for already keeps its place.
+    fn ask(&mut self, project: &str, id: &str, how: Asked) {
+        let e = Entry { asked: Some(how), ..Entry::new(project, id) };
+        if let Some(old) = self.ready.iter_mut().find(|e| e.is(project, id) && e.asked.is_some()) {
+            *old = e;
+            return;
+        }
+        self.drop_task(project, id);
+        let at = self.ready.iter().position(|e| e.project == project && e.asked.is_none()).unwrap_or(self.ready.len());
+        self.ready.insert(at, e);
     }
     /// Put a Ready task in front of `before`, or last.
     fn shift(&mut self, project: &str, id: &str, before: Option<&str>) -> Result<(), String> {
@@ -158,6 +183,19 @@ pub(crate) fn append(home: &Path, project: &str, id: &str) -> Result<(), String>
     })
 }
 
+/// Start the task as soon as a worker is free.
+pub(crate) fn ask(home: &Path, project: &str, id: &str, how: Asked) -> Result<(), String> {
+    update(home, |q| {
+        q.ask(project, id, how);
+        Ok(())
+    })
+}
+
+/// How the task is to be started, when somebody asked for that and it waits for a worker.
+pub(crate) fn asked(home: &Path, project: &str, id: &str) -> Result<Option<Asked>, String> {
+    Ok(load(home)?.ready.into_iter().find(|e| e.is(project, id)).and_then(|e| e.asked))
+}
+
 /// The task left the queue: removed, or somebody starts it now.
 pub(crate) fn forget(home: &Path, project: &str, id: &str) -> Result<(), String> {
     update(home, |q| {
@@ -176,9 +214,6 @@ pub fn make_ready(ctx: &Ctx, project: &str, id: &str) -> Result<Value, String> {
         return Err(refuse(format!("{id} {why}")));
     }
     let requests = ledger::load(&ctx.home)?;
-    if crate::starts::find(&requests, project, id).is_some() {
-        return Ok(done); // it starts as soon as a worker is free
-    }
     if let Some(r) = requests.iter().find(|r| r.kind == "start" && r.project == project && r.reference == id && !r.cleared() && r.phase == ledger::Phase::Failed && !r.nothing_started()) {
         return Err(refuse(format!(
             "nobody knows how the last start of {id} ended ({}: {}). Look whether a worker runs (mu agent list). When the user has seen it they dismiss it (Clear in the app), then it can start again",
@@ -197,11 +232,11 @@ pub fn make_ready(ctx: &Ctx, project: &str, id: &str) -> Result<Value, String> {
     Ok(done)
 }
 
-/// To On hold: it does not start by itself. A start of it that waits for a worker is taken back.
+/// To On hold: it does not start by itself. A start that was asked for is taken back.
 pub fn hold(ctx: &Ctx, project: &str, id: &str) -> Result<Value, String> {
     let home = &ctx.home;
     load(home)?.not_starting(project, id)?;
-    if !crate::starts::take_back(home, project, id)? && !load(home)?.is_ready(project, id) && !crate::exec::tasks(ctx, project)?.show(id).ok().flatten().is_some_and(|t| !t.closed()) {
+    if !load(home)?.is_ready(project, id) && !crate::exec::tasks(ctx, project)?.show(id).ok().flatten().is_some_and(|t| !t.closed()) {
         return Err(refuse(format!("{id} is not an open task in {project} - check the id")));
     }
     update(home, |q| {
@@ -283,11 +318,11 @@ pub(crate) fn count_try(home: &Path, project: &str, id: &str) -> Result<u64, Str
     })
 }
 
-/// Forget the project's tasks that no longer wait: closed, deleted, or started another way.
-pub(crate) fn tidy(home: &Path, project: &str, waits: impl Fn(&str) -> bool) -> Result<(), String> {
+/// Forget the project's tasks that no longer wait: closed, deleted, or started another way. `waits`: (task, was its start asked for).
+pub(crate) fn tidy(home: &Path, project: &str, waits: impl Fn(&str, bool) -> bool) -> Result<(), String> {
     update(home, |q| {
-        q.ready.retain(|e| e.project != project || waits(&e.id));
-        q.held.retain(|h| h.project != project || waits(&h.id));
+        q.ready.retain(|e| e.project != project || waits(&e.id, e.asked.is_some()));
+        q.held.retain(|h| h.project != project || waits(&h.id, false));
         Ok(())
     })
 }
@@ -351,7 +386,7 @@ pub struct Place {
     pub ready: bool,
     /// Among the project's Ready tasks, from 0.
     pub pos: usize,
-    /// Somebody started it and it waits for a worker slot: it goes before the Ready tasks.
+    /// Somebody started it and it waits for a worker (`Entry::asked`).
     pub asked: bool,
     /// Why MUTHUR put it on hold.
     pub reason: String,
@@ -368,8 +403,9 @@ pub(crate) fn overlay(data: &mut Value, home: &Path, cfg: &Value, workers: &Hash
     for (pid, p) in data["projects"].as_object_mut().into_iter().flatten() {
         for t in p["mu_tasks"].as_array_mut().into_iter().flatten() {
             let id = t["id"].as_str().unwrap_or("");
-            let (at, asked) = (q.place(pid, id), t["waits"]["on"] == "slot");
-            t["queue"] = json!(Place { ready: at.is_some() || asked, pos: at.unwrap_or(0), asked, reason: q.reason(pid, id).into(), duty: t["duty"] == true });
+            let at = q.place(pid, id);
+            let asked = q.ready.iter().any(|e| e.is(pid, id) && e.asked.is_some());
+            t["queue"] = json!(Place { ready: at.is_some(), pos: at.unwrap_or(0), asked, reason: q.reason(pid, id).into(), duty: t["duty"] == true });
         }
     }
     let mut projects = serde_json::Map::new();
@@ -385,18 +421,10 @@ pub fn running(workers: &HashMap<(String, String), String>, project: &str) -> us
     workers.keys().filter(|(p, t)| p == project && t.starts_with('@')).count()
 }
 
-/// The waiting tasks of `tasks` in the order they start: asked for, Ready in order, then On hold.
+/// The waiting tasks of `tasks` in the order they start: Ready in order, then On hold.
 pub fn in_order<'a>(tasks: impl IntoIterator<Item = &'a MuTask>) -> Vec<(&'a MuTask, Place)> {
     let mut v: Vec<_> = tasks.into_iter().filter_map(|t| Some((t, t.place()?))).collect();
-    v.sort_by_key(|(_, q)| {
-        if q.asked {
-            (0, 0)
-        } else if q.ready {
-            (1, q.pos)
-        } else {
-            (2, 0)
-        }
-    });
+    v.sort_by_key(|(_, q)| if q.ready { (0, q.pos) } else { (1, 0) });
     v
 }
 
@@ -464,6 +492,25 @@ mod tests {
     }
 
     #[test]
+    fn a_start_that_was_asked_for_goes_before_what_is_only_ready() {
+        let how = |note: &str| Asked { note: Some(note.into()), model: Some("small".into()), ..Default::default() };
+        let mut q = Queue::default();
+        for (p, id) in [("other", "x"), ("p", "a"), ("p", "b"), ("p", "c")] {
+            q.add(p, id);
+        }
+        q.ask("p", "b", how("one"));
+        q.ask("p", "z", how("two"));
+        assert_eq!(order(&q), ["b", "z", "a", "c"], "in the order they were asked for");
+        q.ask("p", "b", how("three"));
+        q.add("p", "z");
+        assert_eq!((order(&q), q.ready.len()), (vec!["b", "z", "a", "c"], 5), "asked again, or made ready: it keeps its place");
+        let saved: Queue = serde_json::from_str(&serde_json::to_string(&q).unwrap()).unwrap();
+        assert_eq!(saved.ready.iter().find(|e| e.is("p", "b")).unwrap().asked, Some(how("three")));
+        let old: Entry = serde_json::from_value(json!({"project": "p", "id": "a", "tries": 1})).unwrap();
+        assert!(old.asked.is_none(), "a queue saved before this is read as it was");
+    }
+
+    #[test]
     fn a_claim_leaves_ready_at_once_and_respects_hold_and_pause() {
         let h = std::env::temp_dir().join(format!("mu-queue-{}", std::process::id()));
         std::fs::remove_dir_all(&h).ok();
@@ -513,13 +560,13 @@ mod tests {
     fn places_come_from_the_list_and_everything_else_is_on_hold() {
         let task = |id: &str, more: Value| json!({"id": id, "title": id, "state": "open", "waits": more["waits"], "worker": more["worker"]});
         let mut d = json!({"projects": {"p": {"mu_tasks": [task("a", json!({})), task("b", json!({})), task("c", json!({})), task("d", json!({"waits": {"on": "question"}})), task("e", json!({})), task("f", json!({"worker": "busy"}))]}}});
-        d["projects"]["p"]["mu_tasks"][4]["waits"] = json!({"on": "slot"});
         d["projects"]["p"]["mu_tasks"][0]["waits"] = json!({"on": "tasks", "ids": ["c"]});
         let h = std::env::temp_dir().join(format!("mu-queue-places-{}", std::process::id()));
         std::fs::remove_dir_all(&h).ok();
         for id in ["b", "d", "a"] {
             append(&h, "p", id).unwrap();
         }
+        ask(&h, "p", "e", Asked::default()).unwrap();
         let workers = HashMap::from([(("p".to_string(), "f".to_string()), "busy".to_string()), (("p".to_string(), "@f".to_string()), "u".to_string())]);
         overlay(&mut d, &h, &json!({"projects": [{"id": "p", "max_parallel": 3}]}), &workers);
         let l = listing(&d);
