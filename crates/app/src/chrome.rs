@@ -282,6 +282,8 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         ui.add_space(crate::columns::EDGE);
+        logo(ui);
+        ui.add_space(10.0);
         let y = rect.center().y;
         let dot = match bar.tone {
             Tone::Ok => p.ok,
@@ -345,8 +347,6 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
                 ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
             ui.add_space(if narrow { 12.0 } else { 18.0 });
-            logo(ui);
-            ui.add_space(10.0);
             for (i, m) in bar.meters.iter().rev().enumerate() {
                 if i > 0 {
                     ui.add_space(if narrow { 14.0 } else { 22.0 });
