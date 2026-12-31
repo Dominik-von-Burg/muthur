@@ -443,7 +443,7 @@ mod tests {
         };
         assert!(run(&|| WOKEN.store(true, std::sync::atomic::Ordering::SeqCst)).is_empty() && !asked(), "a message began a turn");
         WOKEN.store(false, std::sync::atomic::Ordering::SeqCst);
-        assert!(run(&|| sessions::upsert(&home, Session { background: true, ..worker.clone() }).unwrap()).is_empty() && !asked(), "something of it runs");
+        assert!(run(&|| sessions::upsert(&home, Session { background: Some(true), ..worker.clone() }).unwrap()).is_empty() && !asked(), "something of it runs");
         sessions::upsert(&home, worker.clone()).unwrap();
         assert!(run(&|| ()).is_empty() && asked(), "still at rest: it is asked");
         std::fs::remove_dir_all(&home).ok();

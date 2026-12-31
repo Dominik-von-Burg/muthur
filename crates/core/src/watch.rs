@@ -8,6 +8,7 @@ use crate::{agents, hook, sessions, status};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -19,6 +20,14 @@ const NOTHING_NEW: &str = "Notice from MUTHUR's hook: nothing new. Nothing to do
 /// A waiting time that the tests shorten.
 pub(crate) fn env(var: &str, default: u64) -> u64 {
     std::env::var(var).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
+}
+
+/// How often a worker stopped with nothing left that wakes it: a watch looks at once when this grew.
+static STOPS: AtomicU64 = AtomicU64::new(0);
+
+/// A worker really stopped.
+pub(crate) fn look_soon() {
+    STOPS.fetch_add(1, Relaxed);
 }
 
 /// The latest watch of each workspace.
@@ -48,7 +57,8 @@ pub fn wait(home: &Path, session: &str, caller: &Caller) -> Option<String> {
     let until = Instant::now() + Duration::from_secs(env("MU_WATCH_SECS", WATCH_SECS));
     let (poll, stall_every) = (Duration::from_millis(env("MU_WATCH_POLL_MS", 2000)), Duration::from_millis(env("MU_STALL_POLL_MS", 300_000)));
     let mut next_stall = Instant::now();
-    let mut looking = None::<Receiver<Result<Vec<Value>, String>>>;
+    let mut stops = STOPS.load(Relaxed);
+    let mut looking = None::<Receiver<Result<agents::Stalled, String>>>;
     loop {
         if caller.presence() != Presence::There || latest(home, false) != mine || replaced() {
             return None;
@@ -62,7 +72,8 @@ pub fn wait(home: &Path, session: &str, caller: &Caller) -> Option<String> {
             }
         }
         // on its own thread: reading every project's tasks takes seconds, and the user's answers must not wait for it
-        if looking.is_none() && Instant::now() >= next_stall && mu_state(home)["shutdown"].as_str().unwrap_or("").is_empty() {
+        if looking.is_none() && (Instant::now() >= next_stall || STOPS.load(Relaxed) != stops) && mu_state(home)["shutdown"].as_str().unwrap_or("").is_empty() {
+            stops = STOPS.load(Relaxed);
             let (tx, rx) = std::sync::mpsc::channel();
             // projects.yaml is read again each time: a watch runs for hours
             std::thread::spawn(move || tx.send(status::load().and_then(|c| agents::stalled(&c))));
@@ -71,10 +82,13 @@ pub fn wait(home: &Path, session: &str, caller: &Caller) -> Option<String> {
         match looking.as_ref().map(Receiver::try_recv) {
             Some(Ok(found)) => {
                 looking = None;
-                let rows = found.unwrap_or_else(|e| {
+                let agents::Stalled { rows, again } = found.unwrap_or_else(|e| {
                     hook::log(home, &format!("watch: stalled tasks not checked: {e}"));
-                    vec![]
+                    Default::default()
                 });
+                if let Some(secs) = again {
+                    next_stall = next_stall.min(Instant::now() + Duration::from_secs(secs));
+                }
                 // told only when it is recorded as told, else it would be told again and again
                 if !rows.is_empty() && agents::reported(home, &rows).is_ok() {
                     return Some(stalled_text(&rows));
@@ -131,7 +145,7 @@ fn send_until(home: &Path, session: &str, text: &str, send: &impl Fn(&str) -> Re
 }
 
 fn stalled_text(rows: &[Value]) -> String {
-    let mut out = String::from("Notice from MUTHUR's hook: started tasks that nobody works on, with no question for the user open (what a task can wait for: mu help workers).\n");
+    let mut out = String::from("Notice from MUTHUR's hook: started tasks that nobody works on, or whose worker has waited long for something it started (worker waiting: it may still run, or hang), with no question for the user open (what a task can wait for: mu help workers).\n");
     for r in rows {
         let t = |k: &str| crate::text(&r[k]).split_whitespace().collect::<Vec<_>>().join(" ").chars().take(100).collect::<String>();
         out += &format!("stalled {} ({}): for {} min (worker {}, task {}): {}\n", t("task"), t("project"), r["minutes"], t("worker"), t("task_status"), t("title"));

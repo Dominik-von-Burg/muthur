@@ -283,11 +283,15 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
     }
     match &input.event {
         Event::SessionStarted => {
-            set_state(home, &id, "idle", |_| {})?;
+            // what an earlier process of it started is gone
+            set_state(home, &id, "idle", |s| s.background = None)?;
             watch_for(cli, home, &s);
         }
         Event::TurnStarted => {
-            set_state(home, &id, "busy", |s| s.turn_at = now())?;
+            set_state(home, &id, "busy", |s| {
+                s.turn_at = now();
+                s.background = None;
+            })?;
             check_context(cli, home, &s, input, cfg)?;
         }
         Event::Tool(call) => return on_pretool(cli, home, &s, input, call, cfg, caller),
@@ -320,13 +324,13 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
                 check_context(cli, home, &s, input, cfg)?;
             }
             if s.role == "worker" {
-                permit::turn_ended(home, &id, *background);
+                permit::turn_ended(home, &id, *background == Some(true));
             }
             let out = if s.role == sessions::COORDINATOR { on_stop(home)? } else { None };
             let s = match out {
                 None => set_state(home, &id, "idle", |s| {
                     s.background = *background;
-                    if !background {
+                    if *background != Some(true) {
                         s.acting.clear();
                     }
                 })?,
@@ -335,6 +339,9 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
             // Both observers can read the session as soon as they wake.
             if s.role == "worker" {
                 crate::observe::look_at(&s.project);
+                if *background == Some(false) {
+                    crate::watch::look_soon();
+                }
                 crate::watch::worker_stopped(home, &s);
             } else if out.is_none() {
                 watch_for(cli, home, &s);
@@ -367,6 +374,10 @@ fn handle_as(cli: &dyn AgentCli, home: &Path, input: &HookInput, cfg: &Value, mu
                 }
             })?;
             permit::session_ended(home, &id);
+            if ended.role == "worker" {
+                crate::observe::look_at(&ended.project);
+                crate::watch::look_soon();
+            }
             if let Err(e) = crate::usage::snapshot_session(home, &ended) {
                 log(home, &format!("usage snapshot for {id} failed: {e}"));
             }
@@ -518,11 +529,12 @@ mod tests {
         assert_eq!(sessions::find(&h, full).unwrap().unwrap().state, "busy");
         assert_eq!(ev("stop", json!({"background_tasks": [{"id": "build"}]})), "");
         let worker = sessions::find(&h, full).unwrap().unwrap();
-        assert!(worker.state == "idle" && worker.background);
+        assert!(worker.state == "idle" && worker.background == Some(true));
         ev("prompt", json!({}));
-        assert_eq!(ev("stop", json!({})), "", "nothing is known about its project, so it is let go");
+        assert_eq!(sessions::find(&h, full).unwrap().unwrap().background, None, "a new turn");
+        assert_eq!(ev("stop", json!({"background_tasks": [], "session_crons": []})), "", "nothing is known about its project, so it is let go");
         let worker = sessions::find(&h, full).unwrap().unwrap();
-        assert!(worker.state == "idle" && !worker.background);
+        assert!(worker.state == "idle" && worker.background == Some(false));
         ev("notification", json!({"notification_type": "permission_prompt", "message": "Allow Bash?"}));
         let s = sessions::find(&h, full).unwrap().unwrap();
         assert_eq!((s.state.as_str(), s.waiting_for.as_str()), ("waiting", "Allow Bash?"));

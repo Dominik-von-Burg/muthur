@@ -222,7 +222,7 @@ impl AgentCli for MockAgent {
         let event = match name {
             "session-start" => Event::SessionStarted,
             "prompt" => Event::TurnStarted,
-            "stop" => Event::TurnEnded { background: false },
+            "stop" => Event::TurnEnded { background: None },
             "notification" => Event::NeedsPermission(text()),
             "session-end" => Event::SessionEnded,
             "pretool" => Event::Tool(tool_call(input)),

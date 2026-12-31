@@ -119,7 +119,7 @@ pub(super) fn live_of<'a>(live: &'a HashMap<String, Live>, s: &Session) -> Optio
 
 /// The session `s` runs and is at rest: its turn is over, and nothing it started and no permission prompt is left.
 pub(super) fn at_rest(live: &HashMap<String, Live>, s: &Session) -> bool {
-    live_of(live, s).is_some_and(|l| l.alive && ["idle", "waiting"].contains(&l.state.as_str()) && !l.waiting_for.contains("permission")) && !s.background
+    live_of(live, s).is_some_and(|l| l.alive && ["idle", "waiting"].contains(&l.state.as_str()) && !l.waiting_for.contains("permission")) && s.background != Some(true)
 }
 
 /// Live observations are authoritative for activity. Registry data only
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!((get("t1"), get("t2"), get("t3"), get("t4"), get("t5")), (Some("busy"), Some("waiting"), None, Some("starting"), Some("waiting")));
         assert_eq!((get("t6"), get("t7"), get("t8"), get("t9")), (None, None, None, Some("parked")));
         assert_eq!(reg.iter().filter(|s| at_rest(&live, s)).map(|s| s.task.as_str()).collect::<Vec<_>>(), ["t2"], "not in a turn, at a permission prompt or without a process");
-        assert!(!at_rest(&live, &Session { background: true, ..w("u2", "t2", "idle", old) }), "something it started still runs");
+        assert!(!at_rest(&live, &Session { background: Some(true), ..w("u2", "t2", "idle", old) }), "something it started still runs");
         let m = worker_states(&reg, None);
         assert_eq!(m.get(&("p".to_string(), "t3".to_string())).map(String::as_str), Some("unknown"));
         let reg = vec![w("u1", "t", "idle", old), w("u2", "t", "busy", old)];
