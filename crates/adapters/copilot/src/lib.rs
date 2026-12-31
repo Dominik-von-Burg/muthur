@@ -427,8 +427,8 @@ impl AgentCli for Copilot {
     fn prompt_in_log(&self, log: &Path) -> bool {
         std::fs::read_to_string(log).is_ok_and(|t| t.contains("\"user.message\""))
     }
-    fn context_in_log(&self, log: &Path) -> Option<Context> {
-        usage::context(log).map(|(tokens, window)| Context { tokens, window })
+    fn status_in_log(&self, log: &Path) -> StatusLine {
+        usage::context(log).map_or_else(StatusLine::default, |(tokens, window)| StatusLine { tokens: Some(tokens), window, plan: None })
     }
     fn session_var(&self) -> Option<&'static str> {
         Some("COPILOT_AGENT_SESSION_ID")

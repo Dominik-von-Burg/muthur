@@ -147,8 +147,8 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
         std::fs::read_to_string(log).is_ok_and(|t| t.contains("\"type\":\"user\""))
     }
     /// The window is in the status line only.
-    fn context_in_log(&self, log: &Path) -> Option<Context> {
-        hooks::transcript_context(log).map(|tokens| Context { tokens, window: None })
+    fn status_in_log(&self, log: &Path) -> StatusLine {
+        StatusLine { tokens: hooks::transcript_context(log), ..Default::default() }
     }
     fn is_command_output(&self, path: &Path) -> bool {
         hooks::is_task_output(path, &std::env::temp_dir())

@@ -152,7 +152,7 @@ pub fn read_status(v: &Value) -> StatusLine {
     let u = &c["current_usage"];
     let tokens = u.is_object().then(|| ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().map(|k| u[*k].as_u64().unwrap_or(0)).sum());
     let limits = &v["rate_limits"];
-    let used = |k: &str| Some(Used { percent: limits[k]["used_percentage"].as_f64()?, resets_at: limits[k]["resets_at"].as_i64()? });
+    let used = |k: &str| Some(Used { percent: limits[k]["used_percentage"].as_f64()?, resets_at: Some(limits[k]["resets_at"].as_i64()?) });
     let plan = limits.is_object().then(|| Plan { session: used("five_hour"), week: used("seven_day") });
     StatusLine { tokens, window: c["context_window_size"].as_u64().filter(|w| *w > 0), plan }
 }
@@ -404,7 +404,7 @@ mod tests {
         let s = read_status(&v);
         assert_eq!((s.tokens, s.window), (Some(45100), Some(200_000)));
         let plan = s.plan.unwrap();
-        assert_eq!((plan.session.map(|u| (u.percent, u.resets_at)), plan.week), (Some((21.0, 12)), None));
+        assert_eq!((plan.session.map(|u| (u.percent, u.resets_at)), plan.week), (Some((21.0, Some(12))), None));
         assert_eq!(read_status(&json!({"context_window": {"current_usage": null, "context_window_size": 0}})), StatusLine::default());
     }
 

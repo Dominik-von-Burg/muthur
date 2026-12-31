@@ -624,8 +624,8 @@ impl AgentCli for Codex {
     fn prompt_in_log(&self, log: &Path) -> bool {
         std::fs::read_to_string(log).is_ok_and(|t| t.contains("\"task_started\""))
     }
-    fn context_in_log(&self, log: &Path) -> Option<Context> {
-        usage::context(log).map(|(tokens, window)| Context { tokens, window })
+    fn status_in_log(&self, log: &Path) -> StatusLine {
+        usage::status(log)
     }
     fn usage_in_line(&self, line: &str) -> Option<UsageLine> {
         usage::line(line)

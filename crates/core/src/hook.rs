@@ -163,9 +163,11 @@ fn load_cfg(home: &Path) -> Value {
 fn mu_context(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput) -> u64 {
     let tp = if input.log.is_empty() { &s.transcript } else { &input.log };
     let log = if tp.is_empty() { cli.log_path(&s.cwd, &s.session_id) } else { Some(PathBuf::from(tp)) };
-    let fresh = log.as_deref().and_then(|l| cli.context_in_log(l));
-    let window = fresh.and_then(|c| c.window);
-    let tokens = fresh.map(|c| c.tokens).unwrap_or_else(|| mu_state(home)["context_tokens"].as_u64().unwrap_or(0));
+    let StatusLine { tokens: fresh, window, plan } = log.as_deref().map(|l| cli.status_in_log(l)).unwrap_or_default();
+    if let Some(plan) = plan {
+        crate::limits::store(home, &plan, jiff::Timestamp::now().as_second());
+    }
+    let tokens = fresh.unwrap_or_else(|| mu_state(home)["context_tokens"].as_u64().unwrap_or(0));
     if fresh.is_some() {
         set_mu_state(home, |m| {
             m.insert("context_tokens".into(), json!(tokens));
