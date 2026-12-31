@@ -47,8 +47,6 @@ use theme::{muted, Pal};
 
 /// The two side columns.
 const SIDE_W: f32 = 290.0;
-/// Answered, pinned to the bottom of the left column, takes at most this share of it.
-const ANSWERED_MAX: f32 = 0.55;
 
 /// What an item shows locally after the user acted on it.
 #[derive(Clone, PartialEq, Debug)]
@@ -162,7 +160,6 @@ struct App {
     motion: motion::Motion,
     shots: snap::Shots,
     /// Height of Answered's rows last frame: its panel is as tall as them.
-    answered_h: f32,
     /// MU_APP_SELECT (screenshots): open this row's preview once the data is there.
     demo_select: Option<(Group, usize)>,
 }
@@ -244,7 +241,6 @@ impl App {
             live: live::start(cc.egui_ctx.clone()),
             motion: motion::Motion::default(),
             shots: snap::Shots::from_env(),
-            answered_h: 0.0,
             demo_select: std::env::var("MU_APP_SELECT").ok().and_then(|v| demo_select(&v)),
         }
     }
@@ -332,55 +328,6 @@ impl App {
         }
     }
 
-    /// One column section: the header, then (when open) its rows.
-    fn section(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, g: Group, count: String, flash: f32, reduced: bool) {
-        let open = self.open[&g];
-        // the header lights up only while the section is closed; open, its new row does
-        if columns::section_head(ui, p, Id::unique(("section", g as u8)), g.title(), &count, open, if open { 0.0 } else { flash }) {
-            self.open.insert(g, !open);
-        }
-        if !open {
-            return;
-        }
-        let list = b.list(g);
-        if list.is_empty() && g != Group::Answered {
-            // never "You're caught up." while that is not known
-            match &b.unknown {
-                Some(u) => columns::unknown(ui, p, u),
-                None => columns::empty(ui, p, g),
-            }
-            ui.add_space(6.0);
-            return;
-        }
-        if g == Group::Answered {
-            // pinned to the bottom with its header fixed: the rows scroll
-            let out = egui::ScrollArea::vertical().id_salt("answered-rows").auto_shrink([false, true]).show(ui, |ui| {
-                if let Err(e) = &self.retained_answers {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
-                        ui.label(RichText::new(format!("Could not read completed answers: {}", sync::clean(e))).size(theme::SMALL).color(p.danger));
-                    });
-                }
-                if !list.is_empty() {
-                    self.rows(ui, p, list, g, flash, reduced);
-                }
-                // what is over is still being read, or could not be: the list ends there
-                match &self.history {
-                    None => answered_line(ui, "Reading\u{2026}", p.weak),
-                    Some(Err(e)) => answered_line(ui, e, p.danger),
-                    Some(Ok(_)) if list.is_empty() && self.retained_answers.is_ok() => columns::empty(ui, p, g),
-                    Some(Ok(_)) => {}
-                }
-            });
-            let h = out.content_size.y;
-            if (h - self.answered_h).abs() > 0.5 {
-                self.answered_h = h;
-                ui.ctx().request_repaint();
-            }
-        } else {
-            self.rows(ui, p, list, g, flash, reduced);
-        }
-    }
-
     fn rows(&mut self, ui: &mut egui::Ui, p: &Pal, list: &[board::Entry], g: Group, flash: f32, reduced: bool) {
         let now = ui.input(|i| i.time) as f32;
         egui::Frame::new().inner_margin(egui::Margin { left: columns::LIST_PAD as i8, right: columns::LIST_PAD as i8, top: 0, bottom: 8 }).show(ui, |ui| {
@@ -429,59 +376,104 @@ impl App {
         });
     }
 
-    /// The left column: Needs you on top (scrolls), Answered pinned to the bottom (at most 55 %).
-    fn left(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, reduced: bool) {
-        let flash = self.flash_answered.map_or(0.0, |t| motion::flash_alpha(t.elapsed(), reduced));
-        if flash > 0.0 {
-            ui.ctx().request_repaint();
+    /// A side column: two sections, each list scrolling below its own header. Closed, the lower header sits at the
+    /// bottom. Open, it follows the upper list, which keeps up to half the room however long the lower one is.
+    fn column(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, upper: Group, lower: Group, reduced: bool) {
+        // what the two lists share
+        let room = (ui.available_height() - 2.0 * columns::SECTION_H).max(0.0);
+        let cap = |lower_h: f32| (room - lower_h).max(room / 2.0);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        // how long the lower list was when last laid out
+        let memory = Id::unique(("list-height", lower as u8));
+        let lower_h = if self.open[&lower] { ui.data(|d| d.get_temp::<f32>(memory)).unwrap_or(0.0) } else { 0.0 };
+
+        self.head(ui, p, b, upper, reduced);
+        egui::ScrollArea::vertical().id_salt(("list", upper as u8)).max_height(cap(lower_h)).min_scrolled_height(0.0).auto_shrink([false, true]).show(ui, |ui| self.list(ui, p, b, upper, reduced));
+        if !self.open[&lower] {
+            ui.add_space((ui.available_height() - columns::SECTION_H).max(0.0));
         }
-        let h = ui.available_height();
-        let line = egui::Stroke::new(1.0, p.stroke);
-        // as tall as its rows (measured last frame), at most 55 % of the column
-        let rows = if self.open[&Group::Answered] { self.answered_h.max(40.0) } else { 0.0 };
-        egui::Panel::bottom("answered").resizable(false).show_separator_line(false).exact_size((columns::SECTION_H + rows).min(h * ANSWERED_MAX)).frame(egui::Frame::new().fill(p.side)).show(
-            ui,
-            |ui| {
-                let r = ui.max_rect();
-                ui.painter().hline(r.x_range(), r.top(), line);
-                let n = b.answered.len();
-                self.section(ui, p, b, Group::Answered, if n == 0 { String::new() } else { n.to_string() }, flash, reduced);
-            },
-        );
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.side)).show(ui, |ui| {
-            egui::ScrollArea::vertical().id_salt("need").auto_shrink([false; 2]).show(ui, |ui| {
-                let n = b.need.len();
-                self.section(ui, p, b, Group::Need, if n == 0 { String::new() } else { n.to_string() }, 0.0, reduced);
-                let dismiss = self.dismiss_error.as_deref().map(|e| (dismiss_line(e), true));
-                for (text, failed) in refresh_line(self.error.as_deref(), self.snap.is_none()).into_iter().chain(dismiss) {
-                    egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
-                        ui.label(RichText::new(text).size(theme::SMALL).color(if failed { p.danger } else { p.weak }));
-                    });
-                }
-            });
-        });
+        let r = ui.available_rect_before_wrap();
+        ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(1.0, p.stroke));
+        self.head(ui, p, b, lower, reduced);
+        if self.open[&lower] {
+            let out = egui::ScrollArea::vertical().id_salt(("list", lower as u8)).auto_shrink([false; 2]).show(ui, |ui| self.list(ui, p, b, lower, reduced));
+            let h = out.content_size.y;
+            ui.data_mut(|d| d.insert_temp(memory, h));
+            // the upper list was given the wrong height: lay the frame out again before it shows
+            if (cap(h) - cap(lower_h)).abs() > 0.5 {
+                ui.ctx().request_discard("side column");
+            }
+        }
     }
 
-    /// The right column: Running and To verify.
-    fn right(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, reduced: bool) {
-        egui::ScrollArea::vertical().id_salt("right").auto_shrink([false; 2]).show(ui, |ui| {
-            let rates: Vec<f64> = {
+    /// How brightly Answered lights up right after a decision (0..1).
+    fn flash(&self, ctx: &egui::Context, g: Group, reduced: bool) -> f32 {
+        let flash = self.flash_answered.filter(|_| g == Group::Answered).map_or(0.0, |t| motion::flash_alpha(t.elapsed(), reduced));
+        if flash > 0.0 {
+            ctx.request_repaint();
+        }
+        flash
+    }
+
+    /// A section's header, which opens and closes it.
+    fn head(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, g: Group, reduced: bool) {
+        let count = match g {
+            Group::Running if !b.running.is_empty() => {
                 let l = self.live.lock().unwrap_or_else(|e| e.into_inner());
-                b.running
-                    .iter()
-                    .filter_map(|e| match &e.what {
-                        What::Task(t) => l.get(&(t.project.clone(), t.id.clone())).map(live::TaskLive::rate),
-                        _ => None,
-                    })
-                    .collect()
-            };
-            let rate = if b.running.is_empty() { String::new() } else { columns::running_count(rates.into_iter()) };
-            self.section(ui, p, b, Group::Running, rate, 0.0, reduced);
-            let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(1.0, p.stroke));
-            let n = b.verify.len();
-            self.section(ui, p, b, Group::Verify, if n == 0 { String::new() } else { n.to_string() }, 0.0, reduced);
-        });
+                columns::running_count(b.running.iter().filter_map(|e| match &e.what {
+                    What::Task(t) => l.get(&(t.project.clone(), t.id.clone())).map(live::TaskLive::rate),
+                    _ => None,
+                }))
+            }
+            _ => Some(b.list(g).len()).filter(|n| *n > 0).map_or_else(String::new, |n| n.to_string()),
+        };
+        let open = self.open[&g];
+        // the header lights up only while the section is closed; open, its new row does
+        let flash = if open { 0.0 } else { self.flash(ui.ctx(), g, reduced) };
+        if columns::section_head(ui, p, Id::unique(("section", g as u8)), g.title(), &count, open, flash) {
+            self.open.insert(g, !open);
+        }
+    }
+
+    /// What scrolls below a section's header: its rows when open. Needs you ends with what failed, open or not.
+    fn list(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, g: Group, reduced: bool) {
+        let list = b.list(g);
+        if !self.open[&g] {
+        } else if g == Group::Answered {
+            if let Err(e) = &self.retained_answers {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
+                    ui.label(RichText::new(format!("Could not read completed answers: {}", sync::clean(e))).size(theme::SMALL).color(p.danger));
+                });
+            }
+            if !list.is_empty() {
+                let flash = self.flash(ui.ctx(), g, reduced);
+                self.rows(ui, p, list, g, flash, reduced);
+            }
+            // what is over is still being read, or could not be: the list ends there
+            match &self.history {
+                None => answered_line(ui, "Reading\u{2026}", p.weak),
+                Some(Err(e)) => answered_line(ui, e, p.danger),
+                Some(Ok(_)) if list.is_empty() && self.retained_answers.is_ok() => columns::empty(ui, p, g),
+                Some(Ok(_)) => {}
+            }
+        } else if list.is_empty() {
+            // never "You're caught up." while that is not known
+            match &b.unknown {
+                Some(u) => columns::unknown(ui, p, u),
+                None => columns::empty(ui, p, g),
+            }
+            ui.add_space(6.0);
+        } else {
+            self.rows(ui, p, list, g, 0.0, reduced);
+        }
+        if g == Group::Need {
+            let dismiss = self.dismiss_error.as_deref().map(|e| (dismiss_line(e), true));
+            for (text, failed) in refresh_line(self.error.as_deref(), self.snap.is_none()).into_iter().chain(dismiss) {
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(columns::EDGE as i8, 6)).show(ui, |ui| {
+                    ui.label(RichText::new(text).size(theme::SMALL).color(if failed { p.danger } else { p.weak }));
+                });
+            }
+        }
     }
 
     /// The open titlebar popup, under its button. A click outside closes it, as does Escape.
@@ -715,7 +707,7 @@ impl eframe::App for App {
                 if self.read_only() && snap.is_some() {
                     ui.disable();
                 }
-                self.left(ui, &p, &board, reduced);
+                self.column(ui, &p, &board, Group::Need, Group::Answered, reduced);
             }
             ui.painter().vline(r.right() - 0.5, r.y_range(), line);
         });
@@ -724,7 +716,7 @@ impl eframe::App for App {
             if self.read_only() && snap.is_some() {
                 ui.disable();
             }
-            self.right(ui, &p, &board, reduced);
+            self.column(ui, &p, &board, Group::Running, Group::Verify, reduced);
             ui.painter().vline(r.left() + 0.5, r.y_range(), line);
         });
         let (bg, _) = term::term_colors(ui.visuals().dark_mode);
