@@ -1,5 +1,5 @@
 //! Slack as a request channel: one message per request in one channel, with buttons and a form for words. The connection is Socket
-//! Mode: MUTHUR opens it, so nothing on this computer can be reached from outside. The setup is in scripts/INSTALL.md, "Answer MUTHUR's requests in Slack" (the notes of every release).
+//! Mode: MUTHUR opens it, so nothing on this computer can be reached from outside. The setup is in scripts/INSTALL.md, "Slack requests (optional)".
 //!
 //! - `web`: the calls to Slack and the open connection.
 //! - `blocks`: a request as a Slack message, and what a click or a form in it says.
