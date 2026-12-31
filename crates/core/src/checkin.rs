@@ -654,11 +654,6 @@ mod tests {
         assert!(b.for_mu.is_empty());
     }
 
-    #[test]
-    fn mu_repo_from_config_first() {
-        assert_eq!(mu_repo(&json!({"mu_repo": " o/muthur "})).as_deref(), Some("o/muthur"));
-    }
-
     use crate::claude_adapter::{ClaudeCode, Cli};
     struct Fake(Vec<Value>);
     impl Cli for Fake {

@@ -95,9 +95,7 @@ impl App {
         self.permit_sent.retain(|_, sent| *sent > v.at);
         (self.snap, self.extras) = (Some(v.snapshot.clone()), v.activity.clone());
         self.retained_answers = v.retained_answers.clone();
-        if self.history.is_some() {
-            self.load_history();
-        }
+        self.load_history();
     }
 
     pub(crate) fn drain(&mut self) {
@@ -128,10 +126,7 @@ impl App {
                     }
                 }
                 Msg::History(result) => {
-                    // hidden again meanwhile: the late answer does not bring it back
-                    if self.history.is_some() {
-                        self.history = Some(Some(result.map_err(|e| clean(&e))));
-                    }
+                    self.history = Some(result.map(|l| l.into_iter().map(std::sync::Arc::new).collect()).map_err(|e| clean(&e)));
                 }
                 Msg::Triaged { key, result } => match result {
                     Ok(()) => {

@@ -1,5 +1,5 @@
-//! Reads the one form of a PowerShell command line that MUTHUR's session may use: one command of plain words. It is a list of
-//! what is understood, not of what is dangerous: anything else is not read, and the guard refuses it.
+//! Reads the one form of a PowerShell command line that MUTHUR's guard says yes to: one command of plain words. It is a list of
+//! what is understood, not of what is dangerous: anything else is not read, and gets no yes.
 //!
 //! What it returns is what the program gets, in Windows PowerShell 5.1 and in PowerShell 7. So there is no line break, `;`, `&`,
 //! `|`, `$`, `(`, `{`, `,`, `@`, `#`, `%`, `` ` ``, redirection or typographic quote outside a text, and in a text no quote and

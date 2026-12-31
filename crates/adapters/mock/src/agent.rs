@@ -185,9 +185,6 @@ impl AgentCli for MockAgent {
     fn confirmed(&self) -> Result<bool, String> {
         Ok(load(FILE).unwrap_or_default()["confirm"].is_null())
     }
-    fn is_command_output(&self, path: &std::path::Path) -> bool {
-        path.extension().is_some_and(|x| x == "mock-output")
-    }
     /// `answers: "nothing"` in the file: it takes the message and the connection breaks before it says so.
     fn send(&self, s: &SessionRef, text: &str) -> Result<(), AgentError> {
         if !self.abilities().messages {

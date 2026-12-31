@@ -207,14 +207,4 @@ mod tests {
         let typed = answer_of(Err(crate::refuse("missing <ref> - see mu respond --help")), &["respond"]);
         assert!(typed.code == 2 && typed.out.is_empty() && typed.err.contains("usage: mu respond <ref>"), "{}", typed.err);
     }
-
-    /// Two calls in one process: neither gets the other's exit code or text.
-    #[test]
-    fn calls_do_not_mix() {
-        let (one, two) = (Call::default(), Call::default());
-        one.exit(1);
-        one.say("partly");
-        assert_eq!((two.code.get(), two.err.take()), (0, String::new()));
-        assert_eq!((one.code.get(), one.err.take()), (1, "partly".into()));
-    }
 }

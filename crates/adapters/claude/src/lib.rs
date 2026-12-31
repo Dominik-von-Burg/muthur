@@ -37,10 +37,10 @@ const SETTINGS: &[Field] = &[
     Field::new(
         PERMISSION_MODE,
         "Worker permissions",
-        "What a new worker may do without asking (Claude Code's --permission-mode).",
+        "What a new worker may do without asking (Claude Code's --permission-mode). Where auto mode is not available, Claude Code starts the worker in default, which asks.",
         Kind::Choice { options: &["default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"], other: false },
     )
-    .default("default")
+    .default("auto")
     .per_project(),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, from its next start on. Not set: Claude Code's own default.", Kind::Choice { options: MODELS, other: true })
         .check(known_model),
@@ -150,9 +150,6 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
     /// The window is in the status line only.
     fn context_in_log(&self, log: &Path) -> Option<Context> {
         hooks::transcript_context(log).map(|tokens| Context { tokens, window: None })
-    }
-    fn is_command_output(&self, path: &Path) -> bool {
-        hooks::is_task_output(path, &std::env::temp_dir())
     }
     fn read_status(&self, input: &Value) -> StatusLine {
         hooks::read_status(input)

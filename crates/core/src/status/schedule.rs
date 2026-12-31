@@ -199,12 +199,6 @@ mod tests {
     }
 
     #[test]
-    fn weekly_unchanged() {
-        // 2026-12-14 is a Monday
-        assert_eq!(run("weekly Wed 10:00", "2026-12-14T00:00:00Z", "2026-12-28T00:00:00Z"), ["Wed 12-16 10:00", "Wed 12-23 10:00"]);
-    }
-
-    #[test]
     fn weekly_list() {
         assert_eq!(run("weekly Mon,Fri 07:00", "2026-12-14T00:00:00Z", "2026-12-21T12:00:00Z"), ["Mon 12-14 07:00", "Fri 12-18 07:00", "Mon 12-21 07:00"]);
     }

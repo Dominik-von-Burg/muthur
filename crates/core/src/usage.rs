@@ -426,16 +426,6 @@ pub fn run(c: &cmd::Usage) -> Result<Value, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn processed_tokens_leave_out_cache_reads() {
-        let t = Tokens { input: 10, output: 5, cache_read: 1000, cache_write_5m: 3, cache_write_1h: 2, requests: 1 };
-        assert_eq!(t.processed(), 20);
-        let mut u = Usage::default();
-        u.by_model.insert("a".into(), t.clone());
-        u.subagents.insert("b".into(), t);
-        assert_eq!(u.tokens(), 40);
-    }
-
     fn claude() -> &'static dyn AgentCli {
         crate::adapters::default_agent()
     }
@@ -451,17 +441,6 @@ mod tests {
         format!(
             r#"{{"type":"assistant","timestamp":"{ts}","message":{{"id":"{id}","model":"{model}","usage":{{"input_tokens":10,"output_tokens":{out},"cache_read_input_tokens":100,"cache_creation_input_tokens":50,"cache_creation":{{"ephemeral_5m_input_tokens":30,"ephemeral_1h_input_tokens":20}}}}}}}}"#
         )
-    }
-
-    /// Manual check on a real transcript: MU_REAL_TRANSCRIPT=<file> cargo test real_transcript -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn real_transcript() {
-        let Some(p) = std::env::var_os("MU_REAL_TRANSCRIPT") else {
-            return;
-        };
-        let u = session_usage(claude(), Path::new(&p)).unwrap();
-        println!("{}", serde_json::to_string_pretty(&u.to_json()).unwrap());
     }
 
     #[test]

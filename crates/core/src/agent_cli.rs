@@ -96,10 +96,6 @@ pub trait AgentCli: Provider + Sync {
     fn context_in_log(&self, _log: &Path) -> Option<Context> {
         None
     }
-    /// Is `path` where this CLI keeps the output of a command that the coordinator runs in the background? It may read that.
-    fn is_command_output(&self, _path: &Path) -> bool {
-        false
-    }
 
     // ---- token usage (only with `Abilities::usage`; MUTHUR adds it up in `usage`) ----
 

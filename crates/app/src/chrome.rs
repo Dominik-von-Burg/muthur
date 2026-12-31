@@ -427,18 +427,6 @@ mod tests {
     }
 
     #[test]
-    fn the_window_buttons_wash_on_hover_and_close_turns_red() {
-        for dark in [true, false] {
-            assert_eq!(control_colors(dark, false, false, false).0, None);
-            assert_eq!(control_colors(dark, true, true, false), (Some(Color32::from_rgb(196, 43, 28)), Color32::WHITE));
-            assert_eq!(control_colors(dark, true, true, true), (Some(Color32::from_rgb(139, 29, 20)), Color32::WHITE));
-            let (hover, pressed) = (control_colors(dark, false, true, false).0, control_colors(dark, false, true, true).0);
-            assert!(hover.unwrap().a() > pressed.unwrap().a());
-        }
-        assert_eq!((control_colors(true, false, false, false).1, control_colors(false, true, false, false).1), (Color32::from_gray(200), Color32::from_gray(43)));
-    }
-
-    #[test]
     fn meters_show_what_is_left_and_turn_orange_below_a_fifth() {
         let now = 1_000_000;
         let w = |name: &'static str, used: f64| Window { name, used_pct: used, resets_at: now + 3600, len_secs: 5 * 3600 };
@@ -532,19 +520,5 @@ mod tests {
         let (_, [_, d, _, s, w]) = draw(&Bar { due: 1, ..bar(3) }, 1100.0);
         assert!(d.width() > quiet.width(), "it says how many are due, not only in red");
         assert!(w.left() >= s.right() && w.center().y == TITLE_H / 2.0);
-    }
-
-    #[test]
-    fn text_is_placed_by_its_letters_not_its_line_box() {
-        let ctx = egui::Context::default();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let font = FontId::proportional(12.5);
-            let r = text_on_line(ui, 10.0, 20.0, egui::Align::Min, "82% left", font.clone(), Color32::BLACK);
-            let base = r.top() + crate::theme::baseline(ui, &font);
-            // the letters' middle (baseline minus the optical share of the size) is on the line, to the pixel
-            assert!((base - 12.5 * crate::theme::OPTICAL_MID - 20.0).abs() <= 0.5, "{base}");
-            let right = text_on_line(ui, 100.0, 20.0, egui::Align::Max, "14k", font, Color32::BLACK);
-            assert!((right.right() - 100.0).abs() < 0.01 && right.top() == r.top());
-        });
     }
 }

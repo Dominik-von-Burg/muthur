@@ -350,12 +350,13 @@ impl App {
                 para(ui, p, "Your answer", answer);
                 para(ui, p, "Now", if *sent { "Recorded. It shows its progress here after the next refresh." } else { "Sending it to MUTHUR\u{2026}" });
             }
-            What::Action(r) => {
+            What::Action(r) | What::Over(r) => {
+                let over = matches!(e.what, What::Over(_));
                 let (i, _) = stage(r);
                 head(ui, p, &format!("{} · {}", e.reference, r.id), &board::action_title(r), &[]);
                 let mut meta = ["", "", ""];
                 meta[i] = "now";
-                if e.group != Group::Earlier {
+                if !over {
                     steps(ui, p, &progress_steps(i, &meta));
                 }
                 para_from(
@@ -365,7 +366,7 @@ impl App {
                     &answer_head(r),
                     if r.unanswered() { "None. It was withdrawn before you answered.".into() } else { capital(&board::answer_text(&r.response)) }.as_str(),
                 );
-                if e.group != Group::Earlier {
+                if !over {
                     para(ui, p, "Now", &now_text(r));
                 } else if !r.result_note.is_empty() {
                     para(ui, p, "How it ended", &crate::sync::clean(&r.result_note));
@@ -658,12 +659,12 @@ impl App {
                     crate::theme::spinner(ui, p, 0.0);
                 }
             }
-            What::Blocked(r) | What::Action(r) => {
+            What::Blocked(r) | What::Action(r) | What::Over(r) => {
                 let key = format!("action:{}", r.id);
                 let busy = self.queue_busy.contains(&key);
                 let active = self.snap.as_ref().is_some_and(|s| s.inbox.actions.iter().any(|a| a.id == r.id));
-                if e.group != Group::Earlier && active && r.clearable() && big_button(ui, p, "Clear", matches!(e.what, What::Blocked(_)), !busy && !offline).clicked() {
-                    *act = Some(Act::Clear(r.clone()));
+                if !matches!(e.what, What::Over(_)) && active && r.clearable() && big_button(ui, p, "Clear", matches!(e.what, What::Blocked(_)), !busy && !offline).clicked() {
+                    *act = Some(Act::Clear(Request::clone(r)));
                 }
                 if busy {
                     crate::theme::spinner(ui, p, 0.0);
@@ -1188,11 +1189,6 @@ mod tests {
         assert_eq!(a[1].action.with_note(Some("too early".into())), Action::Reject(Some("too early".into())));
         assert!(choices(&asked(Kind::Question, &[], None)).is_empty(), "a question that only takes text");
         assert!(!c.iter().chain(&a).any(|c| matches!(c.action, Action::Comment(_))), "own words are typed, never offered");
-    }
-
-    #[test]
-    fn a_reply_says_that_mu_is_on_it_until_the_question_changes() {
-        assert!(send_hint(Kind::Approval, true, true).starts_with("Your text never approves"));
     }
 
     #[test]

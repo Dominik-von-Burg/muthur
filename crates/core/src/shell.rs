@@ -9,6 +9,8 @@ pub struct Call {
     /// Started through `command`, `env`, `nohup` or `exec`: a shell function of that name is not used.
     pub direct: bool,
     pub args: Vec<Arg>,
+    /// The files its output is redirected into (`> file`, `2>> file`; not `2>&1`). `program` is empty when only these are written.
+    pub writes: Vec<Arg>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,6 +35,9 @@ struct Reader {
     i: usize,
     word: Option<Arg>,
     words: Vec<Arg>,
+    writes: Vec<Arg>,
+    /// The next word is where output goes.
+    redirect: bool,
     /// End words of the here-documents that start after this line; true: `<<-`, its end may be indented with tabs.
     docs: Vec<(String, bool)>,
     out: Vec<Call>,
@@ -51,10 +56,18 @@ impl Reader {
         a.line_break |= ch == '\n';
     }
     fn end_word(&mut self) {
-        self.words.extend(self.word.take());
+        let Some(word) = self.word.take() else { return };
+        if std::mem::take(&mut self.redirect) {
+            self.writes.push(word);
+        } else {
+            self.words.push(word);
+        }
     }
     fn end_call(&mut self) {
         self.end_word();
+        // `>(cmd)` writes into a command, which is read by itself
+        self.redirect = false;
+        let writes = std::mem::take(&mut self.writes);
         let mut words = std::mem::take(&mut self.words).into_iter().peekable();
         let mut direct = false;
         while let Some(w) = words.peek() {
@@ -66,8 +79,9 @@ impl Reader {
             direct |= wrapper;
             words.next();
         }
-        if let Some(program) = words.next() {
-            self.out.push(Call { program: program.text, direct, args: words.collect() });
+        let program = words.next().map(|w| w.text);
+        if program.is_some() || !writes.is_empty() {
+            self.out.push(Call { program: program.unwrap_or_default(), direct, args: words.collect(), writes });
         }
     }
 
@@ -97,11 +111,18 @@ impl Reader {
                     }
                 }
                 // `<<<` gives a text, not a document
-                '<' if self.at(0) == Some('<') && self.at(1) == Some('<') => self.i += 2,
+                '<' if self.at(0) == Some('<') && self.at(1) == Some('<') => {
+                    self.end_word();
+                    self.i += 2;
+                }
                 '<' if self.at(0) == Some('<') => {
+                    self.end_word();
                     self.i += 1;
                     self.here_doc();
                 }
+                // input: the file is a word of the command
+                '<' => self.end_word(),
+                '>' => self.output(),
                 '\n' => {
                     self.end_call();
                     self.skip_docs();
@@ -112,6 +133,27 @@ impl Reader {
             }
         }
         self.end_call();
+    }
+
+    /// After a `>`: the number before it is a file descriptor, and `>&2` writes to one.
+    fn output(&mut self) {
+        if self.word.as_ref().is_some_and(|w| w.text.chars().all(|c| c.is_ascii_digit())) {
+            self.word = None;
+        }
+        self.end_word();
+        while self.at(0).is_some_and(|c| c == '>' || c == '|') {
+            self.i += 1;
+        }
+        if self.at(0) == Some('&') {
+            self.i += 1;
+            if self.at(0).is_some_and(|c| c.is_ascii_digit() || c == '-') {
+                while self.at(0).is_some_and(|c| c.is_ascii_digit() || c == '-') {
+                    self.i += 1;
+                }
+                return;
+            }
+        }
+        self.redirect = true;
     }
 
     fn single(&mut self) {
@@ -283,6 +325,20 @@ mod tests {
         for line in ["x '$text'", "x \"\\$text\"", "x \"5 $\""] {
             assert!(!arg(line).computed, "{line:?}");
         }
+    }
+
+    #[test]
+    fn where_output_goes_is_no_argument() {
+        let read = |l: &str| {
+            let text = |a: &[Arg]| a.iter().map(|a| a.text.clone()).collect::<Vec<_>>().join(",");
+            calls(l).iter().map(|c| format!("{}({})>{}", c.program, text(&c.args), text(&c.writes))).collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(read("x a>f"), "x(a)>f");
+        assert_eq!(read("x 2>&1 >>'a b' <in"), "x(in)>a b");
+        assert_eq!(read("x 2>/dev/null | y >&2"), "x()>/dev/null y()>");
+        assert_eq!(read("x &>f"), "x()> ()>f");
+        assert_eq!(read("x '>' \"a>b\" \\> c"), "x(>,a>b,>,c)>");
+        assert_eq!(read("x >(y z)"), "x()> y(z)>");
     }
 
     #[test]

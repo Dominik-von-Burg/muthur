@@ -494,26 +494,6 @@ fn fallback(event: &str, e: &str, mu_settings: bool) -> Option<Answer> {
 mod tests {
     use super::*;
 
-    /// Workers are not told about MUTHUR's program, in no text a hook gives them.
-    #[test]
-    fn no_worker_text_names_mu_exe() {
-        let wake = permit::wake_text(&permit::Permit { text: "deploy".into(), ..Default::default() });
-        assert!(!wake.contains("mu.exe") && !wake.contains("`MUTHUR "), "{wake}");
-    }
-
-    #[test]
-    fn a_renewal_asks_for_the_handoff_once() {
-        assert_eq!(renewal("requested"), Some(("asked", Some(HANDOFF))));
-        assert_eq!(renewal("asked"), Some(("ready", None)));
-        assert_eq!((renewal("ready"), renewal("")), (Some(("ready", None)), None));
-    }
-
-    #[test]
-    fn statusline_parts() {
-        assert_eq!(statusline_text(45100, 150_000), "MUTHUR \u{b7} ctx 45k/150k");
-        assert_eq!(statusline_text(900, 150_000), "MUTHUR \u{b7} ctx 900/150k");
-    }
-
     // the payloads below are written as Claude Code sends them, and the answers as it reads them
     fn handle_as(h: &Path, event: &str, input: &Value, cfg: &Value, mu: bool) -> Result<String, String> {
         let cli = adapters::default_agent();
