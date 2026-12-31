@@ -86,3 +86,8 @@ pub fn unlink_folder(link: &Path) {
 pub fn local(text: &str) -> String {
     text.to_string()
 }
+
+/// Windows requires the packaged directory first. Linux can exclude an earlier mu by name.
+pub(crate) fn clear_mu_prefix(_folder: &std::path::Path, _mu: &str) -> bool {
+    false
+}

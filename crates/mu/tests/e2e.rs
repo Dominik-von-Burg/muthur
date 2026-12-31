@@ -1470,13 +1470,25 @@ fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt
     ] {
         assert_eq!((ask("pretool", line, cwd, "its-own-id").as_str(), ask("permission", line, cwd, "its-own-id").as_str()), (before, prompt), "{line} in {cwd:?}");
     }
-    // The service must use each hook's PATH, including a hook whose PATH no longer starts with MUTHUR's bin.
+    // The service must use each hook's PATH, including a hook whose PATH omits MUTHUR's bin.
     for event in ["pretool", "permission"] {
         let input = json!({"run": "its-own-id", "do": "some-shell", "line": status, "in": e.home.display().to_string()});
-        let path = e.bin.to_str().unwrap();
-        let o = e.pipe_to(MU, &["hook", event, "--agent", "mock", "--mu"], &input.to_string(), &[("PATH", path)]);
-        assert_eq!(o.code, 0, "{}", o.stderr);
-        assert_eq!(o.json()["verdict"], "no", "{}", o.stdout);
+        let verdict = |path: &str| {
+            let o = e.pipe_to(MU, &["hook", event, "--agent", "mock", "--mu"], &input.to_string(), &[("PATH", path)]);
+            assert_eq!(o.code, 0, "{}", o.stderr);
+            o.json()["verdict"].clone()
+        };
+        assert_eq!(verdict(e.bin.to_str().unwrap()), "no");
+
+        let prefix = e.home.join("agent-tools");
+        std::fs::create_dir_all(&prefix).unwrap();
+        let path = std::env::join_paths([&prefix, &e.home.join("bin")]).unwrap();
+        let path = path.to_str().unwrap();
+        assert_eq!(verdict(path), if cfg!(windows) { "no" } else { "yes" });
+        let shadow = prefix.join("mu");
+        std::fs::write(&shadow, "").unwrap();
+        assert_eq!(verdict(path), "no");
+        std::fs::remove_file(shadow).unwrap();
     }
     assert_eq!((ask("pretool", &status, &e.home, "another").as_str(), ask("permission", &status, &e.home, "another").as_str()), ("no", ""), "no session of MUTHUR");
 }

@@ -26,8 +26,8 @@ pub struct Caller {
     pub pid: Option<u32>,
     /// What its environment says about the session it runs in (`ipc::Message::sessions`).
     pub sessions: BTreeMap<String, String>,
-    /// The first PATH entry reported by the hook process on this call.
-    pub path_first: Option<PathBuf>,
+    /// The ordered PATH entries reported by the hook process on this call.
+    pub hook_path: Vec<PathBuf>,
     look: Box<dyn Fn() -> Presence + Send>,
     sent_away: Cell<bool>,
 }
@@ -40,7 +40,7 @@ impl Default for Caller {
 
 impl Caller {
     pub fn new(id: String, pid: Option<u32>, look: impl Fn() -> Presence + Send + 'static) -> Caller {
-        Caller { id, pid, sessions: BTreeMap::new(), path_first: None, look: Box::new(look), sent_away: Cell::new(false) }
+        Caller { id, pid, sessions: BTreeMap::new(), hook_path: Vec::new(), look: Box::new(look), sent_away: Cell::new(false) }
     }
     /// For a wait: is anybody still there to hear how it ends?
     pub(crate) fn presence(&self) -> Presence {
