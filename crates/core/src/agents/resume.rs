@@ -3,30 +3,22 @@
 use super::*;
 use crate::agent_cli::AgentError;
 
-/// Give the worker the reason for a resume, not instructions for how to continue.
-fn resume_prompt(s: &Session) -> String {
-    if !s.closed_at.is_empty() {
-        "MUTHUR resumed this session after MUTHUR was closed.".into()
-    } else {
-        "MUTHUR resumed this session after it was stopped while idle.".into()
-    }
-}
-
 /// How long a resume waits for the resumed session's process.
 const RESUME_SECS: u64 = 30;
 
 /// Resume the parked session `s` and wait until its process runs. The caller holds the launch lock and has checked the rest.
-pub(super) fn wake(agents: &Agents, ctx: &Ctx, db: &TaskDb, s: &Session, live: &HashMap<String, Live>, note: Option<&str>) -> Result<Value, String> {
+pub(super) fn wake(agents: &Agents, ctx: &Ctx, db: &TaskDb, s: &Session, live: &HashMap<String, Live>) -> Result<Value, String> {
     let cli = agents.of(s)?;
     let short = if s.short_id.is_empty() { get_live(live, &s.session_id).map(|l| l.short_id.clone()).unwrap_or_default() } else { s.short_id.clone() };
     let cwd = PathBuf::from(if s.cwd.is_empty() { db.ws.as_str() } else { s.cwd.as_str() });
-    // marked here, for every text and every caller
-    let mut text = note.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| resume_prompt(s), String::from);
     if !s.closed_at.is_empty() {
-        text += "\nA permission you had asked for and not used is over: if you still need it, ask again. Check the actual outcome of any interrupted approved action before retrying; ask MUTHUR for a new approval when needed.";
-        text += &closing::unknown_result(s).map(|u| format!(" Of what you were doing the {u}: do not run it again unless MUTHUR tells you to.")).unwrap_or_default();
+        let mut text = "A permission you had asked for and not used is over. Check the actual outcome of any interrupted approved action before retrying.".to_string();
+        if let Some(unknown) = closing::unknown_result(s) {
+            text += &format!(" Of what you were doing the {unknown}: do not run it again unless MUTHUR tells you to.");
+        }
+        db.note(&s.task, &format!("{FROM_MU} {text}"))?;
     }
-    let prompt = format!("{FROM_MU} {text}");
+    let prompt = super::start::prompt(&s.task);
     let settings = crate::hook::write_settings(&ctx.home, cli).map_err(AgentError::NothingChanged)?.worker;
     let values = crate::provider::values(cli, &ctx.cfg);
     // from here on its hooks speak for it again

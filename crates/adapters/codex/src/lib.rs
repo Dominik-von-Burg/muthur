@@ -126,8 +126,6 @@ fn shown(v: Version) -> String {
     format!("{}.{}.{}", v.0, v.1, v.2)
 }
 
-/// Added to Codex's own instructions.
-
 /// What a session is opened with, at its start and again when it is resumed. It begins without any right to write: Codex takes a
 /// folder in which a session may write from its start for one that the user trusts, and writes that into the user's settings.
 /// The right to write comes with each message (`message`).
@@ -142,7 +140,6 @@ fn options(c: &Connection, cwd: &Path) -> Result<Value, CallError> {
         // else Codex may let a model of its own decide
         "approvalsReviewer": "user",
         "sandbox": "read-only",
-        "developerInstructions": format!("{WORKER_CONTEXT} Tool-based questions are not relayed to MUTHUR; the worker's final message is the available question channel. Commands needing network access or writes outside your folder, including .git, require native permission for the command, decided by the user."),
         "config": {
             "projects": Value::Object(folders),
             // the user's own settings could open more
@@ -261,7 +258,7 @@ impl Codex {
         if let Some(c) = held.as_ref().filter(|c| c.runs()) {
             return Ok(c.clone());
         }
-        let c = Connection::start((self.program)()?, CLIENT, &[])?;
+        let c = Connection::start((self.program)()?, CLIENT, &[], true)?;
         *held = Some(c.clone());
         Ok(c)
     }
@@ -287,7 +284,7 @@ impl Codex {
     /// looked for before it is sent again.
     fn queue(&self, session: &str, text: &str) -> Result<(), AgentError> {
         let mut unsure = lock(&(self.server)().unsure);
-        let c = (self.program)().and_then(|p| Connection::start(p, TERMINAL, &[])).map_err(AgentError::NothingChanged)?;
+        let c = (self.program)().and_then(|p| Connection::start(p, TERMINAL, &[], false)).map_err(AgentError::NothingChanged)?;
         let mut send = || {
             if let Some(i) = unsure.iter().position(|(s, t, _)| s == session && t == text) {
                 let came = self.has_message(&c, session, &unsure[i].2).map_err(|e| AgentError::Failed(e.text()))?;
@@ -552,7 +549,7 @@ impl AgentCli for Codex {
         let (program, pre) = (self.program)().map_err(AgentError::Failed)?;
         // it ends here when it does not know a switch
         let not = |e: String| AgentError::Refused(format!("MUTHUR was not started on {NAME}: {e}"));
-        let c = Connection::start((program.clone(), pre.clone()), TERMINAL, &flags).map_err(not)?;
+        let c = Connection::start((program.clone(), pre.clone()), TERMINAL, &flags, false).map_err(not)?;
         let (model, effort) = (spec.values.text(COORDINATOR_MODEL).unwrap_or(""), spec.values.text(COORDINATOR_EFFORT));
         let looked = has_model(&c, model, effort)
             .and_then(|()| c.call("config/read", json!({"cwd": text_of(spec.cwd)})).map_err(CallError::text))
@@ -594,7 +591,7 @@ impl AgentCli for Codex {
         let t = trust.as_mut().ok_or("nothing waits for the user's trust")?;
         t.asked = Instant::now();
         if !t.server.runs() {
-            t.server = Connection::start((self.program)()?, TERMINAL, &t.flags)?;
+            t.server = Connection::start((self.program)()?, TERMINAL, &t.flags, false)?;
             end_when_left(held);
         }
         let done = trusted(&t.server, &t.cwd, &t.commands)? == Standing::Trusted;

@@ -1,4 +1,4 @@
-//! Deliverables: files and web pages a worker registers for the user (`mu deliverable add`), kept in state/deliverables.json.
+//! Deliverables: files and web pages the coordinator registers for the user (`mu deliverable add`), kept in state/deliverables.json.
 //! A file inside a git worktree is also copied to state/deliverables/<project>/<task>/ because worktrees get removed.
 use crate::call::Call;
 use crate::cmd;
@@ -56,11 +56,6 @@ pub struct Deliverable {
 
 /// How the note about a deliverable goes on after its time.
 pub const NOTE: &str = "deliverable: ";
-
-/// `<mu.exe> deliverable add`: an optional worker capability, available without a permission prompt.
-pub fn command() -> String {
-    status::mu_command("deliverable add")
-}
 
 /// The pull request of a finished task as an entry of its list, unless somebody registered it.
 pub fn pull_request(project: &str, task: &str, spec: &str, listed: &[&Deliverable]) -> Option<Deliverable> {

@@ -103,6 +103,27 @@ fn only_mu(call: &Call, what: &str) -> Result<(), String> {
     }
 }
 
+fn worker_caller(home: &std::path::Path, caller: &Caller) -> Result<bool, String> {
+    if caller.sessions.contains_key(crate::cmd::ipc::WORKER_MARKER) {
+        return Ok(true);
+    }
+    let reported = crate::adapters::agents()
+        .iter()
+        .filter_map(|agent| {
+            let id = caller.sessions.get(agent.session_var()?)?;
+            (!id.is_empty()).then_some((agent.id(), id.as_str()))
+        })
+        .collect::<Vec<_>>();
+    if reported.is_empty() {
+        return Ok(false);
+    }
+    Ok(sessions::load(home)?.iter().any(|session| {
+        session.role == "worker"
+            && reported.iter().any(|(agent, id)| *agent == session.agent_id()
+                && (*id == session.session_id || !session.short_id.is_empty() && id.starts_with(&session.short_id)))
+    }))
+}
+
 const RECORDS: &str = "records the user's answers here. The user can click it in the app.";
 
 /// Carry out one request.
@@ -116,6 +137,10 @@ pub fn answer(request: &Request, call: &Call) -> Answer {
 
 fn run(request: &Request, call: &Call) -> Result<Value, String> {
     use Request::*;
+    // Lifecycle hooks are internal plumbing. Ordinary commands must never run from a worker.
+    if !matches!(request, Hook(_) | StatusLine(_)) && worker_caller(&status::find_home(), &call.caller)? {
+        return Err(crate::refuse("Only the MUTHUR session can run coordination commands."));
+    }
     match request {
         Status(c) => status::run(c),
         Briefing(c) => checkin::briefing(c),

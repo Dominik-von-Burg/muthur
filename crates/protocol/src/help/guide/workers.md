@@ -7,7 +7,7 @@ Task      mu task add <project> --title "<outcome>" --description "<objective>" 
           and run it only after their yes.
 Models    Choose the worker's model and thinking level for the task. {model_help}
 Start     mu agent start <project> <id> [--model M] [--effort LEVEL] [--note "..."] puts a worker on the task now, ahead of the queue. A worker that was retired while idle
-          (parked) goes on with its conversation; otherwise a new one continues from the task's notes. The note is what it hears first.
+          (parked) goes on with its conversation; otherwise a new one continues from the task's notes. The note is saved on the task before launch.
           `waiting: true`: it starts by itself when a slot is free. The folder is not trusted: the user does this once: {trust}
           --restart ends the worker that is there and begins afresh.
 Talk      {send}
@@ -15,9 +15,10 @@ Talk      {send}
 State     mu agent list: every worker, and problems with what helps. Whether the work is done is in the task: {task_show}
           A note for it, added to the ones it has: {task_note}
           Its questions and answers: mu action list --task <project>:<id>; each answer is also a note on the task.
-Done      Check the outcome and request useful documents or evidence from the worker as needed.
+Done      Ask the worker for the documents, absolute file paths or URLs, and supporting information the user needs.
+          The worker produces and reports these using its normal task workflow. Check the outcome and register the reported outputs yourself.
           See registered files and pages: mu deliverable list --task <project>:<id>
-          Worker or coordinator can register an output with mu deliverable add <project> <task> "<path or URL>" --name "<descriptive name>"
+          Register files and links with mu deliverable add <project> <task> "<path or URL>" --name "<descriptive name>"
           The pull request named by the task is listed automatically. Deliverables are optional; project guidance governs documentation.
           For an ordinary one-off task, close it with a reason the user can read: {task_close}
           For a recurring execution, the task stays open. Record the outcome using its execution ID:

@@ -260,10 +260,9 @@ metadata exec_thread=<agent CLI>:<session id>, e.g. claude:<uuid>, one note line
 Choose a model and thinking level for the task using the active provider's supported combinations (mu agent models).
 The model comes from --model, then the task's model metadata (mu task add --model), then the provider's launch default.
 The thinking level comes from --effort, then the task's effort metadata when using its model. Otherwise the provider chooses. Worker permissions come from the provider settings. See mu provider show <agent CLI> for the default.
-The worker prompt names the task and includes any --note.
+The worker prompt is Work on <task-id>.
 flags:
-  --note T     what the worker hears first: a line in a new worker's prompt, or the message a parked one wakes up with. Before it always stands that it
-               is from MUTHUR, not typed by the user and not the user's approval; no option leaves that out
+  --note T     add context to the task record before launch. It is marked as coming from MUTHUR and carries no approval.
   --model M    model for a new worker, using the active provider's model ID or alias
   --effort L   thinking level for a new worker. Requires --model or the task's model metadata.
   --replace    rebind the task when it is bound to an unknown kind of reference
@@ -327,7 +326,7 @@ example: mu agent stop web-dashboard web-12 --reason \"duplicate\"",
 The worker reads it at its next step, also in the middle of its turn, marked as from MUTHUR: not typed by the user and not the user's approval.
 Only the MUTHUR session can use it. Nothing is written down: what must last belongs in the task.
 output: {project, task, session_id, accepted: true}. accepted: its agent CLI took the message; it does not say that the worker read it.
-refused (2): no running worker for that task, a parked one (mu agent start --note wakes it with the message), or one that is messaged another way.
+refused (2): no running worker for that task, a parked one (mu agent start wakes it, and --note records context on the task), or one that is messaged another way.
 error (1): it is not known whether the message arrived. MUTHUR does not send it again: look at what the worker does first (mu agent list).
 example: mu agent tell web-dashboard web-12 \"The endpoint is /v2/items\"",
     ),
@@ -613,7 +612,7 @@ flags:
   --metadata JSON       an object; its keys are added
 refused (2): the issue is not MUTHUR's (mu respond <ref> --adopt).",
     ),
-    ("issue comment <id> TEXT", "add a comment only MUTHUR and its workers see", "WRITES: state/issues only. A comment others can read is an outward-facing action: it needs the user's approval."),
+    ("issue comment <id> TEXT", "add an internal comment visible to the coordinator", "WRITES: state/issues only. A comment others can read is an outward-facing action: it needs the user's approval."),
     ("issue wait <id> --for OTHER-ID", "the issue does not start before another task of the project is closed", "WRITES: state/issues only."),
     ("issue add <parent-id> --title T [--description D] [--acceptance A]", "a subtask under an issue; nobody else sees it", "WRITES: state/issues only.\noutput: {id, parent}"),
     (

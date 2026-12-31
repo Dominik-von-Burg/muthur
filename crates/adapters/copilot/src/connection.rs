@@ -79,6 +79,7 @@ impl Connection {
     /// Start the server. `--sync-session=off`: no session is copied to the user's GitHub account.
     pub fn start((program, pre): (PathBuf, Vec<PathBuf>)) -> Result<Arc<Connection>, String> {
         let mut cmd = Command::new(&program);
+        mu_core::agent_cli::worker_environment(&mut cmd)?;
         cmd.args(pre).args(["--headless", "--stdio", "--sync-session=off"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = quiet(&mut cmd).spawn().map_err(|e| format!("cannot start {}: {e}", program.display()))?;
         let (input, output, errors) = (child.stdin.take().expect("piped"), child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));

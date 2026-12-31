@@ -1,6 +1,6 @@
 //! `mu issue`: the tasks of a task system without a command line tool of its own. A code host has issues, but no field for
 //! MUTHUR's notes, labels or subtasks, and those are nobody else's business: MUTHUR keeps them itself. These
-//! commands are how the coordinator and the workers read and change such a task. A task system that has its own tool
+//! commands are how the coordinator reads and changes such a task. A task system that has its own tool
 //! (`TaskSystem::program`) is used with that tool, never through here.
 use crate::cmd;
 use crate::queue::{self, Own};

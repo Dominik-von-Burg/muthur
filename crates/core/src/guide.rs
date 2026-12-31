@@ -1,5 +1,4 @@
-//! MUTHUR's instructions that name a provider: the coordinator's topics (`mu help <topic> [<project>]`). What a
-//! worker is told is its start prompt (`agents::start::build_prompt`). The texts are in `cmd::help`; every `{key}`
+//! The coordinator's provider-specific help topics (`mu help <topic> [<project>]`). The texts are in `cmd::help`; every `{key}`
 //! in them is a command or a wording that comes from the project's agent CLI, code host or task system, so another provider brings its own.
 use crate::agent_cli::AgentCli;
 use crate::cmd::{self, help};

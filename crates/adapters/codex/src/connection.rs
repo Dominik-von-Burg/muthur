@@ -125,8 +125,11 @@ fn tell(begins: bool, session: &str, o: &Opened) {
 
 impl Connection {
     /// `flags` come before the command.
-    pub fn start((program, pre): (PathBuf, Vec<PathBuf>), client: &str, flags: &[String]) -> Result<Arc<Connection>, String> {
+    pub fn start((program, pre): (PathBuf, Vec<PathBuf>), client: &str, flags: &[String], worker: bool) -> Result<Arc<Connection>, String> {
         let mut cmd = Command::new(&program);
+        if worker {
+            mu_core::agent_cli::worker_environment(&mut cmd)?;
+        }
         cmd.args(pre).args(flags).arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         mu_core::platform::no_window(&mut cmd);
         let mut child = cmd.spawn().map_err(|e| format!("cannot start {}: {e}", program.display()))?;
