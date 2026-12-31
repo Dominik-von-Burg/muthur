@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 pub struct Payloads {
     /// Whether worker settings install a pretool hook.
     pub guarded: bool,
+    /// It knows the ID of a new session before its first turn, and registers it then.
+    pub registers: bool,
     pub shell: fn(who: &str, line: &str) -> Value,
     pub write: fn(who: &str, file: &str) -> Value,
     /// A tool the adapter has never heard of, with a command line.
@@ -78,9 +80,21 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
     }
 
     // one session from start to stop
+    let registered = std::cell::RefCell::new(vec![]);
+    let register = |id: &str| {
+        let busy = cli.list().unwrap().iter().any(|l| l.session_id == id && l.state == "busy");
+        assert!(!busy, "{who}: registered before its first turn, whose hooks would else count for nothing");
+        registered.borrow_mut().push(id.to_string());
+        Ok(())
+    };
     let start =
-        StartSpec { register: &|_| Ok(()), name: "p-1", prompt: "Do it.", cwd: dir, workspace: &dir.to_string_lossy(), model, effort: None, values: &values, settings: &settings.worker, shared: dir };
+        StartSpec { register: &register, name: "p-1", prompt: "Do it.", cwd: dir, workspace: &dir.to_string_lossy(), model, effort: None, values: &values, settings: &settings.worker, shared: dir };
     let s = cli.start(&start).unwrap();
+    assert_eq!(registered.take(), if p.registers { vec![s.session_id.clone()] } else { vec![] }, "{who}");
+    if p.registers {
+        assert!(cli.start(&StartSpec { register: &|_| Err("not now".into()), name: "p-2", ..start }).is_err(), "{who}");
+        assert!(!cli.list().unwrap().iter().any(|l| l.name == "p-2" && l.alive), "{who}: one that cannot be registered does not run");
+    }
     let live = || cli.list().unwrap().into_iter().find(|l| l.session_id == s.session_id).unwrap_or_else(|| panic!("{who}: a started session is listed under the id start returned"));
     let l = live();
     assert_eq!((l.agent, l.name.as_str(), l.alive), (cli.id(), "p-1", true), "{who}");

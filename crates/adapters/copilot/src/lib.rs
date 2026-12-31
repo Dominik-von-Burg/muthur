@@ -198,8 +198,9 @@ fn options(session: &str, cwd: &Path, settings: &Path, shared: &Path, effort: Op
     v
 }
 
-/// What the open session may do unasked, then its message. The rules are the session's own and never saved.
-fn begin(c: &Connection, session: &str, o: Opened, values: &Values, prompt: &str) -> Result<(), CallError> {
+/// What the open session may do unasked, then its message. The rules are the session's own and never saved. A new session is
+/// registered before its message: the hooks of a session MUTHUR does not know count for nothing, also the one that ends its turn.
+fn begin(c: &Connection, session: &str, o: Opened, values: &Values, prompt: &str, register: Option<&dyn Fn(&str) -> Result<(), String>>) -> Result<(), CallError> {
     let mut rules: Vec<Value> = o.own.allow.iter().map(|a| json!({"kind": "shell", "argument": format!("{a}:*")})).collect();
     let may = values.text(PERMISSIONS);
     if may == Some("edits") {
@@ -210,6 +211,9 @@ fn begin(c: &Connection, session: &str, o: Opened, values: &Values, prompt: &str
     c.call("session.permissions.modifyRules", json!({"sessionId": session, "scope": "session", "add": rules}))?;
     if may == Some("all") {
         c.call("session.permissions.setMode", json!({"sessionId": session, "mode": "allow-all"}))?;
+    }
+    if let Some(register) = register {
+        register(session).map_err(CallError::Said)?;
     }
     message(c, session, prompt)
 }
@@ -348,7 +352,7 @@ impl AgentCli for Copilot {
             o["model"] = json!(spec.model);
         }
         let opened = Opened { name: spec.name.into(), cwd: spec.cwd.into(), own };
-        c.call("session.create", o).map(|_| ()).and_then(|()| begin(&c, &id, opened, spec.values, spec.prompt)).map_err(|e| undo(&c, &id, e))?;
+        c.call("session.create", o).map(|_| ()).and_then(|()| begin(&c, &id, opened, spec.values, spec.prompt, Some(spec.register))).map_err(|e| undo(&c, &id, e))?;
         Ok(Started { session_id: id, short_id: String::new() })
     }
 
@@ -382,7 +386,7 @@ impl AgentCli for Copilot {
         let v = c.call("sessions.list", json!({})).map_err(|e| AgentError::NothingChanged(e.text()))?;
         let name = v["sessions"].as_array().into_iter().flatten().find(|s| s["sessionId"] == id).and_then(|s| s["name"].as_str()).unwrap_or("").to_string();
         let opened = Opened { name, cwd: spec.cwd.into(), own };
-        c.call("session.resume", options(id, spec.cwd, spec.settings, spec.shared, None)).map(|_| ()).and_then(|()| begin(&c, id, opened, spec.values, spec.prompt)).map_err(|e| undo(&c, id, e))
+        c.call("session.resume", options(id, spec.cwd, spec.settings, spec.shared, None)).map(|_| ()).and_then(|()| begin(&c, id, opened, spec.values, spec.prompt, None)).map_err(|e| undo(&c, id, e))
     }
 
     fn send(&self, s: &SessionRef, text: &str) -> Result<(), AgentError> {
