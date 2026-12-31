@@ -130,10 +130,9 @@ fn tool_call(input: &Value) -> ToolCall {
     match input["tool_name"].as_str().unwrap_or("") {
         "Bash" => ToolCall::AnyShell { command: command(), cwd: cwd.into() },
         "apply_patch" => ToolCall::Write(one_file(args["command"].as_str().unwrap_or("")).map(|f| Path::new(cwd).join(f).to_string_lossy().into_owned()).unwrap_or_default()),
-        "view_image" => ToolCall::ReadFile(args["path"].as_str().unwrap_or("").into()),
         t if t.starts_with("mcp__") => ToolCall::Connector,
         _ if !args["command"].is_null() => ToolCall::OtherShell(command()),
-        _ => ToolCall::Other(["path", "cwd", "workdir"].iter().filter_map(|k| args[*k].as_str()).filter(|s| !s.is_empty()).map(String::from).collect()),
+        _ => ToolCall::Other,
     }
 }
 
@@ -420,10 +419,10 @@ mod tests {
         ] {
             assert_eq!(patch(body), ToolCall::Write(String::new()), "{body}");
         }
-        assert_eq!(of("view_image", json!({"path": "C:/x.png"})), ToolCall::ReadFile("C:/x.png".into()));
+        assert_eq!(of("view_image", json!({"path": "C:/x.png"})), ToolCall::Other);
         assert_eq!(of("mcp__x__y", json!({})), ToolCall::Connector);
         assert_eq!(of("new_shell", json!({"command": "x"})), ToolCall::OtherShell(Some("x".into())));
-        assert_eq!(of("new_tool", json!({"path": "C:/x"})), ToolCall::Other(vec!["C:/x".into()]));
+        assert_eq!(of("new_tool", json!({"path": "C:/x"})), ToolCall::Other);
         let e = read_event("permission", &json!({"cwd": "C:/ws", "hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": {"command": "whoami"}})).event;
         assert_eq!(e, Event::MayRun(ToolCall::AnyShell { command: Some("whoami".into()), cwd: "C:/ws".into() }));
         // a yes before the prompt would count as a hook that failed

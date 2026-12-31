@@ -602,9 +602,9 @@ mod tests {
             )
             .unwrap()
         };
-        assert!(call("c1", "Read", json!({"file_path": "C:/code/demo_app/a.py"})).contains("\"permissionDecision\":\"deny\""));
-        assert_eq!(call("c1", "Read", json!({"file_path": "C:/elsewhere/a.py"})), "");
-        assert_eq!(call("w1", "Read", json!({"file_path": "C:/code/demo_app/a.py"})), "", "ordinary worker tools retain their permissions");
+        assert!(call("c1", "Write", json!({"file_path": "C:/code/demo_app/a.py"})).contains("\"permissionDecision\":\"deny\""));
+        assert_eq!(call("c1", "Read", json!({"file_path": "C:/code/demo_app/a.py"})), "", "reading is left to the agent CLI");
+        assert_eq!(call("w1", "Write", json!({"file_path": "C:/code/demo_app/a.py"})), "", "ordinary worker tools retain their permissions");
         assert_eq!(call("zz", "Write", json!({"file_path": "C:/x"})), "", "unknown sessions are never guarded");
         // chief#66: with MUTHUR's settings (pretool --mu) an unregistered session or a worker gets nothing; the registered MUTHUR is guarded as usual
         let as_mu = |sid: &str, tool: &str| from_coordinator("pretool", &json!({"session_id": sid, "tool_name": tool, "tool_input": {"command": "mu status"}}), true, &cfg).unwrap();
@@ -707,9 +707,7 @@ mod tests {
             given += u32::from(bash);
         }
         assert!(given > 10 && plain > 10, "{given} {plain}");
-        for call in [ToolCall::ReadFile("state/handoff.md".into()), ToolCall::ReadFile("x".into()), ToolCall::ListFiles] {
-            assert!(!yes(call.clone()), "{call:?}");
-        }
+        assert!(!yes(ToolCall::Other));
         // the one thing the settings do not permit: the handoff, so that a renewal waits for nobody. The user decided that
         let write = |p: &str| yes(ToolCall::Write(p.into()));
         let state = state_dir(&h);

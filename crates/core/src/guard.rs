@@ -9,9 +9,6 @@ mod powershell;
 mod work;
 
 pub const DELEGATE: &str = "MUTHUR coordinates and never edits files. Delegate: `mu task add <project> --title ... --description ... --start` (or tell the user which project it belongs to).";
-const NO_READ: &str = "MUTHUR reads in a project only with its read-only file tools, and only what is really inside that project's folder. Anything else goes to its worker (mu help workers).";
-const NO_SECRET: &str = "MUTHUR never reads files that usually hold secrets (.env, keys, credentials). If the question needs it, ask the project's worker.";
-const NO_SEARCH: &str = "A search that prints file content could show secrets from a project: search for file names (not output_mode content), then read or search one file.";
 const NO_SUBAGENT: &str = "This provider does not expose native subagents to MUTHUR. Project work goes to a worker (`mu agent start`).";
 const NO_MCP: &str = "MUTHUR never uses connectors to external systems; a worker does that.";
 const NO_WORK: &str = "MUTHUR does no project work itself: no changing files, building, running code, committing, pushing or merging. Delegate it to a worker (`mu agent start`). Reading and inspecting is not refused.";
@@ -54,10 +51,8 @@ fn is_state_write(p: &str, c: &PolicyCtx) -> bool {
     paths::is_within(&p, &c.state) && !is_control_file(&p, c)
 }
 
-// ---- reading project files ----
-
 /// The folders of the projects, each as written in projects.yaml and as it resolves on disk. A workspace that holds
-/// MUTHUR's home is left out: MUTHUR reads there anyway.
+/// MUTHUR's home is left out: MUTHUR's own programs are there.
 fn project_roots(c: &PolicyCtx) -> Vec<PathBuf> {
     let mine = |w: &&PathBuf| !paths::is_within(&c.home, w);
     c.workspaces.iter().filter(mine).flat_map(|w| [Some(w.clone()), paths::canonical(w).ok()]).flatten().collect()
@@ -65,41 +60,6 @@ fn project_roots(c: &PolicyCtx) -> Vec<PathBuf> {
 
 fn in_project(p: &Path, roots: &[PathBuf]) -> bool {
     roots.iter().any(|w| paths::is_within(p, w))
-}
-
-/// Does `p` (in a project) name a file or folder that usually holds secrets? Judged below the project's folder, so
-/// what the folder itself is called does not matter.
-fn is_secret(p: &Path, roots: &[PathBuf]) -> bool {
-    const NAMES: [&str; 12] = [".git", ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker", ".npmrc", ".pypirc", ".netrc", "_netrc", "local.settings.json"];
-    const STARTS: [&str; 5] = [".env", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
-    const ENDS: [&str; 12] = [".env", ".pem", ".key", ".pfx", ".p12", ".jks", ".keystore", ".ppk", ".kdbx", ".tfvars", ".tfstate", ".publishsettings"];
-    let secret = |name: &str| {
-        // Windows opens `.env.` and `.env ` as `.env`, and `name:stream` as a part of `name`
-        let n = name.to_lowercase();
-        let n = n.trim_end_matches(['.', ' ']);
-        n.contains(':') || n.contains("secret") || n.contains("credential") || NAMES.contains(&n) || STARTS.iter().any(|s| n.starts_with(s)) || ENDS.iter().any(|e| n.ends_with(e))
-    };
-    roots.iter().filter(|w| paths::is_within(p, w)).any(|w| p.components().skip(w.components().count()).any(|part| secret(&part.as_os_str().to_string_lossy())))
-}
-
-/// Why MUTHUR may not see what is at `path`; `content`: lines of files would be shown. Outside the projects every
-/// read is allowed, except a search over a folder that has a project below it.
-fn read_refusal(path: &str, content: bool, c: &PolicyCtx) -> Option<&'static str> {
-    let roots = project_roots(c);
-    let spelled = norm(path, &c.home);
-    // links and short names resolved; None: nothing there
-    let real = paths::canonical(&spelled).ok();
-    let folder = real.as_ref().is_some_and(|r| r.is_dir());
-    if !in_project(&spelled, &roots) && !real.as_ref().is_some_and(|r| in_project(r, &roots)) {
-        let above = |p: &Path| roots.iter().any(|w| paths::is_within(w, p));
-        return (content && folder && (above(&spelled) || real.as_deref().is_some_and(above))).then_some(NO_SEARCH);
-    }
-    // in a project: it must exist and really lie in one
-    let Some(real) = real.filter(|r| in_project(r, &roots)) else { return Some(NO_READ) };
-    if is_secret(&spelled, &roots) || is_secret(&real, &roots) {
-        return Some(NO_SECRET);
-    }
-    (content && folder).then_some(NO_SEARCH)
 }
 
 // ---- shell commands ----
@@ -348,15 +308,7 @@ fn coordinator_policy(call: &ToolCall, c: &PolicyCtx) -> Option<String> {
         }),
         // every other shell may read a line in a way of its own
         ToolCall::OtherShell(_) => Some(NO_SHELL.into()),
-        ToolCall::ReadFile(p) => read_refusal(p, true, c).map(Into::into),
-        ToolCall::Search { path, content } => read_refusal(path, *content, c).map(Into::into),
-        // names only
-        ToolCall::ListFiles => None,
-        // any other tool that names a path gets nothing in a project
-        ToolCall::Other(paths) => {
-            let roots = project_roots(c);
-            paths.iter().any(|p| in_project(&norm(p, &c.home), &roots)).then(|| NO_READ.into())
-        }
+        ToolCall::Other => None,
     }
 }
 
@@ -463,90 +415,18 @@ mod tests {
     }
 
     #[test]
-    fn reads_outside_projects_only() {
-        if cfg!(windows) {
-            assert_eq!(pol("Read", json!({"file_path": "C:\\work\\DEMO_APP\\a.py"})).as_deref(), Some(NO_READ));
-        }
-        for p in ["C:/work/demo_app/a.py", "/c/work/demo_app/.claude/worktrees/t-1/a.py", "C:/work/plan"] {
-            assert_eq!(pol("Read", json!({"file_path": p})).as_deref(), Some(NO_READ), "{p}");
-        }
-        assert!(denied("Grep", json!({"pattern": "x", "path": "C:/work/plan/src"})));
-        assert!(denied("LSP", json!({"file_path": "C:/work/demo_app/a.py"})), "only the read-only file tools");
-        assert!(!denied("Glob", json!({"pattern": "**/*.rs"})));
-        // invented paths in no project workspace: MUTHUR's own files, a temp file, any other folder
-        let temp = std::env::temp_dir().join("a.txt").to_string_lossy().into_owned();
-        for p in ["C:/mu/home/AGENTS.md", "state/attachments/x.png", temp.as_str(), "C:/work/other/a"] {
-            assert!(!denied("Read", json!({"file_path": p})), "{p}");
-        }
-    }
-
-    #[test]
-    fn project_files_can_be_read_but_not_secrets_or_outside() {
-        let dir = std::env::temp_dir().join(format!("mu-guard-read-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (ws, outside) = (dir.join("work/secrets-app"), dir.join("elsewhere"));
-        for f in ["src/a.rs", "src/.env", ".env.local", "deploy/server.PEM", "credentials.json", ".git/config", "config/secrets/db.yaml"] {
-            let p = ws.join(f);
-            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-            std::fs::write(p, "x").unwrap();
-        }
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("o.txt"), "x").unwrap();
-        let link = crate::platform::link_folder;
-        link(&ws.join("way-out"), &outside);
-        link(&ws.join("harmless"), &ws.join("config/secrets"));
-        link(&dir.join("way-in"), &ws);
-        let mut c = ctx(1000);
-        c.workspaces = vec![ws.clone()];
-        let at = |f: &str| format!("{}/{f}", paths::display(&ws));
-        let why = |tool: &str, input: Value| super::mu_tool_policy(&call(tool, &input), &c);
-        let read = |p: String| why("Read", json!({"file_path": p}));
-        let grep = |p: String, mode: &str| why("Grep", json!({"pattern": "x", "path": p, "output_mode": mode}));
-
-        assert_eq!(read(at("src/a.rs")), None, "the folder's own name is no secret");
-        assert_eq!(grep(at("src/a.rs"), "content"), None);
-        assert_eq!(grep(at("src"), "files_with_matches"), None);
-        assert_eq!(grep(at(""), "count"), None);
-        assert_eq!(why("Grep", json!({"pattern": "x", "path": at("src")})), None, "file names is the default");
-        assert_eq!(why("Glob", json!({"pattern": "**/*", "path": at("")})), None);
-
-        // Windows drops a dot at the end of a name
-        let dotted = if cfg!(windows) { ".env.local." } else { ".env.local" };
-        for f in ["src/.env", ".env.local", dotted, "deploy/server.PEM", "credentials.json", ".git/config", "config/secrets/db.yaml", "harmless/db.yaml"] {
-            assert_eq!(read(at(f)).as_deref(), Some(NO_SECRET), "{f}");
-            assert_eq!(grep(at(f), "content").as_deref(), Some(NO_SECRET), "{f}");
-        }
-        for p in [at(""), at("src"), paths::display(&dir.join("work")), paths::display(&dir)] {
-            assert_eq!(grep(p.clone(), "content").as_deref(), Some(NO_SEARCH), "{p}");
-        }
-        assert_eq!(read(paths::display(&dir.join("way-in/.env.local"))).as_deref(), Some(NO_SECRET), "a link into the project");
-        for p in [at("way-out/o.txt"), at("missing.rs")] {
-            assert_eq!(read(p.clone()).as_deref(), Some(NO_READ), "{p}");
-        }
-        // `..` out of the project is judged by where it ends: outside, as any other path there
-        assert_eq!(read(at("../../elsewhere/o.txt")), None);
-        assert_eq!(grep(paths::display(&outside), "content"), None);
-
-        for f in ["src/a.rs", "new.rs", "src/.env"] {
+    fn reading_is_left_to_the_agent_cli() {
+        for f in ["C:/work/demo_app/a.py", "C:/work/demo_app/.env", "C:/mu/home/AGENTS.md"] {
+            assert_eq!(pol("Read", json!({"file_path": f})), None, "{f}");
+            assert_eq!(pol("Grep", json!({"pattern": "x", "path": f, "output_mode": "content"})), None, "{f}");
+            assert_eq!(pol("Bash", json!({"command": format!("cat {f}")})), None, "{f}");
             for tool in ["Write", "Edit", "MultiEdit"] {
-                assert_eq!(why(tool, json!({"file_path": at(f)})).as_deref(), Some(DELEGATE), "{tool} {f}");
+                assert_eq!(pol(tool, json!({"file_path": f})).as_deref(), Some(DELEGATE), "{tool} {f}");
+            }
+            for cmd in [format!("echo x > {f}"), format!("sed -i s/a/b/ {f}"), format!("cd C:/work/demo_app && echo x > {f}")] {
+                assert_eq!(pol("Bash", json!({"command": cmd})).as_deref(), Some(NO_WORK), "{cmd}");
             }
         }
-        // the shell reads too, but not a file that usually holds secrets
-        for cmd in [format!("cat \"{}\"", at("src/a.rs")), format!("grep x \"{}\" | head -5", at("src/a.rs")), format!("cd \"{}\" && ls -la && cat src/a.rs", at(""))] {
-            assert_eq!(why("Bash", json!({"command": cmd})), None, "{cmd}");
-        }
-        for cmd in [format!("cat \"{}\"", at(".env.local")), format!("cd \"{}\" && cat .env.local", at("")), format!("head < \"{}\"", at("credentials.json"))] {
-            assert_eq!(why("Bash", json!({"command": cmd})).as_deref(), Some(NO_SECRET), "{cmd}");
-        }
-        for cmd in [format!("cd \"{}\" && echo x > src/a.rs", at("")), format!("sed -i s/a/b/ \"{}\"", at("src/a.rs")), format!("\"{}\"", at("src/a.rs"))] {
-            assert_eq!(why("Bash", json!({"command": cmd})).as_deref(), Some(NO_WORK), "{cmd}");
-        }
-        // the links first: removing the tree must not follow them
-        for link in [ws.join("way-out"), ws.join("harmless"), dir.join("way-in")] {
-            crate::platform::unlink_folder(&link);
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -733,7 +613,7 @@ mod tests {
             assert_eq!(both(cmd), [false; 2], "{cmd}");
         }
         for call in
-            [ToolCall::Write("state/handoff.md".into()), ToolCall::ReadFile("x".into()), ToolCall::Other(vec![]), ToolCall::OtherShell(Some("bd list".into())), ToolCall::Watch(Some("bd list".into()))]
+            [ToolCall::Write("state/handoff.md".into()), ToolCall::Other, ToolCall::OtherShell(Some("bd list".into())), ToolCall::Watch(Some("bd list".into()))]
         {
             assert!(!may(&call), "{call:?}");
         }
@@ -816,7 +696,6 @@ mod tests {
         ] {
             assert!(!denied("Bash", json!({"command": c})), "{c}");
         }
-        assert_eq!(pol("Read", json!({"file_path": f})).as_deref(), Some(NO_READ));
     }
 
     #[test]
@@ -833,13 +712,6 @@ mod tests {
         for t in ["WebFetch", "WebSearch", "SendMessage", "ListAgents", "TodoWrite", "Skill", "ToolSearch"] {
             assert!(!denied(t, json!({"url": "https://x"})), "{t}");
         }
-    }
-
-    #[test]
-    fn mu_home_inside_a_workspace_is_not_blocked() {
-        let mut c = ctx(0);
-        c.workspaces.push(local("C:/mu").into());
-        assert!(mu_tool_policy("Read", &json!({"file_path": "C:/mu/home/AGENTS.md"}), &c).is_none());
     }
 
     #[test]

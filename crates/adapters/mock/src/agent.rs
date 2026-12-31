@@ -254,7 +254,7 @@ fn tool_call(input: &Value) -> ToolCall {
         Some("shell") => ToolCall::Shell(input["line"].as_str().map(String::from)),
         Some("power") => ToolCall::PowerShell(input["line"].as_str().map(String::from)),
         Some("write") => ToolCall::Write(input["file"].as_str().unwrap_or("").into()),
-        Some("read") => ToolCall::ReadFile(input["file"].as_str().unwrap_or("").into()),
+        Some("read") => ToolCall::Other,
         Some("some-shell") => ToolCall::AnyShell { command: input["line"].as_str().map(String::from), cwd: input["in"].as_str().unwrap_or("").into() },
         // an unknown step may run anything
         _ => ToolCall::OtherShell(input["line"].as_str().map(String::from)),

@@ -93,12 +93,9 @@ fn tool_call(tool: &str, args: &Value) -> ToolCall {
         "bash" => ToolCall::Shell(command()),
         "powershell" => ToolCall::PowerShell(command()),
         "create" | "edit" => ToolCall::Write(text("path")),
-        "view" => ToolCall::ReadFile(text("path")),
-        "grep" => ToolCall::Search { path: text("path"), content: args["output_mode"] == "content" },
-        "glob" => ToolCall::ListFiles,
         "task" => ToolCall::Subagent { available: false },
         _ if !args["command"].is_null() => ToolCall::OtherShell(command()),
-        _ => ToolCall::Other(["path", "cwd"].iter().filter_map(|k| args[*k].as_str()).filter(|s| !s.is_empty()).map(String::from).collect()),
+        _ => ToolCall::Other,
     }
 }
 
@@ -118,10 +115,10 @@ fn asked(r: &Value, cwd: String) -> Refusal {
             (call, line)
         }
         "write" => (ToolCall::Write(s("fileName")), format!("{}\n\n{}", s("fileName"), s("diff")).trim_end().to_string()),
-        "read" => (ToolCall::ReadFile(s("path")), s("path")),
+        "read" => (ToolCall::Other, s("path")),
         "url" => (ToolCall::Connector, s("url")),
         "mcp" => (ToolCall::Connector, String::new()),
-        _ => (ToolCall::Other(vec![]), String::new()),
+        _ => (ToolCall::Other, String::new()),
     };
     // a kind MUTHUR does not know, or one without its text: all there is
     let text = if text.is_empty() { serde_json::to_string_pretty(r).unwrap_or_default() } else { text };
