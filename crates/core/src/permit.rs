@@ -303,9 +303,12 @@ pub fn short(text: &str) -> String {
 pub fn told(home: &Path, id: &str) -> bool {
     let until = Instant::now() + Duration::from_secs(env("MU_PERMIT_TOLD_SECS", TOLD_SECS));
     loop {
-        if let Ok(r) = ledger::get(home, id) {
-            if !is_open(&r) {
-                return !r.delivered_to.is_empty();
+        if let Ok(requests) = ledger::load(home) {
+            match requests.into_iter().find(|r| r.id == id) {
+                Some(r) if !is_open(&r) => return !r.delivered_to.is_empty(),
+                // Refresh can archive the request immediately after the hook records delivery.
+                None => return ledger::departed(home, id).is_some_and(|r| !r.delivered_to.is_empty()),
+                Some(_) => {}
             }
         }
         if Instant::now() >= until {
@@ -413,6 +416,28 @@ mod tests {
         allow(&h, APP, "r3", &open(&h)[0].digest).unwrap();
         assert_eq!((hook("h3", Presence::Gone), state(&h, "r3")), (None, "resolved"));
         assert_eq!(hook("h3", Presence::There), None, "it was never given");
+        std::fs::remove_dir_all(&h).ok();
+    }
+
+    #[test]
+    fn archived_prompts_report_only_confirmed_delivery() {
+        let Some(h) = home("archived-delivery") else { return };
+        let w = worker("w1");
+        ledger::update(&h, |st| {
+            let delivered = put(st, &w, &refusal("npm i"));
+            delivered.delivered_to = w.session_id.clone();
+            delivered.end("The answer was given to the worker's prompt");
+            let gone = put(st, &w, &refusal("npm t"));
+            gone.end(OVER);
+            Ok(())
+        }).unwrap();
+        ledger::update(&h, |st| {
+            ledger::prune(st, &Default::default(), &[], Timestamp::now(), &jiff::tz::TimeZone::UTC);
+            Ok(())
+        }).unwrap();
+        assert!(ledger::load(&h).unwrap().is_empty());
+        assert!(told(&h, "r1"));
+        assert!(!told(&h, "r2"));
         std::fs::remove_dir_all(&h).ok();
     }
 
