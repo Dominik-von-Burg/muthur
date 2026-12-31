@@ -98,11 +98,13 @@ commands! {
     AgentStart("agent" "start") {
         note: Option<String> = ["--note"],
         model: Option<String> = ["--model"],
+        effort: Option<String> = ["--effort"],
         replace: bool = ["--replace"],
         restart: bool = ["--restart"],
         project: Option<String> = [],
         task: Option<String> = [],
     }
+    AgentModels("agent" "models") {}
     AgentList("agent" "list") { fresh: bool = ["--fresh"], json: bool = ["--json"] }
     AgentStop("agent" "stop") { reason: Option<String> = ["--reason"], all: bool = ["--all"], project: Option<String> = [], task: Option<String> = [] }
     AgentTell("agent" "tell") { project: Option<String> = [], task: Option<String> = [], text: Option<String> = [] }
@@ -113,6 +115,7 @@ commands! {
         acceptance: Option<String> = ["--acceptance"],
         parent: Option<String> = ["--parent"],
         model: Option<String> = ["--model"],
+        effort: Option<String> = ["--effort"],
         start: bool = ["--start"],
         hold: bool = ["--hold"],
         project: Option<String> = [],

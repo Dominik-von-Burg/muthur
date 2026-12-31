@@ -50,11 +50,14 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
     assert!(!cli.id().is_empty() && !cli.id().contains([':', ' ']), "{who}: the id is part of `<id>:<session>`");
     identity(cli);
     let values = provider::values(cli, &Value::Null, None);
-    let model = values.text(MODEL).unwrap_or("");
+    let model = cli.default_worker_model();
     assert!(check_model(cli, "no such model; rm").is_err(), "{who}");
 
     let w = cli.wording();
     assert!([w.models, w.message, w.send, w.idle_notice, w.attach].iter().all(|t| !t.is_empty()), "{who}: MUTHUR's instructions need every wording");
+    for removed in ["model", "effort"] {
+        assert!(provider::field(cli, removed).is_none(), "{who}: {removed} is a launch option");
+    }
     assert!(w.models.split('|').all(|m| check_model(cli, m).is_ok()), "{who}: {}", w.models);
 
     // settings say how to call MUTHUR back, and which files they are
@@ -71,7 +74,8 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
     }
 
     // one session from start to stop
-    let start = StartSpec { register: &|_| Ok(()), name: "p-1", prompt: "Do it.", cwd: dir, workspace: &dir.to_string_lossy(), model, values: &values, settings: &settings.worker, shared: dir };
+    let start =
+        StartSpec { register: &|_| Ok(()), name: "p-1", prompt: "Do it.", cwd: dir, workspace: &dir.to_string_lossy(), model, effort: None, values: &values, settings: &settings.worker, shared: dir };
     let s = cli.start(&start).unwrap();
     let live = || cli.list().unwrap().into_iter().find(|l| l.session_id == s.session_id).unwrap_or_else(|| panic!("{who}: a started session is listed under the id start returned"));
     let l = live();

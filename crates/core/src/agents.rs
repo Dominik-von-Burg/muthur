@@ -133,12 +133,22 @@ pub fn check_up(call: &Call) -> Result<Value, String> {
     Ok(v)
 }
 
+pub fn models() -> Result<Value, String> {
+    let ctx = status::load()?;
+    let cli = crate::provider::chosen_agent(&ctx.cfg)?;
+    let wording = cli.wording();
+    match cli.worker_models()? {
+        Some(models) => Ok(json!({"agent": cli.id(), "models": models})),
+        None => Ok(json!({"agent": cli.id(), "model_examples": wording.models.split('|').collect::<Vec<_>>(), "guide": wording.model_help})),
+    }
+}
+
 pub fn start_worker(c: &cmd::AgentStart) -> Result<Value, String> {
     let (ctx, agents) = in_use()?;
     let (Some(project), Some(task)) = (c.project.as_deref(), c.task.as_deref()) else {
         return Err(refuse("usage: mu agent start <project> <task-id> - see mu agent start --help"));
     };
-    start_with(&agents, &ctx, &StartArgs { project, task, note: c.note.as_deref(), model: c.model.as_deref(), replace: c.replace || c.restart, restart: c.restart })
+    start_with(&agents, &ctx, &StartArgs { project, task, note: c.note.as_deref(), model: c.model.as_deref(), effort: c.effort.as_deref(), replace: c.replace || c.restart, restart: c.restart })
 }
 
 pub fn start_waiting() -> Result<Value, String> {

@@ -1645,8 +1645,10 @@ fn queued_tasks_are_added_started_and_removed() {
     assert_eq!(e.mu(&["task", "remove", "alpha", &b]).code, 2);
 
     // --start: created and started at once, with the model stored on the task
-    let v = e.ok(&["task", "add", "alpha", "--title", "Urgent fix", "--model", "opus", "--start"]);
+    let v = e.ok(&["task", "add", "alpha", "--title", "Urgent fix", "--model", "opus", "--effort", "high", "--start"]);
     assert_eq!(v["started"]["model"], "opus", "{v}");
+    assert_eq!(v["started"]["effort"], "high", "{v}");
+    assert!(e.calls("claude").iter().any(|a| a.contains(&"--bg".into()) && a.windows(2).any(|w| w == ["--effort", "high"])));
     let t = e.issue(v["id"].as_str().unwrap());
     assert!(t["status"] == "in_progress" && t["metadata"]["model"] == "opus", "{t}");
     let o = e.mu(&["task", "add", "alpha", "--title", "x", "--model", "gpt"]);
@@ -1825,7 +1827,7 @@ fn a_start_without_a_free_slot_waits_and_starts_once() {
     let (a, b) = (e.new_task("First task"), e.new_task("Second task"));
     e.ok(&["agent", "start", "alpha", &a]);
 
-    let v = e.ok(&["agent", "start", "alpha", &b, "--note", "Mind the gap", "--model", "haiku"]);
+    let v = e.ok(&["agent", "start", "alpha", &b, "--note", "Mind the gap", "--model", "haiku", "--effort", "low"]);
     assert_eq!((v["waiting"].as_bool(), v["reason"].as_str()), (Some(true), Some("waiting for a free worker slot, 1 of 1 busy")), "{v}");
     let rid = v["request"]["id"].as_str().unwrap().to_string();
     let r = action(&e, &rid);
@@ -1846,6 +1848,7 @@ fn a_start_without_a_free_slot_waits_and_starts_once() {
     e.start_waiting();
     assert_eq!(sessions_of(&e, &b), 1);
     let s = e.mock_sessions().into_iter().find(|s| s["name"] == b.as_str()).unwrap();
+    assert!(e.calls("claude").iter().any(|a| a.contains(&"--bg".into()) && a.windows(2).any(|w| w == ["--effort", "low"])));
     assert!(s["prompt"].as_str().unwrap().contains(&format!("{FROM_MU} Mind the gap")) && s["model"].as_str().unwrap().contains("haiku"), "{s}");
     // M8: a start that worked is only in the history, not in the list every program reads
     assert_eq!(e.mu(&["action", "show", &rid]).code, 2);
@@ -3130,11 +3133,12 @@ fn a_worker_starts_in_the_default_permission_mode() {
     let file = e.home.join("projects.yaml");
     let cfg = std::fs::read_to_string(&file).unwrap();
     assert!(cfg.contains("    permission_mode: auto\n"));
-    std::fs::write(&file, cfg.replace("    permission_mode: auto\n", "    model: haiku\n")).unwrap();
+    std::fs::write(&file, cfg.replace("    permission_mode: auto\n", "    model: haiku\n    effort: invalid\n")).unwrap();
     let id = e.new_task("Write the release notes");
-    assert_eq!(e.ok(&["agent", "start", "alpha", &id])["model"], "haiku");
+    assert_eq!(e.ok(&["agent", "start", "alpha", &id])["model"], "sonnet");
     let launch = e.calls("claude").into_iter().find(|a| a.contains(&"--bg".to_string())).unwrap();
     assert!(launch.windows(2).any(|w| w == ["--permission-mode", "default"]), "{launch:?}");
+    assert!(!launch.iter().any(|arg| arg == "--effort"), "{launch:?}");
 }
 
 #[test]
@@ -3925,11 +3929,11 @@ fn two_code_hosts_never_share_an_approval() {
     assert_eq!(shown["ref"], "forge:beta#7");
     for c in [&land, &gh] {
         assert_eq!(e.pretool(c), "deny");
+
         assert_eq!(asks(c), "");
     }
     e.ok(&["action", "done", &id]);
     assert!(action(&e, &id)["merge_command"].is_null());
-
 }
 
 /// The same life of a task as on Beads, for a project whose tasks live in another system. Nobody says so: it is found.
@@ -5721,7 +5725,6 @@ fn a_permission_prompt_is_answered_in_the_app_or_in_the_terminal() {
 fn on_copilot(name: &str) -> Env {
     let e = Env::new(name);
     e.ok(&["config", "set", "mu.agent_provider", "copilot"]);
-    e.ok(&["config", "set", "providers.copilot.model", "gpt-6-luna"]);
     e
 }
 
@@ -5734,12 +5737,14 @@ fn copilot_sessions(e: &Env) -> Vec<Value> {
 #[test]
 fn a_copilot_worker_is_started_messaged_asked_parked_and_resumed() {
     let e = on_copilot("copilot");
+    assert_eq!(e.ok(&["agent", "models"])["models"], json!([{"model": "auto", "efforts": []}, {"model": "gpt-6-luna", "efforts": ["low", "high"]}]));
     let id = e.new_task("On Copilot");
-    let s = e.ok(&["agent", "start", "alpha", &id, "--note", "Begin with the docs"]);
+    let s = e.ok(&["agent", "start", "alpha", &id, "--note", "Begin with the docs", "--model", "gpt-6-luna", "--effort", "high"]);
     let session = s["session_id"].as_str().unwrap().to_string();
     assert_eq!((s["agent"].as_str(), s["model"].as_str()), (Some("copilot"), Some("gpt-6-luna")));
     assert_eq!(e.issue(&id)["metadata"]["exec_thread"], format!("copilot:{session}"));
     let one = || copilot_sessions(&e)[0].clone();
+    assert_eq!(one()["options"]["inference"]["reasoningEffort"], "high");
     let state = || e.ok(&["agent", "list", "--json", "--fresh"])["agents"][0]["live"].as_str().unwrap().to_string();
     let list = |k: &str| one()[k].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
     let tell = |text: &str| assert_eq!(e.ok(&["agent", "tell", "alpha", &id, text])["accepted"], true);
@@ -6094,6 +6099,7 @@ fn a_copilot_worker_that_cannot_run_as_asked_is_not_started() {
     };
     refused(&["--model", "gpt-9"], "has no model 'gpt-9' - it has auto, gpt-6-luna");
     refused(&["--model", "claude-haiku-5.5"], "has no model 'claude-haiku-5.5'");
+    refused(&["--model", "gpt-6-luna", "--effort", "max"], "has no thinking level 'max' - it has low, high");
     // Copilot would run the hooks of a repository there
     e.close_to_edit();
     std::fs::write(e.mock.join("copilot.json"), json!({"sessions": [], "untrusted": [fwd(&e.ws)]}).to_string()).unwrap();
@@ -6125,7 +6131,6 @@ fn copilot_permissions_follow_the_setting() {
 fn on_codex(name: &str) -> Env {
     let e = Env::new(name);
     e.ok(&["config", "set", "mu.agent_provider", "codex"]);
-    e.ok(&["config", "set", "providers.codex.model", "gpt-6-luna"]);
     e
 }
 
@@ -6177,12 +6182,14 @@ impl OnCodex<'_> {
 #[test]
 fn a_codex_worker_is_started_messaged_asked_parked_and_resumed() {
     let e = on_codex("codex");
+    assert_eq!(e.ok(&["agent", "models"])["models"], json!([{"model": "gpt-6.2-sol", "efforts": ["low", "ultra"]}, {"model": "gpt-6-luna", "efforts": ["low", "high"]}]));
     let id = e.new_task("On Codex");
-    let s = e.ok(&["agent", "start", "alpha", &id, "--note", "Begin with the docs"]);
+    let s = e.ok(&["agent", "start", "alpha", &id, "--note", "Begin with the docs", "--model", "gpt-6-luna", "--effort", "high"]);
     let session = s["session_id"].as_str().unwrap().to_string();
     assert_eq!((s["agent"].as_str(), s["model"].as_str()), (Some("codex"), Some("gpt-6-luna")));
     assert_eq!(e.issue(&id)["metadata"]["exec_thread"], format!("codex:{session}"));
     let w = OnCodex(&e, id.clone());
+    assert_eq!(w.thread()["turns"][0]["effort"], "high");
     w.idle();
     assert_eq!(w.thread()["name"], id.as_str());
     let instructions = w.thread()["opened"][0]["developerInstructions"].as_str().unwrap().to_string();
@@ -6638,9 +6645,7 @@ fn a_codex_worker_that_cannot_run_as_asked_is_not_started() {
         assert_eq!(e.issue(&id)["status"], "open");
     };
     refused(&["--model", "gpt-9"], "has no model 'gpt-9' - it has gpt-6.2-sol, gpt-6-luna");
-    e.ok(&["config", "set", "providers.codex.effort", "ultra"]);
-    refused(&[], "has no thinking level 'ultra' - it has low, high");
-    e.ok(&["config", "unset", "providers.codex.effort"]);
+    refused(&["--model", "gpt-6-luna", "--effort", "ultra"], "has no thinking level 'ultra' - it has low, high");
     set_codex(&e, |v| v["signed_out"] = json!(true));
     refused(&[], "run `codex login`");
     set_codex(&e, |v| v["signed_out"] = json!(false));

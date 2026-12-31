@@ -182,12 +182,12 @@ pub(super) mod tests {
     #[test]
     fn a_providers_setting_has_a_block_for_all_projects_and_one_in_a_project() {
         let cli = crate::adapters::default_agent().id();
-        let (all, before, after) = ch(None, "providers.claude.model", "set", Some("opus")).unwrap();
-        assert_eq!((before, after, &all["providers"]), (Value::Null, json!("opus"), &json!({cli: {"model": "opus"}})));
-        let (one, _, after) = ch(Some("a"), "providers.claude.model", "set", Some("haiku")).unwrap();
-        assert_eq!((after, &one["projects"][0]["providers"], &one["providers"]), (json!("haiku"), &json!({cli: {"model": "haiku"}}), &Value::Null));
+        let (all, before, after) = ch(None, "providers.claude.permission_mode", "set", Some("auto")).unwrap();
+        assert_eq!((before, after, &all["providers"]), (Value::Null, json!("auto"), &json!({cli: {"permission_mode": "auto"}})));
+        let (one, _, after) = ch(Some("a"), "providers.claude.permission_mode", "set", Some("plan")).unwrap();
+        assert_eq!((after, &one["projects"][0]["providers"], &one["providers"]), (json!("plan"), &json!({cli: {"permission_mode": "plan"}}), &Value::Null));
         // the last one takes its block along
-        let t = resolve(Some("a"), "providers.claude.model").unwrap();
+        let t = resolve(Some("a"), "providers.claude.permission_mode").unwrap();
         let mut back = one;
         apply(&mut back, &t, &Op::Unset).unwrap();
         assert_eq!(back, parse_cfg(YAML).unwrap());
@@ -208,7 +208,7 @@ pub(super) mod tests {
             (None, "providers.nobody.model", "opus"),
             (Some("a"), "providers.claude.coordinator_model", "opus"),
             (Some("a"), "providers.beads.prefix", "x"),
-            (Some("zzz"), "providers.claude.model", "opus"),
+            (Some("zzz"), "providers.claude.permission_mode", "auto"),
             (None, "mu.context_limit", "250000"),
             (None, "mu.context_limit", "many"),
             (None, "mu_repo", "no-slash"),

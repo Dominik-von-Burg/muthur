@@ -13,7 +13,7 @@ mod usage;
 use connection::{text_of, CallError, Connection, Opened, Version, CLIENT, TERMINAL};
 use hooks::Standing;
 use mu_core::agent_cli::*;
-use mu_core::provider::{self, Field, Icon, Kind, Provider, Values};
+use mu_core::provider::{Field, Icon, Kind, Provider, Values};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -83,7 +83,6 @@ fn shared() -> &'static Server {
 }
 
 const NAME: &str = "OpenAI Codex";
-const EFFORT: &str = "effort";
 const PERMISSIONS: &str = "permissions";
 
 /// Codex's features that no session of MUTHUR has. With the first one a model types into a program that runs, which asks nobody; the
@@ -94,21 +93,6 @@ const MODELS: Kind = Kind::Choice { options: &["gpt-6.2-sol", "gpt-6.2-astra", "
 const LEVELS: Kind = Kind::Choice { options: &["low", "medium", "high", "xhigh", "max", "ultra"], other: false };
 
 const SETTINGS: &[Field] = &[
-    Field::new(
-        MODEL,
-        "Worker model",
-        "Experimental: not tried with a real Codex account yet. The code of a project that runs on Codex goes to OpenAI. This is the model of a worker when MUTHUR chose none for its task, by its id in Codex. Not set: the one chosen in Codex.",
-        MODELS,
-    )
-    .per_project()
-    .check(model_id),
-    Field::new(
-        EFFORT,
-        "Worker thinking level",
-        "How long a worker's model thinks; not every model has every level. Not set: the one chosen in Codex.",
-        LEVELS,
-    )
-    .per_project(),
     Field::new(
         PERMISSIONS,
         "Worker permissions",
@@ -335,13 +319,22 @@ impl Codex {
     }
 
     /// Err: no session can run as asked. Nothing was started, and it may be tried again.
-    fn check(&self, c: &Connection, values: &Values, model: &str) -> Result<(), String> {
+    fn check(&self, c: &Connection, model: &str, effort: Option<&str>) -> Result<(), String> {
         signed_in(c)?;
-        has_model(c, model, values.text(EFFORT))
+        has_model(c, model, effort)
     }
 
     /// What `start` and `resume` have in common once the session `v` is there: check it, then its first message.
-    fn begin(&self, c: &Connection, v: &Value, mut o: Opened, values: &Values, prompt: &str, register: Option<&dyn Fn(&str) -> Result<(), String>>) -> Result<String, AgentError> {
+    fn begin(
+        &self,
+        c: &Connection,
+        v: &Value,
+        mut o: Opened,
+        values: &Values,
+        effort: Option<&str>,
+        prompt: &str,
+        register: Option<&dyn Fn(&str) -> Result<(), String>>,
+    ) -> Result<String, AgentError> {
         let id = v["thread"]["id"].as_str().unwrap_or("").to_string();
         if id.is_empty() {
             return Err(AgentError::Failed(format!("{NAME} does not say which session it opened")));
@@ -363,12 +356,16 @@ impl Codex {
             }
             Ok(())
         });
-        ready.and_then(|_| message(c, &id, writes, values.text(EFFORT), prompt).map_err(|e| e.text())).map_err(|e| {
+        ready.and_then(|_| message(c, &id, writes, effort, prompt).map_err(|e| e.text())).map_err(|e| {
             c.close(&id).ok();
             AgentError::Failed(e)
         })?;
         Ok(id)
     }
+}
+
+fn model_efforts(m: &Value) -> impl Iterator<Item = &str> {
+    m["supportedReasoningEfforts"].as_array().into_iter().flatten().filter_map(|e| e["reasoningEffort"].as_str())
 }
 
 /// Err: this Codex does not have the model, or the model not this thinking level.
@@ -382,9 +379,9 @@ fn has_model(c: &Connection, model: &str, effort: Option<&str>) -> Result<(), St
         let ids: Vec<&str> = all.iter().filter(|m| m["hidden"] != true).filter_map(|m| m["id"].as_str()).collect();
         return Err(format!("this {NAME} has no model '{model}' - it has {}", ids.join(", ")));
     };
-    let levels: Vec<&str> = m["supportedReasoningEfforts"].as_array().into_iter().flatten().filter_map(|e| e["reasoningEffort"].as_str()).collect();
+    let levels: Vec<&str> = model_efforts(m).collect();
     match effort {
-        Some(e) if !levels.is_empty() && !levels.contains(&e) => Err(format!("the model '{model}' has no thinking level '{e}' - it has {}", levels.join(", "))),
+        Some(e) if !levels.contains(&e) => Err(format!("the model '{model}' has no thinking level '{e}' - it has {}", levels.join(", "))),
         _ => Ok(()),
     }
 }
@@ -441,9 +438,17 @@ impl AgentCli for Codex {
     fn abilities(&self) -> Abilities {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
     }
+    fn worker_models(&self) -> Result<Option<Vec<WorkerModel>>, String> {
+        let c = self.server()?;
+        signed_in(&c)?;
+        let models = pages(&c, "model/list", json!({"includeHidden": false})).map_err(CallError::text)?;
+        Ok(Some(models.iter().filter(|m| m["hidden"] != true).filter_map(|m| Some(WorkerModel { model: m["id"].as_str()?.into(), efforts: model_efforts(m).map(str::to_string).collect() })).collect()))
+    }
+
     fn wording(&self) -> Wording {
         Wording {
             models: "gpt-6.2-sol|gpt-6.2-astra|gpt-6-luna",
+            model_help: "Use mu agent models for the signed-in account’s model and thinking-level combinations.",
             message: "mu agent tell",
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
             idle_notice: "`mu agent list` shows it as idle",
@@ -484,7 +489,7 @@ impl AgentCli for Codex {
     fn start(&self, spec: &StartSpec) -> Result<Started, AgentError> {
         let c = self.server().map_err(AgentError::NothingChanged)?;
         let own = hooks::own(spec.settings).map_err(AgentError::NothingChanged)?;
-        self.check(&c, spec.values, spec.model).map_err(AgentError::NothingChanged)?;
+        self.check(&c, spec.model, spec.effort).map_err(AgentError::NothingChanged)?;
         let mut o = options(&c, spec.cwd).map_err(|e| AgentError::NothingChanged(e.text()))?;
         if !spec.model.is_empty() {
             o["model"] = json!(spec.model);
@@ -493,7 +498,7 @@ impl AgentCli for Codex {
             CallError::Said(e) => AgentError::NothingChanged(e),
             CallError::Lost(e) => AgentError::Failed(e),
         })?;
-        let session_id = self.begin(&c, &v, Opened { name: spec.name.into(), cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, spec.prompt, Some(spec.register))?;
+        let session_id = self.begin(&c, &v, Opened { name: spec.name.into(), cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, spec.effort, spec.prompt, Some(spec.register))?;
         Ok(Started { session_id, short_id: String::new() })
     }
 
@@ -515,7 +520,7 @@ impl AgentCli for Codex {
         }
         let own = hooks::own(spec.settings).map_err(AgentError::NothingChanged)?;
         // it keeps its model
-        self.check(&c, spec.values, "").map_err(AgentError::NothingChanged)?;
+        self.check(&c, "", None).map_err(AgentError::NothingChanged)?;
         let mut o = options(&c, spec.cwd).map_err(|e| AgentError::NothingChanged(e.text()))?;
         (o["threadId"], o["excludeTurns"]) = (json!(id), json!(true));
         let v = c.call("thread/resume", o).map_err(|e| match e {
@@ -523,7 +528,7 @@ impl AgentCli for Codex {
             CallError::Lost(e) => AgentError::Failed(e),
         })?;
         let name = v["thread"]["name"].as_str().unwrap_or("").to_string();
-        self.begin(&c, &v, Opened { name, cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, spec.prompt, None).map(drop)
+        self.begin(&c, &v, Opened { name, cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, None, spec.prompt, None).map(drop)
     }
 
     fn hook_wakes(&self) -> bool {

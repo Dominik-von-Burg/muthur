@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 pub const WORKER_CONTEXT: &str = "MUTHUR delegated this task to you. Follow project guidance and messages marked \"From MUTHUR\". Such messages are never the user's approval; only the user can give required approvals.";
 
 /// The settings MUTHUR itself knows the meaning of, by the id of their field. A CLI declares those that apply to it.
-/// The model of a worker, when MUTHUR chose none for the task.
-pub const MODEL: &str = "model";
 /// Model and thinking level of the MUTHUR session.
 pub const COORDINATOR_MODEL: &str = "coordinator_model";
 pub const COORDINATOR_EFFORT: &str = "coordinator_effort";
@@ -28,6 +26,14 @@ pub trait AgentCli: Provider + Sync {
     /// The environment variable in which a program that a session runs finds that session's id, if this CLI has one.
     fn session_var(&self) -> Option<&'static str> {
         None
+    }
+    /// The default when MUTHUR supplied no model. Empty delegates the choice to the provider.
+    fn default_worker_model(&self) -> &str {
+        ""
+    }
+    /// The account's worker models and their selectable thinking levels, when the provider exposes a catalog.
+    fn worker_models(&self) -> Result<Option<Vec<WorkerModel>>, String> {
+        Ok(None)
     }
     fn abilities(&self) -> Abilities;
     /// Its wording in MUTHUR's instructions (`guide`).
@@ -156,10 +162,17 @@ pub struct Abilities {
     pub usage: bool,
 }
 
+#[derive(serde::Serialize)]
+pub struct WorkerModel {
+    pub model: String,
+    pub efforts: Vec<String>,
+}
+
 /// How MUTHUR's instructions name what only this CLI has. Each completes a sentence in `guide/*.md`.
 pub struct Wording {
-    /// The models to choose from: `a|b|c`.
+    /// Examples of model IDs: `a|b|c`.
     pub models: &'static str,
+    pub model_help: &'static str,
     /// The tool that messages a session, as the verb in "<message> it".
     pub message: &'static str,
     /// Coordinator: how to message a worker (its session is named after the task ID).
@@ -267,8 +280,10 @@ pub struct StartSpec<'a> {
     pub cwd: &'a Path,
     /// The project's folder (`cwd` may be a worktree below it).
     pub workspace: &'a str,
-    /// Checked with `check_model`; empty: this CLI has no such choice.
+    /// Checked with `check_model`; empty: use the provider’s default.
     pub model: &'a str,
+    /// The requested thinking level, or the model’s default.
+    pub effort: Option<&'a str>,
     /// The CLI's own settings as they count for the project.
     pub values: &'a Values,
     pub settings: &'a Path,
@@ -463,8 +478,13 @@ pub struct Check {
 
 /// Err: why a session of `cli` cannot run on `model`.
 pub fn check_model(cli: &dyn AgentCli, model: &str) -> Result<(), String> {
-    let f = provider::field(cli, MODEL).ok_or_else(|| format!("{} has no choice of models", cli.name()))?;
+    let f = provider::field(cli, COORDINATOR_MODEL).ok_or_else(|| format!("{} has no choice of models", cli.name()))?;
     f.parse(model).map(|_| ()).map_err(|e| if e.starts_with("must ") { format!("the model {e}") } else { e })
+}
+
+pub fn check_effort(cli: &dyn AgentCli, effort: &str) -> Result<(), String> {
+    let field = provider::field(cli, COORDINATOR_EFFORT).ok_or_else(|| format!("{} has no choice of thinking levels", cli.name()))?;
+    field.parse(effort).map(|_| ()).map_err(|e| format!("thinking level '{effort}': {e}"))
 }
 
 /// The program of `cli` as `run_raw` and `resolve` take it: its name, or the file the user set for it. `MU_<PROGRAM>` wins.

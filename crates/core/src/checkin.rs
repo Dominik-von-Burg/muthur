@@ -425,7 +425,7 @@ fn startup_with(cli: &Agents<'static>, ctx: &Ctx, dry: bool) -> Result<Value, St
                 if dry {
                     out.done.push(format!("would restart {task} ({pid}): its worker never began its prompt"));
                 } else {
-                    let a = agents::StartArgs { project: pid, task, note: None, model: None, replace: true, restart: true };
+                    let a = agents::StartArgs { project: pid, task, note: None, model: None, effort: None, replace: true, restart: true };
                     match agents::start_with(cli, ctx, &a) {
                         Ok(v) if v["waiting"] == true => out.done.push(format!("{task} ({pid}): its worker never began its prompt; the new start is {}", s(&v, "reason"))),
                         Ok(_) => out.done.push(format!("restarted {task} ({pid}): its worker never began its prompt")),

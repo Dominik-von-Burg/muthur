@@ -392,10 +392,12 @@ pub fn problems(cfg: &Value) -> Vec<(String, String)> {
             if !block.is_null() && !block.is_object() {
                 out.push((format!("providers.{id}{} in projects.yaml has no effect: it holds no settings", of(project)), by_hand()));
             }
+            let agent = crate::adapters::agent(id).is_some();
             for key in block.as_object().into_iter().flatten().map(|(k, _)| k) {
                 let remove = format!("mu config unset {flag}providers.{id}.{key}");
                 match field(p, key) {
                     None if RESERVED.contains(&key.as_str()) => {}
+                    None if agent && matches!(key.as_str(), "model" | "effort") => {} // obsolete worker defaults
                     Some(f) if f.entry.is_none() && (project.is_none() || f.per_project) => {}
                     Some(Field { entry: Some(k), .. }) => out.push((format!("providers.{id}.{key}{} in projects.yaml has no effect: it is `{k}` in the entry of a project", of(project)), remove)),
                     Some(_) => out.push((format!("providers.{id}.{key}{} in projects.yaml has no effect: it is the same for all projects", of(project)), remove)),
@@ -403,7 +405,6 @@ pub fn problems(cfg: &Value) -> Vec<(String, String)> {
                 }
             }
             let switch = &block[ENABLED];
-            let agent = crate::adapters::agent(id).is_some();
             if agent {
                 if !switch.is_null() {
                     out.push((
@@ -574,15 +575,14 @@ mod tests {
     #[test]
     fn what_is_wrong_in_the_file_is_reported_once_with_a_way_out() {
         let agent = crate::adapters::default_agent().id();
-        let block = json!({"model": "no such; model", "colour": "red"});
+        let block = json!({"model": "no such; model", "effort": false, "colour": "red"});
         let cfg = json!({"providers": {agent: block, "gone": {}}, "projects": [{"id": "a", "providers": {agent: {"model": "opus", "coordinator_model": "opus"}}}]});
         let all = problems(&cfg);
-        assert_eq!(all.len(), 4, "{all:#?}");
+        assert_eq!(all.len(), 3, "{all:#?}");
         let has = |what: &str, fix: &str| all.iter().any(|(w, f)| w.contains(what) && f.contains(fix));
         assert!(has("no such provider", "remove"), "{all:#?}");
         assert!(has(".colour in", &format!("unset providers.{agent}.colour")), "{all:#?}");
         assert!(has(".coordinator_model of project a", &format!("unset --project a providers.{agent}.coordinator_model")), "{all:#?}");
-        assert!(has(".model unknown", &format!("set providers.{agent}.model")), "{all:#?}");
         assert!(problems(&json!({"projects": [{"id": "a"}]})).is_empty());
         let no_blocks = problems(&json!({"providers": {agent: "opus"}, "projects": [{"id": "a", "providers": "x"}, {"id": "b", "providers": {agent: null}}]}));
         let said: Vec<&str> = no_blocks.iter().map(|(w, _)| w.split(" in projects.yaml").next().unwrap()).collect();

@@ -34,10 +34,6 @@ const MODELS: &[&str] = &["haiku", "sonnet", "opus", "fable"];
 const PERMISSION_MODE: &str = "permission_mode";
 
 const SETTINGS: &[Field] = &[
-    Field::new(MODEL, "Worker model", "The model of a worker when MUTHUR chose none for its task: haiku, sonnet, opus, fable or a full claude-... id.", Kind::Choice { options: MODELS, other: true })
-        .default("sonnet")
-        .per_project()
-        .check(known_model),
     Field::new(
         PERMISSION_MODE,
         "Worker permissions",
@@ -94,9 +90,14 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
     fn abilities(&self) -> Abilities {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
     }
+    fn default_worker_model(&self) -> &str {
+        "sonnet"
+    }
+
     fn wording(&self) -> Wording {
         Wording {
-            models: "haiku|sonnet|opus",
+            models: "haiku|sonnet|opus|fable",
+            model_help: "Claude Code resolves aliases and account limits. See https://code.claude.com/docs/en/model-config#adjust-effort-level for supported combinations.",
             message: "SendMessage",
             send: "`SendMessage` to the session named after the task ID; `ListAgents` shows it",
             idle_notice: "`SendMessage` with `notify_when_idle` for its session",

@@ -27,7 +27,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("ask", "put a question or approval in front of the user"),
     ("respond", "record the user's own answer, on their explicit word only"),
     ("action", "what the user answered and approved: list, request a PR approval"),
-    ("agent", "workers: start or wake, stop, list, message one"),
+    ("agent", "workers: start or wake, stop, list, message one, see model options"),
     ("task", "the queue: add a task, change the order, hold one, pause all"),
     ("issue", "tasks that are issues of a repository: read, note, close"),
     ("recurring", "recurring duties and their occurrences"),
@@ -166,6 +166,7 @@ pub fn topic(name: &str) -> Option<&'static str> {
 const NEUTRAL: &[(&str, &str)] = &[
     ("agent", "background agent"),
     ("models", "model"),
+    ("model_help", "Run mu agent models while MUTHUR is running to see the provider’s options."),
     ("send", "Message the session named after the task ID with your agent CLI."),
     ("idle_notice", "ask your agent CLI to tell you when its session is idle"),
     ("attach", "opened with the agent CLI"),
