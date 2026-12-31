@@ -2,7 +2,7 @@ A request is one exchange with the user: a question, an approval, a pull request
 told you to do. It is pending, then answered, then resolved; or withdrawn while it was pending. It never changes and never reopens.
 
 Ask       mu ask <project> <task> --question "..." --context "..." [--options '[...]' --recommend <key>] [--file <what it is about>]
-          Give the user sufficient context to decide. --file can attach useful material (repeat for several; a page needs its --name right after it).
+          Give the user sufficient context to decide, and options with --recommend unless truly open. --file can attach useful material (repeat for several; a page needs its --name right after it).
 Approve   mu ask ... --approval --action "<type>: <exact target and version>" for an outward-facing action. The yes covers exactly that
           scope and content, once. It is no tool permission and no proof that it happened. A pull request: mu help merges.
 Answer    Each answer reaches you by itself, with its question; mu action list --pending has them all. Any response ends the request, also
