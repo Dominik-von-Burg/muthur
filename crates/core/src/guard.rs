@@ -349,12 +349,23 @@ fn own_program(program: &str, mu_dir: &Path, verified_mu: bool) -> bool {
     program == paths::slashes(&mu_dir.join(crate::cmd::platform::MU).to_string_lossy())
 }
 
-/// Check the hook's PATH, not the service's. The packaged CLI must exist and the first entry must be its folder.
-pub fn verifies_mu_path(bin: &Path, path_first: Option<&Path>) -> bool {
-    let Some(first) = path_first.filter(|p| p.is_absolute()) else { return false };
+/// Check the hook's PATH independently of the service environment.
+pub fn verifies_mu_path(bin: &Path, hook_path: &[PathBuf]) -> bool {
     let Ok(bin_path) = paths::canonical(bin) else { return false };
-    paths::canonical(first).is_ok_and(|p| p == bin_path)
-        && bin.join(crate::cmd::platform::MU).symlink_metadata().is_ok_and(|m| m.is_file())
+    let mu = crate::cmd::platform::MU;
+    for entry in hook_path {
+        if !entry.is_absolute() {
+            return false;
+        }
+        let Ok(folder) = paths::canonical(entry) else { return false };
+        if folder == bin_path {
+            return bin.join(mu).symlink_metadata().is_ok_and(|m| m.is_file());
+        }
+        if !crate::platform::clear_mu_prefix(&folder, mu) {
+            return false;
+        }
+    }
+    false
 }
 
 /// Native settings can also allow mu, so refuse a mismatched PATH before returning to the provider.
@@ -753,9 +764,9 @@ mod tests {
         std::fs::remove_file(home.join("mu.bat")).unwrap();
         let dir = home.join("bin");
         let bare = run(&format!("{mu} status"), &home);
-        assert!(!super::verifies_mu_path(&dir, None));
-        assert!(!super::verifies_mu_path(&dir, Some(&home)));
-        assert!(super::verifies_mu_path(&dir, Some(&dir)));
+        assert!(!super::verifies_mu_path(&dir, &[]));
+        assert!(!super::verifies_mu_path(&dir, std::slice::from_ref(&home)));
+        assert!(super::verifies_mu_path(&dir, std::slice::from_ref(&dir)));
         assert!(super::wrong_mu_path(&bare, false));
         assert!(!super::wrong_mu_path(&bare, true));
         assert!(unasked(&bare, &dir, &[], true));

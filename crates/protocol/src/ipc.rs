@@ -61,8 +61,8 @@ pub struct Message {
     /// The session the caller runs in, as its environment says: every variable that ends in `SESSION_ID`. The core knows from the
     /// agent CLI which one counts.
     pub sessions: BTreeMap<String, String>,
-    /// The hook process’s first PATH entry. The service has its own environment.
-    pub path_first: Option<PathBuf>,
+    /// The hook process’s ordered PATH entries. The service has its own environment.
+    pub hook_path: Vec<PathBuf>,
 }
 
 impl Message {
@@ -70,12 +70,12 @@ impl Message {
         let sessions = std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).filter(|(k, _)| k.ends_with("SESSION_ID")).collect();
         // a fresh `RandomState` is random in every process
         let random = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), std::time::SystemTime::now());
-        let path_first = if matches!(&request, Request::Hook(_)) {
-            std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).next())
+        let hook_path = if matches!(&request, Request::Hook(_)) {
+            std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default()
         } else {
-            None
+            Vec::new()
         };
-        Message { protocol: PROTOCOL, request, cwd, input, caller: format!("{}-{random:016x}", std::process::id()), sessions, path_first }
+        Message { protocol: PROTOCOL, request, cwd, input, caller: format!("{}-{random:016x}", std::process::id()), sessions, hook_path }
     }
 }
 

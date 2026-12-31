@@ -262,7 +262,7 @@ fn on_pretool(cli: &dyn AgentCli, home: &Path, s: &Session, input: &HookInput, c
         return Ok(Some(Answer::Deny(r)));
     }
     let bin = home.join("bin");
-    let verified_mu = guard::verifies_mu_path(&bin, caller.path_first.as_deref());
+    let verified_mu = guard::verifies_mu_path(&bin, &caller.hook_path);
     if guard::wrong_mu_path(call, verified_mu) {
         return Ok(Some(Answer::Deny("MUTHUR cannot verify mu on PATH. Restart the coordinator.".into())));
     }
@@ -629,7 +629,7 @@ mod tests {
         std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join(crate::cmd::platform::MU), "").unwrap();
         let mut caller = Caller::default();
-        caller.path_first = Some(bin);
+        caller.hook_path = vec![bin];
         let cli = adapters::default_agent();
         let from_coordinator = |event: &str, input: &Value, mu: bool, cfg: &Value| {
             super::handle_as(cli, &h, &cli.read_event(event, input), cfg, mu, &caller)
@@ -712,7 +712,7 @@ mod tests {
         let ruled = |cmd: &str| rules.iter().any(|r| cmd == r || cmd.starts_with(&format!("{r} ")));
         let s = Session { session_id: "c1".into(), role: sessions::COORDINATOR.into(), ..Default::default() };
         let mut caller = Caller::default();
-        caller.path_first = Some(dir.clone());
+        caller.hook_path = vec![dir.clone()];
         let yes = |call: ToolCall| {
             matches!(on_pretool(cli, &h, &s, &HookInput { session_id: "c1".into(), log: String::new(), event: Event::Other }, &call, &json!({"mu_repo": "acme/muthur"}), &caller), Ok(Some(Answer::Allow(_))))
         };
