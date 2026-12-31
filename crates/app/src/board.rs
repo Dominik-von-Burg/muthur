@@ -1,7 +1,7 @@
 //! The four groups of the window and the due duties of the titlebar, built from MUTHUR's projection and what the window did locally. Pure: no egui here.
 //!
 //! - Needs you: what waits on the user: open questions, approvals and PR reviews (re-approvals after a refused merge or a
-//!   new head included), commands of workers that their agent CLI's safety check refused ("Allow once"), and actions that
+//!   new head included), native permission prompts from workers, and actions that
 //!   failed and need a retry or a check. Never a task that waits to be started: that
 //!   is in the Queue, with the reason when its start failed. Nor a due duty: it shows only in the titlebar's Scheduled.
 //! - Answered: what you decided (Sending, With MUTHUR, Done), newest first. Completed answers stay until
@@ -60,8 +60,7 @@ pub enum What {
     /// An action that failed or is blocked: retry it, check its result, or clear it once MUTHUR reported on it.
     Blocked(Arc<Request>),
     Due(DueItem),
-    /// A worker's call that needs the user's permission: it waits at a prompt, or its agent CLI's safety check refused it
-    /// (then it stays until an "Allow once" was used).
+    /// A worker's native permission prompt
     Permission(mu_core::desktop::Permission),
     /// An answer of this window that MUTHUR does not show as an action yet.
     Sending {
@@ -392,30 +391,23 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
         });
     }
     for r in i.permissions {
-        let (group, tag, detail) = if r.permit.allowed() { (Group::Answered, "Allowed once", "You: allow once".to_string()) } else { (Group::Need, "Permission", r.permit.task.clone()) };
-        let e = Entry {
+        b.need.push(Entry {
             key: format!("permit:{}", r.permit.id),
-            group,
+            group: Group::Need,
             repo: r.permit.project.clone(),
             source: String::new(),
             system: None,
             by: None,
             reference: r.permit.task.clone(),
-            tag: tag.into(),
+            tag: "Permission".into(),
             warn: false,
-            title: match (r.permit.prompt, r.permit.tool.as_str()) {
-                (true, "Bash" | "PowerShell") => format!("May it run {}", mu_core::permit::short(&r.permit.text)),
-                (true, tool) => format!("May it use {tool}"),
-                (false, _) => format!("Refused: {}", mu_core::permit::short(&r.permit.text)),
+            title: match r.permit.tool.as_str() {
+                "Bash" | "PowerShell" => format!("May it run {}", mu_core::permit::short(&r.permit.text)),
+                tool => format!("May it use {tool}"),
             },
-            detail,
+            detail: r.permit.task.clone(),
             what: What::Permission(r.clone()),
-        };
-        if r.permit.allowed() {
-            b.answered.push(e)
-        } else {
-            b.need.push(e)
-        }
+        });
     }
     let mut actions: Vec<&Request> = ib.actions.iter().collect();
     // newest first: the journal numbers actions in the order they were recorded
@@ -734,17 +726,13 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_command_needs_you_until_you_allowed_it_once() {
+    fn a_native_permission_prompt_needs_you() {
         let permit =
-            mu_core::permit::Permit { id: "p3".into(), project: "p".into(), task: "p-2".into(), text: "gh workflow run deploy.yml\n-f dry_run=false".into(), allowable: true, ..Default::default() };
-        let mut cmds = [mu_core::desktop::Permission { cli: "Claude Code".into(), permit }];
+            mu_core::permit::Permit { id: "p3".into(), project: "p".into(), task: "p-2".into(), text: "gh workflow run deploy.yml\n-f dry_run=false".into(), tool: "Bash".into(), ..Default::default() };
+        let cmds = [mu_core::desktop::Permission { cli: "Claude Code".into(), permit }];
         let b = build(&snap(Inbox::default()), &Input { permissions: &cmds, ..Default::default() });
         let row = &b.need[0];
-        assert_eq!((row.key.as_str(), row.tag.as_str(), row.reference.as_str(), row.title.as_str()), ("permit:p3", "Permission", "p-2", "Refused: gh workflow run deploy.yml\u{2026}"));
-        cmds[0].permit.expires_at = "2026-12-24T10:00:00Z".into();
-        let b = build(&snap(Inbox::default()), &Input { permissions: &cmds, ..Default::default() });
-        assert!(b.need.is_empty());
-        assert_eq!((b.answered[0].key.as_str(), b.answered[0].tag.as_str()), ("permit:p3", "Allowed once"));
+        assert_eq!((row.key.as_str(), row.tag.as_str(), row.reference.as_str(), row.title.as_str()), ("permit:p3", "Permission", "p-2", "May it run gh workflow run deploy.yml\u{2026}"));
     }
 
     #[test]

@@ -65,10 +65,11 @@ A test makes a session act with `claude mock <short-id|session-id|name> <step>..
 | `crash` | stopped | none (a dead session) |
 | `retire` | last state kept, no process (parked) | none (Claude Code's idle retirement) |
 | `usage` | — | none; one more assistant turn in the transcript |
-| `denied:<command>` | — | PermissionDenied: auto mode refused a Bash command |
-| `paused:<command>` | — | PermissionDenied with an "Auto mode paused" reason: no refusal |
+| `denied:<command>` | — | Simulates a provider denial and prints `denied:<command>` |
+| `paused:<command>` | — | Simulates a provider pause and prints `paused:<command>` |
 | `asks:<command>` | blocked / waiting until the hook answers | PermissionRequest: a permission prompt for a Bash command; the step waits for the hook and prints its answer |
 | `bash:<command>` | — | PreToolUse of a Bash command; the step prints the hook's answer |
+| `permissive:<command>` | — | Simulates a provider that runs a Bash command without prompting and prints `ran:<command>` |
 | `rewake` | busy when a hook exits 2 | the Stop hooks marked `asyncRewake`, which every other step skips (Claude Code leaves them running after the turn); waits for them and prints `<exit code>:<stderr>` |
 
 `claude mock add '<json>'` adds a raw entry (a session MUTHUR did not launch, e.g. for duplicates).

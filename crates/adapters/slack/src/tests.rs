@@ -333,7 +333,7 @@ fn merge(id: &str) -> Value {
 }
 
 fn call(id: &str, command: &str) -> Value {
-    request(id, "permission", json!({"ref": "s1", "digest": "d1", "subject": {"kind": "permission", "prompt": false, "tool": "Bash", "text": command, "reason": "Not on the list", "allowable": true}}))
+    request(id, "permission", json!({"ref": "s1", "digest": "d1", "subject": {"kind": "permission", "prompt": true, "tool": "Bash", "text": command, "reason": "Install dependencies"}}))
 }
 
 impl Served {
@@ -434,7 +434,7 @@ fn every_kind_of_request_is_answered_in_slack() {
     shows(3, &["Approval r3", "Post it?", "The text.", "post: X-1"], &["Approve", "Reject", WORDS]);
     until("the head", || reads(&s.f.message("r6").unwrap().body).contains(HEAD));
     shows(6, &["Approve a merge r6", "The page", "https://github.com/acme/shop/pull/7"], &["Approve"]);
-    shows(7, &["Permission r7", "npm i", "Bash", "Not on the list"], &["Approve", "Reject"]);
+    shows(7, &["Permission r7", "npm i", "Bash", "Install dependencies"], &["Approve", "Reject"]);
 
     let recorded = |id: &str, act: &dyn Fn(&Posted)| {
         let m = s.f.message(id).unwrap();

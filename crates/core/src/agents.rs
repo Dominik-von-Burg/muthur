@@ -1,7 +1,6 @@
 //! Background sessions of an agent CLI as workers: `mu agent start|list|resume|stop`, `mu doctor`.
 //! One session per task attempt. sessions.json only binds sessions to tasks; the CLI (`agent_cli::AgentCli::list`) says
 //! what is alive.
-mod allowed;
 pub mod closing;
 mod doctor;
 #[cfg(test)]
@@ -15,13 +14,11 @@ mod start;
 mod tell;
 mod worktree;
 
-pub use allowed::tell_allowed;
 pub(crate) use list::stop_finished;
 pub use list::{list_from, stop_session, stop_task, stop_with};
 pub use live::{brought_up, current_workers, is_live, joined, live_map, live_mu, session_state, worker_states, Agents};
 pub use provider_change::{change_provider, Change};
 pub(crate) use provider_change::{check_before_mu, check_no_session_elsewhere, hold, hold_for};
-pub use resume::resume_with;
 pub use stalled::{reported, stalled};
 pub(crate) use start::{start_queued, start_ready, stored_id};
 pub use start::{start_with, StartArgs};

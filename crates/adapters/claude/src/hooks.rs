@@ -59,8 +59,6 @@ pub fn reply(a: &Answer) -> Reply {
     }
 }
 
-/// How long the hook after a turn may wait (`asyncRewake` hooks keep their timeout).
-const AFTER_TURN_SECS: u64 = mu_core::permit::WAIT_SECS + 60;
 /// The same for MUTHUR's own session, whose hook waits for the user's answers.
 const WATCH_SECS: u64 = mu_core::watch::WATCH_SECS + 3600;
 /// How long the hook of a permission prompt may run: longer than it waits by itself.
@@ -69,9 +67,6 @@ const PROMPT_SECS: u64 = mu_core::permit::PROMPT_SECS + 3600;
 const GUARD_SECS: u64 = mu_core::cmd::client::HOOK_SECS + 10;
 /// Prompts that are more than a yes or no: the worker's terminal shows what there is to choose.
 const OWN_PROMPTS: [&str; 2] = ["AskUserQuestion", "ExitPlanMode"];
-/// The reason of a call auto mode only held back to look something up: not a refusal (it decides afterwards).
-const PAUSED: [&str; 2] = ["Auto mode paused", "Auto mode did not run this call because it comes after"];
-
 fn call_of(input: &Value, reason: &str) -> Refusal {
     let (tool, ti) = (input["tool_name"].as_str().unwrap_or(""), &input["tool_input"]);
     let text = ti["command"].as_str().map(String::from).unwrap_or_else(|| serde_json::to_string_pretty(ti).unwrap_or_default());
@@ -85,16 +80,6 @@ fn prompt(input: &Value) -> Event {
         return Event::Other;
     }
     Event::Asks(call_of(input, input["tool_input"]["description"].as_str().unwrap_or("").trim()))
-}
-
-/// PermissionDenied: auto mode's classifier refused a tool call.
-fn refusal(input: &Value) -> Event {
-    let reason = input["reason"].as_str().unwrap_or("").trim();
-    let tool = input["tool_name"].as_str().unwrap_or("");
-    if tool.is_empty() || PAUSED.iter().any(|p| reason.starts_with(p)) {
-        return Event::Other;
-    }
-    Event::Refused(call_of(input, reason))
 }
 
 pub fn read_event(name: &str, input: &Value) -> HookInput {
@@ -111,7 +96,6 @@ pub fn read_event(name: &str, input: &Value) -> HookInput {
             _ => Event::Other,
         },
         "session-end" => Event::SessionEnded,
-        "denied" => refusal(input),
         "permission" => prompt(input),
         "after-turn" => Event::AfterTurn,
         _ => Event::Other,
@@ -156,7 +140,7 @@ fn input_paths(input: &Value) -> Vec<String> {
     ["file_path", "path", "notebook_path", "cwd"].iter().filter_map(|k| input[*k].as_str()).filter(|s| !s.is_empty()).map(String::from).collect()
 }
 
-/// Claude settings for a session: state hooks and the PreToolUse hook (the guard of MUTHUR; for a worker it only passes on what the user allowed), no worktree isolation, cross-session messages accepted, no auto memory; MUTHUR also gets the statusline.
+/// Claude settings for a session: state hooks and the PreToolUse hook for MUTHUR’s guard, no worktree isolation, cross-session messages accepted, no auto memory; MUTHUR also gets the statusline.
 fn settings_json(spec: &HookSpec, mu: bool) -> Value {
     let (exe, args) = (spec.exe, spec.hook_args);
     let cmd = |ev: &str| json!([{"hooks": [{"type": "command", "command": format!("\"{exe}\" hook {ev}{args}")}]}]);
@@ -165,31 +149,24 @@ fn settings_json(spec: &HookSpec, mu: bool) -> Value {
         "worktree": {"bgIsolation": "none"}, "crossSessionInbound": "accept",
         // what MUTHUR learns lives in Beads and the learnings log, never in per-folder session memory
         "autoMemoryEnabled": false});
-    // after each turn a background hook waits for what the session has to hear and then wakes it (asyncRewake: exit 2, see
-    // `reply`). MUTHUR: the user's answers and work that stands still, from the start of the session. A worker: their
-    // "Allow once" for a call that auto mode refused
-    let wait = json!({"hooks": [{"type": "command", "command": format!("\"{exe}\" hook after-turn{}{args}", if mu { " --mu" } else { "" }), "asyncRewake": true, "timeout": if mu { WATCH_SECS } else { AFTER_TURN_SECS }}]});
-    for ev in if mu { &["SessionStart", "Stop"][..] } else { &["Stop"] } {
-        v["hooks"][*ev].as_array_mut().expect("set above").push(wait.clone());
+    if mu {
+        let wait = json!({"hooks": [{"type": "command", "command": format!("\"{exe}\" hook after-turn --mu{args}"), "asyncRewake": true, "timeout": WATCH_SECS}]});
+        for ev in ["SessionStart", "Stop"] {
+            v["hooks"][ev].as_array_mut().expect("set above").push(wait.clone());
+        }
     }
     // MUTHUR's own deterministic commands never need a permission prompt (they are the coordination path);
     // everything else keeps Claude Code's normal permission rules
     // workers get the task system and the few commands of mu.exe that are theirs
     let mut allow: Vec<String> = spec.agent_commands.iter().map(|c| format!("Bash({c}:*)")).collect();
     // MUTHUR's guard knows it guards a MUTHUR (--mu): a session with MUTHUR's settings that is not the registered MUTHUR is denied (chief#66)
-    let pretool = if mu { format!("\"{exe}\" hook pretool --mu{args}") } else { format!("\"{exe}\" hook pretool{args}") };
-    let mut pretool = json!({"type": "command", "command": pretool});
     if mu {
-        // a guard that is missing, crashes or runs out of time denies too (Claude Code 2.1.295 and later; before, such a call went through)
-        pretool["onFailure"] = json!("block");
-        pretool["timeout"] = json!(GUARD_SECS);
+        let pretool = json!({"type": "command", "command": format!("\"{exe}\" hook pretool --mu{args}"), "onFailure": "block", "timeout": GUARD_SECS});
+        v["hooks"]["PreToolUse"] = json!([{"matcher": "*", "hooks": [pretool]}]);
     }
-    v["hooks"]["PreToolUse"] = json!([{"matcher": if mu { "*" } else { "Bash|PowerShell" }, "hooks": [pretool]}]);
     if !mu {
         // a permission prompt goes to the user's list too: the hook waits for their answer, the terminal shows it as ever
         v["hooks"]["PermissionRequest"] = json!([{"hooks": [{"type": "command", "command": format!("\"{exe}\" hook permission{args}"), "timeout": PROMPT_SECS}]}]);
-        // a call auto mode refused goes to the user's list
-        v["hooks"]["PermissionDenied"] = cmd("denied");
     }
     if mu {
         // what a command may have changed is read once it is over; the session does not wait for this hook
@@ -310,10 +287,9 @@ mod tests {
         assert_eq!(w["autoMemoryEnabled"], false);
         assert!(w.get("statusLine").is_none());
         assert_eq!(w["permissions"]["allow"], json!(["Bash(bd:*)"]), "workers never get mu.exe");
-        assert_eq!(w["hooks"]["PreToolUse"][0]["matcher"], "Bash|PowerShell");
         assert_eq!(w["hooks"]["PermissionRequest"][0]["hooks"][0], json!({"type": "command", "command": "\"C:/x/mu.exe\" hook permission", "timeout": 86400}));
-        assert_eq!(w["hooks"]["PermissionDenied"][0]["hooks"][0]["command"], "\"C:/x/mu.exe\" hook denied");
-        assert_eq!(w["hooks"]["Stop"][1]["hooks"][0], json!({"type": "command", "command": "\"C:/x/mu.exe\" hook after-turn", "asyncRewake": true, "timeout": 3360}));
+        assert!(w["hooks"].get("PreToolUse").is_none() && w["hooks"].get("PermissionDenied").is_none());
+        assert_eq!(w["hooks"]["Stop"].as_array().unwrap().len(), 1);
         assert!(w["hooks"].get("PostToolUse").is_none(), "no message is read");
         let c = settings_json(&spec(), true);
         assert!(c["hooks"].get("PermissionRequest").is_none() && c["hooks"].get("PermissionDenied").is_none());
@@ -328,7 +304,6 @@ mod tests {
         assert_eq!(c["hooks"]["PreToolUse"][0]["matcher"], "*");
         // only the guard denies when it fails; a worker's hook must never hold it up
         assert_eq!(c["hooks"]["PreToolUse"][0]["hooks"][0], json!({"type": "command", "command": "\"C:/x/mu.exe\" hook pretool --mu", "onFailure": "block", "timeout": 30}));
-        assert_eq!(w["hooks"]["PreToolUse"][0]["hooks"][0], json!({"type": "command", "command": "\"C:/x/mu.exe\" hook pretool"}));
         assert_eq!(c["hooks"]["Stop"][0]["hooks"][0]["command"], "\"C:/x/mu.exe\" hook stop");
         // Reading and workflow issues remain coordination permissions; workflow approval never grants merge permission.
         let allow: Vec<&str> = c["permissions"]["allow"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
@@ -409,17 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_call_is_read_and_a_paused_one_is_not() {
-        let denied =
-            |tool: &str, ti: Value, reason: &str| read_event("denied", &json!({"session_id": "s", "cwd": "C:/ws", "tool_name": tool, "tool_input": ti, "tool_use_id": "t1", "reason": reason})).event;
-        let Event::Refused(r) = denied("Bash", json!({"command": "gh workflow run deploy.yml", "description": "Deploy"}), "[Destructive or Unwanted Actions] live run") else { panic!() };
-        assert_eq!((r.tool.as_str(), r.text.as_str(), r.cwd.as_str(), &r.call), ("Bash", "gh workflow run deploy.yml", "C:/ws", &ToolCall::Shell(Some("gh workflow run deploy.yml".into()))));
-        assert!(r.reason.starts_with("[Destructive"));
-        let Event::Refused(r) = denied("mcp__jira__link", json!({"issue": "A-1"}), "no") else { panic!() };
-        assert!(r.call == ToolCall::Connector && r.text.contains("\"issue\": \"A-1\""), "{}", r.text);
-        assert_eq!(denied("Bash", json!({"command": "ls"}), "Auto mode paused this call to read a file first"), Event::Other);
-        assert_eq!(denied("Bash", json!({"command": "ls"}), "Auto mode did not run this call because it comes after a call that is waiting for a lookup."), Event::Other);
-        // a permission prompt, except those with more to choose than yes or no
+    fn native_permission_prompts_are_read() {
         let asks = |tool: &str| read_event("permission", &json!({"session_id": "s", "cwd": "C:/ws", "tool_name": tool, "tool_input": {"command": "npm i", "description": "Install"}})).event;
         assert!(matches!(asks("Bash"), Event::Asks(r) if (r.text.as_str(), r.reason.as_str(), r.cwd.as_str()) == ("npm i", "Install", "C:/ws")));
         assert_eq!((asks("AskUserQuestion"), asks("ExitPlanMode")), (Event::Other, Event::Other));

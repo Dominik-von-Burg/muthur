@@ -296,8 +296,7 @@ output (--json): {agents: [{project, task, title, task_status, session_id, short
   problems: orphan (live session, its task was read and is closed or does not exist), unchecked (live session of a project whose tasks
   could not be read: nothing is concluded and nothing stopped), dead (in_progress task whose session is gone or stopped), parked
   (in_progress task whose session was retired), duplicate (two live sessions for one task), duplicate_mu (more than
-  one live session named muthur), waiting_permission (a permission prompt: the user answers it in the app or in the worker's terminal), refused (its own safety check
-  refused a command: the user allows it once in the app or says yes in the worker's terminal; MUTHUR cannot), not_started (live session that never began working on its prompt), unasked
+  one live session named muthur), waiting_permission (a permission prompt: the user answers it in the app or in the worker's terminal), not_started (live session that never began working on its prompt), unasked
   (blocked task, worker not busy, and no question for the user open or answer on its way).
 Text by default.
 example: mu agent list --json",
@@ -488,18 +487,16 @@ example: mu learn set L-20261216-001 --status open --rule \"Keep Jira drafts loc
 
 const HOOK: &[Cmd] = &[
     (
-        "hook session-start|prompt|stop|notification|session-end|pretool|ran|denied|permission|after-turn",
+        "hook session-start|prompt|stop|notification|session-end|pretool|ran|permission|after-turn",
         "agent CLI hook for MUTHUR-launched sessions (called by the CLI, not by hand)",
         "Reads the hook JSON on stdin and finds the session in state/sessions.json (by session_id, else by a short_id that prefixes it; the full id and transcript path are filled in).
-While MUTHUR does not run (or does not answer), pretool --mu denies the call; permission and a worker's after-turn wait and connect again; every other event prints nothing and exits 0.
+While MUTHUR does not run (or does not answer), pretool --mu denies the call; permission waits and connects again; every other event prints nothing and exits 0.
 Unknown sessions: prints nothing, never blocks, except pretool --mu (the guard in MUTHUR's settings): a session with MUTHUR's settings that is not the registered MUTHUR is denied every tool. A failed hook prints nothing too (the error goes to state/hook.log), except pretool --mu, which then denies (fails closed). Updates the session state (busy on prompt, idle on stop, waiting + waiting_for on a permission prompt, ended on session-end,
 which also writes the usage snapshot). Stop rules:
   MUTHUR session: rotate=requested -> block once with the handoff instruction and set rotate=asked; at the end of that turn rotate=ready; new responses (recorded requests) -> block with
     'New responses from the user' and each one with its question, and mark them notified (stop-hook).
   worker session: never blocked.
-  denied (workers; only from an agent CLI that reports it): the CLI's own safety check refused a tool call. It becomes a request to the user
-    (type permission: tool, exact command, reason, folder), one that is open per session and call; a call the CLI only paused to look something up does not. The user sees it
-    under Needs you. It is over when the worker ran the same call again without a new refusal (seen at its next stop), when the user dismissed it, or with the session.
+  Worker commands follow the agent CLI’s native permission policy. Workflow approvals apply to the workflow only.
   permission (workers; only from an agent CLI that reports it): a permission prompt opened in the worker's session. It becomes a request under Needs you, bound to
     this one call, and the hook waits with the prompt, at most 23 hours, and answers it with the user's Allow or Deny. The prompt in the worker's terminal works as ever:
     whichever answer comes first counts, and the request is withdrawn when the worker went on without one from here. Nothing is allowed for later calls.
@@ -507,14 +504,9 @@ which also writes the usage snapshot). Stop rules:
     text on stderr) when the user answered something or a started task stands still: its worker is idle, parked or gone for 10 minutes (an hour while something
     of it runs in the background), no question for the user is open, no pull request is ready and it waits for no other task or date. Said again every 30
     minutes while it lasts, never during a shutdown.
-  after-turn (workers; runs in the background after each turn): exits at once when no refusal of the session is open. Otherwise it waits, at most 55 minutes,
-    until the user clicked Allow once in the app, and then wakes the worker with a notice that names the command (exit 2, the text on stderr). The notice says
-    that it comes from MUTHUR's hook and is not typed by the user.
   ran (MUTHUR; runs in the background after a shell command, well or not): the projects whose task system the command called are read again.
   prompt (MUTHUR): context size read from the transcript tail; at mu.context_limit (default 250000, at most 75% of the model's window) and rotate empty -> rotate=requested.
-  pretool (workers: never denied. A shell command the user allowed once in the app, exactly as it was refused, same session, within 30 minutes, is answered with
-    allow and the allowance is used up. Workflow approvals (including merge approvals) never grant tool permission. Everything else is left to the
-    agent CLI's permission rules; MUTHUR:) denies project work, and says why and what to do instead. In a shell it refuses what it recognises as work: changing files (also by redirecting
+  pretool (MUTHUR): denies project work, and says why and what to do instead. In a shell it refuses what it recognises as work: changing files (also by redirecting
     output; MUTHUR writes only under state/, never mu.exe's own files there), building, running scripts and interpreters, git that does not only read, and gh that does not only read,
     except workflow issues on mu_repo; merges go to workers. Other commands are not refused and are left to the agent CLI's permission rules. File tools read in a project only existing
     files that hold no secrets; a shell command that names such a file is refused too. It is a guardrail, not a sandbox. At mu.context_hard_limit (default 300000, at most 90% of the model's window) it denies
