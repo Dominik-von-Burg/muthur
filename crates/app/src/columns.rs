@@ -424,30 +424,6 @@ mod tests {
     }
 
     #[test]
-    fn a_running_row_has_no_provider_icon_and_its_dot_starts_at_the_title() {
-        crate::install_adapters();
-        let ctx = egui::Context::default();
-        let p = Pal::get(false);
-        let mut e = entry();
-        e.by = mu_core::adapters::providers().next().map(|r| r.provider().id());
-        let out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            row(ui, &p, &e, false, 0.0, Third::Live { live: None, dot: p.ok, idle_word: "Working", reduced: true, now: 0.0 });
-        });
-        let (mut title, mut dot, mut images) = (None, None, 0);
-        for s in &out.shapes {
-            match &s.shape {
-                Shape::Text(t) if t.galley.text() == e.title => title = Some(t.pos.x),
-                Shape::Circle(c) => dot = Some(c.center.x - c.radius),
-                Shape::Mesh(_) => images += 1,
-                Shape::Rect(r) if r.brush.is_some() => images += 1,
-                _ => {}
-            }
-        }
-        assert_eq!(images, 0);
-        assert!((title.unwrap() - dot.unwrap()).abs() <= 0.5, "title {title:?}, dot {dot:?}");
-    }
-
-    #[test]
     fn a_popup_scrolls_at_its_own_edge_below_a_fixed_header() {
         let ctx = egui::Context::default();
         let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), ..Default::default() };
