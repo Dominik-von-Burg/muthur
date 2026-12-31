@@ -18,8 +18,6 @@ pub enum Msg {
         key: String,
         result: Result<mu_core::desktop::TaskDetail, String>,
     },
-    /// The requests that are over.
-    History(Result<Vec<mu_core::ledger::Request>, String>),
     Triaged {
         key: String,
         result: Result<(), String>,
@@ -94,7 +92,6 @@ impl App {
         work::prune_dismissed(&mut self.dismissed, &s.inbox.done);
         self.permit_sent.retain(|_, sent| *sent > v.at);
         (self.snap, self.extras) = (Some(v.snapshot.clone()), v.activity.clone());
-        self.load_history();
     }
 
     pub(crate) fn drain(&mut self) {
@@ -123,9 +120,6 @@ impl App {
                             Err(e) => work::TaskLoad::Failed(clean(&e)),
                         };
                     }
-                }
-                Msg::History(result) => {
-                    self.history = Some(result.map(|l| l.into_iter().map(std::sync::Arc::new).collect()).map_err(|e| clean(&e)));
                 }
                 Msg::Triaged { key, result } => match result {
                     Ok(()) => {

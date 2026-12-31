@@ -161,6 +161,8 @@ impl Item {
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Inbox {
     pub actions: Vec<Request>,
+    /// What the user was asked and is finished, the last one first: as long as its task, or its run, is there (`ledger::join`).
+    pub over: Vec<std::sync::Arc<Request>>,
     pub order: Vec<(String, String)>,
     pub items: Vec<Item>,
     pub warnings: Vec<String>,

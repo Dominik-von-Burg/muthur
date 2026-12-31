@@ -81,6 +81,24 @@ pub fn latest(home: &Path, project: &str, task: &str) -> Result<Option<Run>, Str
     Ok(runs(home)?.iter().rev().find(|r| r.project == project && r.task == task).cloned())
 }
 
+/// The run that `r` belongs to: the one of its task that was in progress when it was made; for one made between two runs
+/// the next. A run that was sent back lives on in the one that replaces it. Times count in whole seconds, as requests have them.
+pub(crate) fn run_of<'a>(runs: &'a [Run], r: &crate::ledger::Request) -> Option<&'a Run> {
+    let secs = |t: &str| t.parse::<jiff::Timestamp>().ok().map(|t| t.as_second());
+    let (task, made) = (r.task.as_deref()?, secs(r.made_at())?);
+    let of_task: Vec<&Run> = runs.iter().filter(|run| run.project == r.project && run.task == task).collect();
+    let until = |run: &Run| run.finished_at.as_deref().is_none_or(|t| secs(t).is_some_and(|t| t >= made));
+    let during = |run: &Run| until(run) && secs(&run.started_at).is_some_and(|t| t <= made);
+    let mut run = *of_task.iter().rfind(|run| during(run)).or_else(|| of_task.iter().find(|run| until(run)))?;
+    // a replacement is always recorded after the run it replaces
+    for next in &of_task {
+        if next.replaces.as_ref() == Some(&run.id) {
+            run = next;
+        }
+    }
+    Some(run)
+}
+
 pub fn is_scheduled(t: &Task) -> bool {
     t.meta("schedule").is_some_and(|s| !s.is_empty()) && !t.has("recurring")
 }
@@ -688,6 +706,32 @@ mod tests {
         assert_eq!(occs[0]["state"], "done");
         let data = json!({"projects":{"p":{"recurring_runs":[r]}}});
         assert_eq!(crate::done::list(&data).len(), 1);
+    }
+    #[test]
+    fn a_request_belongs_to_the_run_it_was_made_in() {
+        let t = crate::task_system::task(&duty("daily 08:00", None));
+        let run = |from: &str, to: Option<&str>| Run {
+            started_at: format!("2026-12-16T{from}Z"),
+            finished_at: to.map(|t| format!("2026-12-16T{t}Z")),
+            outcome: to.map(|_| Outcome::Delivered),
+            ..Run::new(&ctx("2026-12-16T08:00:00Z"), "p", &t, "2026-12-16")
+        };
+        let belongs = |runs: &[Run], task: &str, at: &str| {
+            let r = crate::ledger::Request { project: "p".into(), task: Some(task.into()), asked_at: format!("2026-12-16T{at}Z"), recorded_at: "2026-12-16T23:00:00Z".into(), ..Default::default() };
+            run_of(runs, &r).map(|run| runs.iter().position(|x| x.id == run.id).unwrap())
+        };
+        let runs = [run("08:00:00.5", Some("09:00:00.5")), run("09:00:00.7", Some("10:00:00")), run("12:00:00", Some("12:00:00"))];
+        assert_eq!(belongs(&runs, "x-1", "08:30:00"), Some(0));
+        assert_eq!(belongs(&runs, "x-1", "09:00:00"), Some(1), "the second began in the second in which the first ended");
+        assert_eq!(belongs(&runs, "x-1", "07:00:00"), Some(0), "made before any run");
+        assert_eq!(belongs(&runs, "x-1", "11:00:00"), Some(2), "made between two: it goes with the next, here a skipped day");
+        assert_eq!((belongs(&runs, "x-1", "13:00:00"), belongs(&runs, "x-2", "08:30:00")), (None, None));
+        assert_eq!(belongs(&[run("08:00:00", None)], "x-1", "08:30:00"), Some(0), "in progress");
+        // sent back twice: the last attempt decides
+        let again = Run { replaces: Some(runs[0].id.clone()), ..run("13:00:00", Some("14:00:00")) };
+        let last = Run { replaces: Some(again.id.clone()), ..run("15:00:00", None) };
+        let [a, b, c] = runs;
+        assert_eq!(belongs(&[a, b, c, again, last], "x-1", "08:30:00"), Some(4));
     }
     #[test]
     fn only_explicit_delivery_enters_acceptance() {

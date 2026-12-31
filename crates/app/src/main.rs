@@ -151,8 +151,6 @@ struct App {
     over: HashSet<String>,
     /// What the core was told of each pull request.
     told: HashMap<String, mu_core::channel::Seen>,
-    /// The requests that are over, at the end of Answered. None: not read yet.
-    history: Option<Result<Vec<std::sync::Arc<mu_core::ledger::Request>>, String>>,
     /// The file open in the preview's window, over its task.
     reader: Option<reader::Reader>,
     reader_id: u64,
@@ -235,7 +233,6 @@ impl App {
             backlog_view: None,
             over: HashSet::new(),
             told: HashMap::new(),
-            history: None,
             reader: None,
             reader_id: 0,
             live: live::start(cc.egui_ctx.clone()),
@@ -281,10 +278,6 @@ impl App {
                 refused: Some(&self.errors),
                 answers: Some(&self.answers),
                 due: &self.due,
-                history: match &self.history {
-                    Some(Ok(l)) => l,
-                    _ => &[],
-                },
                 permissions: &x.permissions,
                 dismissed: Some(&self.dismissed),
                 reworking: Some(&reworking),
@@ -442,13 +435,8 @@ impl App {
             if !list.is_empty() {
                 let flash = self.flash(ui.ctx(), g, reduced);
                 self.rows(ui, p, list, g, flash, reduced);
-            }
-            // what is over is still being read, or could not be: the list ends there
-            match &self.history {
-                None => answered_line(ui, "Reading\u{2026}", p.weak),
-                Some(Err(e)) => answered_line(ui, e, p.danger),
-                Some(Ok(_)) if list.is_empty() => columns::empty(ui, p, g),
-                Some(Ok(_)) => {}
+            } else if self.snap.is_some() {
+                columns::empty(ui, p, g);
             }
         } else if list.is_empty() {
             // never "You're caught up." while that is not known
@@ -773,13 +761,6 @@ fn demo_select(v: &str) -> Option<(Group, usize)> {
         _ => return None,
     };
     Some((g, i.parse().ok()?))
-}
-
-/// A line in Answered, under its rows.
-fn answered_line(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
-    egui::Frame::new().inner_margin(egui::Margin { left: columns::EDGE as i8, right: columns::EDGE as i8, top: 0, bottom: 10 }).show(ui, |ui| {
-        ui.label(RichText::new(text).size(theme::SMALL).color(color));
-    });
 }
 
 /// Status tooltip: only a running refresh that takes long enough to notice (the task system or the code host can be slow when other agents use

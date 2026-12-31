@@ -218,8 +218,12 @@ names the old one in `replaces` (mu ask --replaces). recorded_by says who put th
   failed     the write failed or was interrupted. The note says what happened. It stays in the user's list until they dismiss it (Clear in the
              app). An answer to a question never fails: when only the note on its task did, result_note says so.
 A request is done when its task is closed or with mu action done; an adopt or drop as soon as its change worked.
-A request that is done, or that the user dismissed, leaves the list once a refresh (mu inbox, the app) saw its task closed, at the latest
-14 days after it ended. The history stays in state/actions.jsonl. Starts, stops and queue changes are only in that history once they worked.
+Finished requests to the user (done, withdrawn or dismissed) stay in the list as long as their task is there; the app shows the same ones under
+Answered. A closed task is there until the user accepts it under To verify, and one that is sent back stays. With nothing to accept (dropped or
+removed), they leave once a refresh (mu inbox, the app) saw it closed. For a recurring task the run they were made in counts: they leave when the
+user accepts it, or at once when it was skipped, cancelled or needed no work. One without a task, or whose task no longer exists, leaves 14 days
+after it ended. What the user started themselves (adopt, drop, send-back, a start) leaves the list as soon as it is finished.
+All of it stays in state/actions.jsonl (mu action history).
 flags:
   --pending   only recorded and notified requests: what you or a worker still have to deal with
   --task T    only the requests of one task (project:task-id)

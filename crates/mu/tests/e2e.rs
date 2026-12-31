@@ -980,7 +980,7 @@ fn a_question_is_stored_once_and_its_answer_is_noted_on_the_task() {
         (Some(rid.as_str()), Some("resolved"), Some("User: option B (Lines)")),
         "what was asked and answered stays readable: {over}"
     );
-    assert_eq!(desktop(&e, json!("History")).json().as_array().unwrap().len(), over.as_array().unwrap().len());
+    assert_eq!(view(&e).inbox.over.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [rid.as_str()], "its task is open: the app still shows it");
     let o = e.mu(&["action", "show", "r999"]);
     assert!(o.code == 2 && o.stderr.contains("no request 'r999'"), "{}", o.stderr);
     // an answer is no learning by itself; the maintenance pass reads it here, also when it left the list
@@ -1023,6 +1023,9 @@ fn an_answer_is_listed_at_startup_until_it_is_dealt_with() {
         }
         if with_task {
             assert_eq!(e.bd(&["close", &task, "-r", "Closed both, as the user said"]).code, 0);
+            e.ok(&["inbox", "--json", "--fresh"]);
+            assert_eq!(action(&e, &rid)["result_note"], "Its task is closed", "over, and there until the user accepts the task");
+            e.ok(&["respond", &task, "--accept"]);
         } else {
             e.ok(&["action", "done", &rid, "--note", "Closed both, as the user said"]);
         }
@@ -1233,8 +1236,9 @@ fn the_user_clears_what_they_answered_in_the_app() {
     for old in ["Retry", "Reconcile"] {
         assert_ne!(desktop(&e, json!({old: rid})).code, 0);
     }
-    // it leaves the file with its task
+    // it leaves the file once the user accepted its task
     assert_eq!(e.bd(&["close", &task, "-r", "Blue"]).code, 0);
+    e.ok(&["respond", &task, "--accept"]);
     e.ok(&["inbox", "--json", "--fresh"]);
     assert_eq!(e.mu(&["action", "show", &rid]).code, 2);
 }
@@ -5118,6 +5122,118 @@ fn recurring_same_task_beads_and_github() {
             assert!(!e.ok(&["status", "--fresh"])["projects"][project]["created_since"].as_array().unwrap().iter().any(|t| t["id"].as_str().is_some_and(|id| id.starts_with(&format!("{task}.")))));
         }
     }
+}
+
+/// The finished requests the app shows under Answered, sorted. All it shows of the requests is what `mu action list` has.
+fn answered_in_app(e: &Env, v: &mu_core::snapshot::Snapshot) -> Vec<String> {
+    let sorted = |mut ids: Vec<String>| {
+        ids.sort();
+        ids
+    };
+    let over = sorted(v.inbox.over.iter().map(|r| r.id.clone()).collect());
+    let open = v.inbox.actions.iter().map(|r| r.id.clone()).chain(v.inbox.items.iter().map(|i| i.reference.clone()));
+    let list = e.ok(&["action", "list"]);
+    let list = list.as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap().to_string()).collect();
+    assert_eq!(sorted(over.iter().cloned().chain(open).collect()), sorted(list), "the app and mu action list show the same requests");
+    over
+}
+
+/// Ask about `task`, let the user answer and MUTHUR deal with it.
+fn finished_question(e: &Env, task: &str) -> String {
+    let id = e.ok(&["ask", "alpha", task, "--question", "Which one?"])["id"].as_str().unwrap().to_string();
+    e.ok(&["respond", &id, "The first"]);
+    e.ok(&["action", "done", &id]);
+    id
+}
+
+/// The finished requests in the open window, without asking the task systems again.
+fn shown_as_answered(e: &Env) -> Vec<String> {
+    let v: mu_core::snapshot::Snapshot = serde_json::from_value(desktop_ok(e, json!("view"))).unwrap();
+    v.inbox.over.iter().map(|r| r.id.clone()).collect()
+}
+
+#[test]
+fn a_finished_request_leaves_the_app_when_its_task_is_accepted() {
+    let e = Env::new("over-task");
+    let (a, b, dropped) = (e.new_task("First"), e.new_task("Second"), e.new_task("Third"));
+    let (first, stays, third) = (finished_question(&e, &a), finished_question(&e, &b), finished_question(&e, &dropped));
+    let waits = e.ok(&["ask", "alpha", &b, "--question", "And now?"])["id"].as_str().unwrap().to_string();
+    let answered = e.ok(&["ask", "alpha", &b, "--question", "And then?"])["id"].as_str().unwrap().to_string();
+    e.ok(&["respond", &answered, "Later"]);
+    assert_eq!(answered_in_app(&e, &view(&e)), [first.clone(), stays.clone(), third]);
+
+    // removed by the user: closed with nothing to accept
+    e.ok(&["task", "remove", "alpha", &dropped]);
+    assert_eq!(answered_in_app(&e, &view(&e)), [first.clone(), stays.clone()]);
+
+    // while it waits under To verify it is there, also when it was sent back and closed again
+    let close = || assert_eq!(e.bd(&["close", &a, "-r", "Delivered the first of the two tasks"]).code, 0);
+    close();
+    let v = view(&e);
+    assert!(v.inbox.done.iter().any(|d| d.id == a));
+    assert_eq!(answered_in_app(&e, &v), [first.clone(), stays.clone()]);
+    e.ok(&["respond", &a, "--rework", "The total is wrong."]);
+    let over = |v: &mu_core::snapshot::Snapshot| v.inbox.over.iter().any(|r| r.id == first);
+    assert!(over(&view(&e)));
+    close();
+    assert!(over(&view(&e)));
+
+    // accepted: gone at once, in the window that is open and in the list
+    e.ok(&["respond", &a, "--accept"]);
+    assert!(!e.ok(&["action", "list"]).as_array().unwrap().iter().any(|r| r["id"] == first.as_str()));
+    wait_for("the app drops it too", || shown_as_answered(&e) == [stays.clone()]);
+    let there = |v: &mu_core::snapshot::Snapshot| v.inbox.items.iter().any(|i| i.reference == waits) && v.inbox.actions.iter().any(|r| r.id == answered);
+    assert!(there(&view(&e)), "what is not finished stays");
+    // the same after a start, and the history has all of it
+    e.close_to_edit();
+    let v = view(&e);
+    assert!(there(&v) && v.inbox.over.iter().map(|r| r.id.as_str()).eq([stays.as_str()]));
+    assert!(e.ok(&["action", "history"]).as_array().unwrap().iter().any(|r| r["id"] == first.as_str()));
+}
+
+#[test]
+fn a_finished_request_of_a_recurring_task_leaves_with_its_run() {
+    let e = Env::new("over-run");
+    e.ok(&["task", "pause"]);
+    let task = e.new_task("Morning check");
+    let today: jiff::civil::Date = in_days(0).parse().unwrap();
+    e.ok(&["recurring", "add", "alpha", &task, "--schedule", "weekly Mon,Tue,Wed,Thu,Fri,Sat,Sun 23:59 UTC", "--prepare-from", &today.strftime("%a").to_string()]);
+    let start = |day: i64| e.ok(&["recurring", "start", "alpha", &task, "--date", &in_days(day)])["run_id"].as_str().unwrap().to_string();
+    let complete = |run: &str, outcome: &str| {
+        e.ok(&["recurring", "complete", "alpha", &task, "--run", run, "--outcome", outcome, "--message", "Checked"]);
+        let _ = e.mu(&["agent", "stop", "alpha", &task]);
+        // requests have whole seconds: the next one is not of the second in which this run ended
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+    };
+
+    let delivered = start(0);
+    let first = finished_question(&e, &task);
+    assert_eq!(answered_in_app(&e, &view(&e)), [first.as_str()], "its run is in progress");
+    complete(&delivered, "delivered");
+    assert_eq!(answered_in_app(&e, &view(&e)), [first.as_str()], "its run waits under To verify");
+
+    // the next run needs no work: its answers leave, those of the delivered one still wait
+    let run = start(1);
+    let second = finished_question(&e, &task);
+    assert_eq!(answered_in_app(&e, &view(&e)), [first.clone(), second.clone()]);
+    complete(&run, "no_work_needed");
+    wait_for("the app drops those of the second run", || shown_as_answered(&e) == [first.clone()]);
+    assert_eq!(answered_in_app(&e, &view(&e)), [first.as_str()]);
+
+    e.ok(&["respond", &format!("{task}@{delivered}"), "--accept"]);
+    assert_eq!(e.ok(&["action", "list"]), json!([]));
+    wait_for("the app drops those of the accepted run", || shown_as_answered(&e).is_empty());
+
+    // made between two runs: it goes with the day that is skipped
+    add_pr(&e, "acme/alpha", 7, SHA_A);
+    let asked = e.request_merge("acme/alpha#7", Some(&format!("alpha:{task}")))["id"].as_str().unwrap().to_string();
+    e.ok(&["respond", "acme/alpha#7", "--approve", "--sha", SHA_A]);
+    e.ok(&["action", "done", &asked]);
+    wait_for("the finished approval shows", || shown_as_answered(&e) == [asked.clone()]);
+    e.ok(&["recurring", "skip", "alpha", &task, "--date", &in_days(2)]);
+    assert_eq!(e.ok(&["action", "list"]), json!([]));
+    wait_for("the app drops it with the skipped day", || shown_as_answered(&e).is_empty());
+    assert_eq!(e.ok(&["action", "history"]).as_array().unwrap().len(), 3);
 }
 
 /// A task or duty that cannot be seen is not gone: it is said, keeps its place, and its task system stays on.

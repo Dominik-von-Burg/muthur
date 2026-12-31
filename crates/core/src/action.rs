@@ -387,7 +387,7 @@ pub fn done(c: &cmd::ActionDone) -> Result<Value, String> {
 
 pub fn list(c: &cmd::ActionList) -> Result<Value, String> {
     let ctx = recovered()?;
-    let mut all = ledger::load(&ctx.home)?;
+    let mut all = ledger::listed(&ctx.home)?;
     if let Some(t) = &c.task {
         let (p, id) = t.split_once(':').filter(|(p, id)| !p.is_empty() && !id.is_empty()).ok_or_else(|| refuse("--task must look like <project>:<id>"))?;
         all.retain(|r| r.project == p && r.task.as_deref() == Some(id));
