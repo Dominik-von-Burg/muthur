@@ -21,6 +21,7 @@ mod integrations;
 mod live;
 mod motion;
 mod mu;
+mod notice;
 mod platform;
 mod preview;
 mod queue;
@@ -65,6 +66,8 @@ enum Popup {
     Backlog,
     Integrations,
     Warnings,
+    /// What is not up to date (`notice`).
+    Tasks,
 }
 
 struct App {
@@ -99,6 +102,8 @@ struct App {
     /// Done keys dismissed in this window: hidden at once (#25), until a snapshot no longer lists them.
     dismissed: HashSet<String>,
     extras: Arc<Activity>,
+    /// Which tasks are not up to date, as of this frame.
+    notice: notice::Notice,
     /// Loaded PR reviews by `<owner/repo>#<n>`.
     reviews: HashMap<String, Load>,
     /// The checks that keep each loaded review current, and the PR whose preview is open.
@@ -198,6 +203,7 @@ impl App {
             drop_asked: None,
             dismissed: HashSet::new(),
             extras: Arc::default(),
+            notice: Default::default(),
             reviews: HashMap::new(),
             watch: HashMap::new(),
             open_pr: None,
@@ -292,6 +298,7 @@ impl App {
                 prs: Some(&prs),
                 starting: Some(&starting),
                 activity: Some(x),
+                notice: Some(&self.notice),
             },
         )
     }
@@ -336,15 +343,11 @@ impl App {
             return;
         }
         let list = b.list(g);
-        // never "You're caught up." while a project could not be read
-        let ib = self.snap.as_ref().map(|s| &s.inbox);
-        let unknown = columns::unknown_text(g, b.unknown.as_deref(), ib.is_some_and(|i| i.unread.is_empty() && i.reading.is_empty()));
-        if let Some(u) = &unknown {
-            columns::unknown(ui, p, u, ib.is_some_and(|i| !i.unread.is_empty() || !i.old.is_empty()));
-        }
         if list.is_empty() && g != Group::Answered {
-            if unknown.is_none() {
-                columns::empty(ui, p, g);
+            // never "You're caught up." while that is not known
+            match &b.unknown {
+                Some(u) => columns::unknown(ui, p, u),
+                None => columns::empty(ui, p, g),
             }
             ui.add_space(6.0);
             return;
@@ -481,23 +484,8 @@ impl App {
         });
     }
 
-    /// Warnings of the snapshot (and per-project read errors, cached read-only task lists).
-    fn warnings(s: &Snapshot) -> Vec<String> {
-        let mut warns: Vec<String> = s.inbox.warnings.clone();
-        for (id, pr) in s.data["projects"].as_object().into_iter().flatten() {
-            if let Some(e) = pr["error"].as_str() {
-                let last = match (pr["stale_tasks"].as_array(), pr["stale_at"].as_str()) {
-                    (Some(rows), Some(at)) => format!(" Last read {at}: {} tasks then.", rows.len()),
-                    _ => String::new(),
-                };
-                warns.push(format!("Could not read the tasks of {id}. Nothing of it is shown, and what waits there is unknown.{last} Reason: {e}"));
-            }
-        }
-        warns
-    }
-
     /// The open titlebar popup, under its button. A click outside closes it, as does Escape.
-    fn popup(&mut self, ctx: &egui::Context, p: &Pal, s: &Snapshot, board: &Board, anchors: [egui::Rect; 5]) {
+    fn popup(&mut self, ctx: &egui::Context, p: &Pal, s: &Snapshot, board: &Board, anchors: [egui::Rect; 6]) {
         let Some(which) = self.popup else { return };
         let queued = &board.queue;
         let anchor = anchors[which as usize];
@@ -512,6 +500,7 @@ impl App {
             Popup::Backlog => (572.0, "backlog"),
             Popup::Integrations => (492.0, "integrations"),
             Popup::Warnings => (492.0, "warnings"),
+            Popup::Tasks => (420.0, "tasks"),
         };
         let max_h = ctx.content_rect().height() * 0.7 + 32.0;
         let (rect, _) = columns::popup_window(
@@ -523,7 +512,7 @@ impl App {
             salt,
             self,
             |app, ui| {
-                if app.read_only() && which != Popup::Integrations {
+                if app.read_only() && !matches!(which, Popup::Integrations | Popup::Tasks) {
                     ui.disable();
                 }
                 match which {
@@ -532,11 +521,12 @@ impl App {
                     Popup::Backlog => columns::popup_title(ui, p, "Backlog"),
                     Popup::Integrations => columns::popup_title(ui, p, "Integrations"),
                     Popup::Warnings => columns::popup_title(ui, p, "Warnings"),
+                    Popup::Tasks => columns::popup_title(ui, p, "Tasks not up to date"),
                 }
             },
             |app, ui| {
                 // the providers are read on their own, not with the tasks
-                if app.read_only() && which != Popup::Integrations {
+                if app.read_only() && !matches!(which, Popup::Integrations | Popup::Tasks) {
                     ui.disable();
                 }
                 match which {
@@ -545,9 +535,14 @@ impl App {
                     Popup::Backlog => app.other_work(ui, s, p),
                     Popup::Integrations => app.integrations_section(ui, p),
                     Popup::Warnings => columns::padded(ui, |ui| {
-                        for w in Self::warnings(s) {
+                        for w in &s.inbox.warnings {
                             ui.label(RichText::new(w).size(theme::SMALL).color(p.warn));
                             ui.add_space(4.0);
+                        }
+                    }),
+                    Popup::Tasks => columns::padded(ui, |ui| {
+                        if app.notice.details(ui, p) {
+                            app.refresh();
                         }
                     }),
                 }
@@ -635,6 +630,11 @@ impl eframe::App for App {
         let p = Pal::get(ui.visuals().dark_mode);
         let reduced = self.motion.reduced();
         let snap = self.snap.clone();
+        self.notice = snap.as_deref().map_or_else(Default::default, |s| notice::Notice::of(&s.inbox, &s.data, jiff::Timestamp::now()));
+        // the last project answered
+        if self.notice.projects.is_empty() && self.popup == Some(Popup::Tasks) {
+            self.popup = None;
+        }
         let board = snap.as_deref().map_or_else(|| Board { unknown: Some("Still reading the tasks.".into()), ..Default::default() }, |s| self.board(s));
         self.load_reviews(&board);
         self.watch_reviews(&board);
@@ -652,9 +652,11 @@ impl eframe::App for App {
             Some(r) => format!("{status_tip}\n{r}"),
             None => status_tip,
         };
+        let quiet = snap.as_deref().map(|s| notice::quiet(&s.inbox, &self.notice)).unwrap_or_default();
+        let status_tip = [status_tip].into_iter().chain(quiet).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
         let (cu, cl, limits) = self.mu.meters();
         let now = jiff::Timestamp::now().as_second();
-        let warnings = snap.as_deref().map_or(0, |s| Self::warnings(s).len());
+        let warnings = snap.as_deref().map_or(0, |s| s.inbox.warnings.len());
         let backlog = snap.as_deref().map_or(0, |s| s.inbox.other.iter().map(|(_, l)| l.len()).sum());
         let bar = chrome::Bar {
             unknown: board.unknown.is_some(),
@@ -666,10 +668,11 @@ impl eframe::App for App {
             due: board.due.len(),
             backlog,
             warnings,
+            tasks: (!self.notice.projects.is_empty()).then(|| chrome::Mark { count: self.notice.projects.len(), warning: self.notice.warning(), tip: self.notice.sentence() }),
             meters: chrome::meters(cu, cl, &limits, now),
             can_paste: self.mu.running(),
         };
-        let mut anchors = [egui::Rect::NOTHING; 5];
+        let mut anchors = [egui::Rect::NOTHING; 6];
         egui::Panel::top("titlebar").exact_size(chrome::TITLE_H).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
             let (clicks, a) = chrome::titlebar(ui, &p, ui.max_rect(), &bar);
             anchors = a;
@@ -685,6 +688,7 @@ impl eframe::App for App {
                     chrome::Click::Backlog => Popup::Backlog,
                     chrome::Click::Integrations => Popup::Integrations,
                     chrome::Click::Warnings => Popup::Warnings,
+                    chrome::Click::Tasks => Popup::Tasks,
                     chrome::Click::Refresh => {
                         self.refresh();
                         continue;

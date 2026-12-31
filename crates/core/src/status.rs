@@ -19,7 +19,7 @@ use crate::tasks::Recorded;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -242,7 +242,16 @@ pub struct Readings {
     /// The sessions of the agent CLIs. None: nobody asked.
     pub sessions: Option<Listed>,
     /// Whose answer in here is old because there is no newer one: project ids, and "" for the sessions.
-    pub old: HashSet<String>,
+    pub old: HashMap<String, Old>,
+}
+
+/// An answer that is not as things are now.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Old {
+    /// When it was first seen to be old. What it was read is `Read::at`.
+    pub since: Timestamp,
+    /// Why the last reading failed, for the window, which then shows an earlier one. None: the source has not answered yet.
+    pub why: Option<String>,
 }
 
 impl Readings {
@@ -250,7 +259,7 @@ impl Readings {
     pub fn age(&self, ctx: &Ctx) -> Value {
         let since = |t: Timestamp| (Timestamp::now().as_second() - t.as_second()).max(0);
         let oldest = self.projects.values().map(|r| r.at).min();
-        let mut old: Vec<&String> = self.old.iter().filter(|id| !id.is_empty() || self.sessions.is_some()).collect();
+        let mut old: Vec<&String> = self.old.keys().filter(|id| !id.is_empty() || self.sessions.is_some()).collect();
         old.sort();
         let say = |id: &String| match self.projects.get(id) {
             Some(r) => format!("The tasks of {id} are as of {}: its task system does not answer now. Changes since then are missing.", clock(ctx, r.at)),
@@ -336,7 +345,7 @@ pub fn read(ctx: &Ctx, projects: &[&Value], agents: Option<&Agents>) -> Readings
             projects: all.into_iter().filter_map(|(id, h)| Some((id, Arc::new(h.join().ok()?)))).collect(),
             // the registry from before any of them was asked
             sessions: listed.and_then(|h| h.join().ok()).zip(registered).map(|(l, registered)| Listed { at, registered, ..l }),
-            old: HashSet::new(),
+            old: HashMap::new(),
         }
     })
 }
@@ -391,8 +400,12 @@ pub fn put_together(ctx: &Ctx, c: &cmd::Status, readings: &Readings) -> Result<V
         let done = read.tasks.as_ref().map_err(String::clone).and_then(|r| project_status(p, r, &attention, &since, days, ctx, &recorded));
         let mut row = done.unwrap_or_else(|e| json!({"error": e.chars().take(300).collect::<String>()}));
         row["read_at"] = json!(read.at.to_string());
-        if readings.old.contains(id) {
+        if let Some(old) = readings.old.get(id) {
             row["old"] = json!(clock(ctx, read.at));
+            row["old_since"] = json!(old.since.to_string());
+            if let Some(why) = &old.why {
+                row["old_reason"] = json!(why.chars().take(300).collect::<String>());
+            }
         }
         (id.to_string(), row)
     };

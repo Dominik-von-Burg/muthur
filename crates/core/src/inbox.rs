@@ -192,17 +192,6 @@ impl Inbox {
     }
 }
 
-impl Inbox {
-    /// One sentence for the user when some project could not be read, or was not read yet, else None.
-    pub fn unknown(&self) -> Option<String> {
-        let names: Vec<&str> = self.unread.iter().map(|(p, _)| p.as_str()).collect();
-        let failed = (!names.is_empty()).then(|| format!("Could not read the tasks of {}. What waits there is unknown.", names.join(", ")));
-        let reading = (!self.reading.is_empty()).then(|| format!("Still reading the tasks of {}.", self.reading.join(", ")));
-        let old = self.old.iter().map(|(p, at)| format!("The tasks of {p} are as of {at}: its task system does not answer now."));
-        failed.into_iter().chain(reading).chain(old).reduce(|a, b| format!("{a} {b}"))
-    }
-}
-
 pub enum Card<'a> {
     Awaiting(&'a Item),
     Submitted(&'a Request),

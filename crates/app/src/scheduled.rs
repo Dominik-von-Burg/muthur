@@ -21,14 +21,12 @@ impl App {
             padded(ui, |ui| ui.label(semi(text).size(META).color(p.weak)));
         };
         ui.spacing_mut().item_spacing.y = 0.0;
-        if let Some(u) = s.inbox.unknown() {
-            padded(ui, |ui| ui.label(RichText::new(format!("{u} Its duties are not shown.")).small().color(p.warn)));
-            ui.add_space(6.0);
+        for (project, _) in &s.inbox.unread {
+            padded(ui, |ui| crate::theme::muted(ui, p, &format!("{project}: its duties are not known.")));
         }
         if due == 0 && next.is_empty() {
-            if s.inbox.unread.is_empty() {
-                padded(ui, |ui| muted(ui, p, "Nothing is scheduled. Tell MUTHUR what should come back every day or week."));
-            }
+            let gap = self.notice.gap(&s.inbox);
+            padded(ui, |ui| muted(ui, p, gap.as_deref().unwrap_or("Nothing is scheduled. Tell MUTHUR what should come back every day or week.")));
             return;
         }
         let mut open = None;
