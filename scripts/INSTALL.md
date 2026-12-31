@@ -44,7 +44,7 @@ Copilot hooks may fail open after 24 hours if they hang; the check normally refu
 
 ### OpenAI Codex
 
-Choose **Trust all and continue** when asked about the coordinator's hooks, or review them first. MUTHUR will not start without trusted hooks and safe coordinator settings. Codex workers use native sandbox/permission decisions; the coordinator accepts only plain, shell-independent commands.
+Choose **Trust all and continue** when asked about the coordinator's hooks, or review them first. MUTHUR will not start without trusted hooks and safe coordinator settings. Codex workers use native sandbox/permission decisions; the coordinator is refused project work, and only plain, shell-independent commands can be answered without asking you.
 
 Codex has been tested offline, not with a real account. In the Windows sandbox, an IPC or network error may require an escalated command. If Esc pauses incoming coordinator messages, type something to resume them.
 

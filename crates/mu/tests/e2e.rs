@@ -1465,8 +1465,10 @@ fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt
         // passes, but the user is asked
         ("git log -n5", &e.home, "", ""),
         ("git push", &e.home, "no", "no"),
-        (&format!("{status} & calc"), &e.home, "no", "no"),
-        (&status, &other, "no", "no"),
+        (&format!("{status} & cargo build"), &e.home, "no", "no"),
+        // passes, but only in MUTHUR's own folder does it need no user
+        (&format!("{status} & calc"), &e.home, "", ""),
+        (&status, &other, "", ""),
     ] {
         assert_eq!((ask("pretool", line, cwd, "its-own-id").as_str(), ask("permission", line, cwd, "its-own-id").as_str()), (before, prompt), "{line} in {cwd:?}");
     }
@@ -1484,7 +1486,7 @@ fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt
         std::fs::create_dir_all(&prefix).unwrap();
         let path = std::env::join_paths([&prefix, &e.home.join("bin")]).unwrap();
         let path = path.to_str().unwrap();
-        assert_eq!(verdict(path), if cfg!(windows) { "no" } else { "yes" });
+        assert_eq!(verdict(path), "yes");
         let shadow = prefix.join("mu");
         std::fs::write(&shadow, "").unwrap();
         assert_eq!(verdict(path), "no");
@@ -1806,10 +1808,8 @@ fn any_agent_cli_can_run_the_mu_session_as_it_declares() {
         }
     }
     assert_eq!(asks("unknown", &format!("{mu} status")), json!("no"), "a shell that is not known");
-    // only what this CLI calls the output of a command, not what another one does
-    let temp = std::env::temp_dir().display().to_string().replace('\\', "/");
-    assert_eq!(asks("shell", &format!("cat '{temp}/x.mock-output'")), Value::Null);
-    assert_eq!(asks("shell", &format!("cat '{temp}/claude/a/tasks/x.output'")), json!("no"));
+    // reading is not refused
+    assert_eq!(asks("shell", "cd state && ls -la | head; grep -r x . 2>/dev/null"), Value::Null);
     assert_eq!(desktop(&e, json!({"CloseMu": id})).code, 0);
     assert!(term.ends() && open_mu(&e).is_empty());
 
@@ -3988,7 +3988,7 @@ fn two_task_systems_never_mix_their_tasks() {
     // the coordinator may run what that system allows, and all of bd as before
     assert!(permitted(&e, "bd") && permitted(&e, "card show"));
     e.mu_session();
-    for (c, want) in [("card show k100", "allow"), ("card burn k100", "deny"), ("cards show k100", "deny"), ("bd close alpha-1 -r done", "allow"), ("card show k100 && rm -r x", "deny")] {
+    for (c, want) in [("card show k100", "allow"), ("card burn k100", "deny"), ("cards show k100", ""), ("bd close alpha-1 -r done", "allow"), ("card show k100 && rm -r x", "deny")] {
         assert_eq!(e.pretool(c), want, "{c}");
     }
 }
@@ -5987,7 +5987,7 @@ fn copilot_runs_the_mu_session() {
 
     // the same coordinator guard applies on Copilot, including merges.
     let merge = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
-    for (n, line) in ["git push", "cargo build", "cat state/mu.json", "bd list; git push", &merge].into_iter().enumerate() {
+    for (n, line) in ["git push", "cargo build", "rm state/mu.json", "bd list; git push", &merge].into_iter().enumerate() {
         type_to_mu(&e, &first, &format!("RUN<{line}>"));
         wait_for(line, || own()["refused"].as_array().unwrap().len() == n + 1);
         assert_eq!(times(&own(), "ran", line), 0, "{line}");
@@ -6422,7 +6422,7 @@ fn codex_runs_the_mu_session() {
 
     // the guard says no to what it refuses on Claude Code, and to what another shell could read differently
     let left = || own()["refused"].as_array().unwrap().len();
-    for (n, line) in ["git push", "cargo build", "cat state/mu.json", "bd list; git push", "bd note x 'a b'", "bd list ^"].into_iter().enumerate() {
+    for (n, line) in ["git push", "cargo build", "rm state/mu.json", "bd list; git push", "sed -i s/a/b/ x", "npm test"].into_iter().enumerate() {
         type_to_codex(&e, &first, &format!("RUN<{line}>"));
         wait_for(line, || left() == n + 1);
         assert_eq!(times(&own(), "ran", line), 0, "{line}");
