@@ -195,22 +195,6 @@ pub fn empty_text(g: Group) -> &'static str {
     }
 }
 
-/// In place of a group's empty sentence, and above its rows, while a project's tasks could not be read: the list is not
-/// known to be whole. None: the group does not come from the projects' tasks, or everything was read.
-/// `old`: its last tasks are shown, only not as they are now.
-pub fn unknown_text(g: Group, unknown: Option<&str>, old: bool) -> Option<String> {
-    let what = match g {
-        // MUTHUR's own record of what you answered: always known
-        Group::Answered => return None,
-        _ if old => "Changes since then are missing.",
-        Group::Need => "Something may wait for you there.",
-        Group::Verify => "Something may be there to check.",
-        Group::Running => "Its tasks are not shown.",
-        Group::Due => "Something may be due there.",
-    };
-    unknown.map(|u| format!("{u} {what}"))
-}
-
 /// A titlebar count: `0` only when it is known to be none.
 pub fn count_text(n: usize, unknown: bool) -> String {
     match (n, unknown) {
@@ -220,10 +204,10 @@ pub fn count_text(n: usize, unknown: bool) -> String {
     }
 }
 
-/// The line that says a list is not known to be whole. `failed`: a project could not be read, which is a warning.
-pub fn unknown(ui: &mut Ui, p: &Pal, text: &str, failed: bool) {
+/// What an empty list says while it is not known to be empty.
+pub fn unknown(ui: &mut Ui, p: &Pal, text: &str) {
     egui::Frame::new().inner_margin(egui::Margin::symmetric(EDGE as i8, 10)).show(ui, |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).size(crate::theme::BODY).color(if failed { p.warn } else { p.weak })).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(text).size(crate::theme::BODY).color(p.weak)).wrap());
     });
 }
 
@@ -335,19 +319,10 @@ mod tests {
     fn an_unread_project_is_unknown_not_caught_up() {
         let snap = |unread: Vec<(String, String)>| mu_core::snapshot::Snapshot { data: serde_json::json!({"projects": {}}), inbox: mu_core::inbox::Inbox { unread, ..Default::default() } };
         let board = |s| crate::board::build(&s, &crate::board::Input::default());
-        let read = board(snap(vec![]));
-        assert_eq!((read.unknown.clone(), unknown_text(Group::Need, read.unknown.as_deref(), false)), (None, None));
+        assert_eq!(board(snap(vec![])).unknown, None);
         assert_eq!((count_text(0, false), count_text(3, false)), ("0".to_string(), "3".to_string()));
-        let b = board(snap(vec![("shop".into(), "bd timed out".into()), ("reports".into(), "bd failed".into())]));
-        let need = unknown_text(Group::Need, b.unknown.as_deref(), false).unwrap();
-        assert_eq!(need, "Could not read the tasks of shop, reports. What waits there is unknown. Something may wait for you there.");
-        for g in [Group::Need, Group::Verify, Group::Running, Group::Due] {
-            let t = unknown_text(g, b.unknown.as_deref(), false).unwrap();
-            assert!(t.contains("unknown") && !t.contains(empty_text(g)), "{t}");
-        }
-        // what you answered is MUTHUR's own record
-        assert_eq!(unknown_text(Group::Answered, b.unknown.as_deref(), false), None);
-        assert!(unknown_text(Group::Running, Some("The tasks of web are as of 10:00:00."), true).unwrap().ends_with("Changes since then are missing."), "they are shown");
+        let b = board(snap(vec![("shop".into(), "bd timed out".into())]));
+        assert!(b.unknown.unwrap().contains("not known"));
         assert_eq!((count_text(0, true), count_text(3, true)), ("?".to_string(), "3+".to_string()));
     }
 

@@ -16,7 +16,7 @@ flags:
 read: {tasks_at, seconds (age of the oldest project's reading), sessions_seconds, old: [..]}: MUTHUR reads every project every 20 seconds and holds the
   answers. What MUTHUR or its worker's finished turn changed is read again before a command answers, also after your own command to a task system (wait until
   it is over). Use --fresh when somebody else has just changed a task, or a worker in the middle of its turn. old: a source that does not answer now, and of when its shown answer is
-  (that project also has old: HH:MM:SS). Decide nothing from it.
+  (that project also has old: HH:MM:SS and old_since). Decide nothing from it.
 attention: open issues carrying any label in attention_labels (top-level list in projects.yaml; a project's own attention_labels overrides it).
 recurring state: done (recorded outcome), running (unfinished execution), missing (no execution yet), missed (due date before today); open indicates a historical child;
   an occurrence due today stays open/missing until the day ends.

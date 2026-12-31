@@ -162,6 +162,8 @@ pub struct Input<'a> {
     pub starting: Option<&'a HashSet<String>>,
     /// Which providers hold the tasks and run the workers.
     pub activity: Option<&'a mu_core::observe::Activity>,
+    /// Which tasks are not up to date; None: nothing is mentioned.
+    pub notice: Option<&'a crate::notice::Notice>,
 }
 
 pub fn sha7(s: &str) -> &str {
@@ -295,7 +297,8 @@ fn now_word(t: &MuTask, starts: bool, worker: Option<&str>, asks_permission: boo
 }
 
 pub fn build(s: &Snapshot, i: &Input) -> Board {
-    let mut b = Board { unknown: s.inbox.unknown(), ..Board::default() };
+    let unmentioned = crate::notice::Notice::default();
+    let mut b = Board { unknown: i.notice.unwrap_or(&unmentioned).gap(&s.inbox), ..Board::default() };
     let ib = &s.inbox;
     let empty_local = HashMap::new();
     let local = i.local.unwrap_or(&empty_local);

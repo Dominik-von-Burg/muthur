@@ -250,9 +250,12 @@ impl App {
             }
             self.lane(ui, p, s, l, runs, &mut act);
         }
-        if let Some(u) = s.inbox.unknown() {
+        for (project, _) in &s.inbox.unread {
+            padded(ui, |ui| muted(ui, p, &format!("{project}: its waiting tasks are not known.")));
+        }
+        if let Some(u) = self.notice.gap(&s.inbox).filter(|_| lanes.is_empty()) {
             ui.add_space(8.0);
-            padded(ui, |ui| ui.label(egui::RichText::new(format!("{u} Its waiting tasks are not shown.")).small().color(p.warn)));
+            padded(ui, |ui| muted(ui, p, &u));
             ui.add_space(8.0);
         } else if lanes.is_empty() {
             ui.add_space(12.0);

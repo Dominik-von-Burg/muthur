@@ -3536,6 +3536,25 @@ fn a_project_that_hangs_is_named_as_old_and_holds_up_no_start() {
     std::fs::remove_file(e.mock.join("bd-fail")).unwrap();
 }
 
+/// A reading that fails after a good one keeps the rows in the window, named as old with the reason, until one answers again.
+#[test]
+fn a_reading_that_fails_keeps_the_last_rows_as_old() {
+    let (e, _) = two("fails-later");
+    let b = beta_task(&e, "Other work");
+    let h = e.host(&[("MU_TASKS_EVERY_SECS", "1")]);
+    h.ask(json!("look")).unwrap();
+    std::fs::write(e.mock.join("bd-fail"), "fail @beta").unwrap();
+    let v = shows(&h, "that beta does not answer", |v| v["inbox"]["old"][0][0] == "beta");
+    assert!(has_task(&v, &b), "its last rows stay");
+    assert!(v["inbox"]["unread"].as_array().unwrap().is_empty(), "{}", v["inbox"]);
+    assert!(v["data"]["projects"]["beta"]["old_reason"].is_string(), "{}", v["data"]["projects"]["beta"]);
+    // a command is told of the failure itself
+    let st = e.start(MU, &["status"], &[]).json();
+    assert!(st["projects"]["beta"]["error"].is_string(), "{}", st["projects"]["beta"]);
+    std::fs::remove_file(e.mock.join("bd-fail")).unwrap();
+    shows(&h, "that beta answers again", |v| v["inbox"]["old"].as_array().unwrap().is_empty());
+}
+
 fn beta_task(e: &Env, title: &str) -> String {
     e.ok(&["task", "add", "beta", "--title", title, "--description", "Do the thing end to end.", "--hold"])["id"].as_str().unwrap().to_string()
 }
@@ -5372,7 +5391,7 @@ fn the_inbox_and_the_app_say_unknown_when_tasks_could_not_be_read() {
         assert_eq!((before["count"].as_u64(), &before["unknown"], before["items"][0]["ref"].as_str()), (Some(1), &json!([]), q["id"].as_str()), "{before}");
         let view = |o: Out| serde_json::from_value::<mu_core::snapshot::Snapshot>(o.json()).unwrap();
         let seen = view(desktop(&e, json!("look")));
-        assert_eq!((seen.inbox.items.len(), seen.inbox.unknown()), (1, None));
+        assert_eq!((seen.inbox.items.len(), seen.inbox.unread.len()), (1, 0));
 
         // the service that is asked below has read the tasks once
         assert_eq!(desktop_with(&e, json!("look"), &[("MU_TIMEOUT_SECS", "3")]).code, 0);
@@ -5385,15 +5404,17 @@ fn the_inbox_and_the_app_say_unknown_when_tasks_could_not_be_read() {
         let t = troubled(&e, &["inbox", "--fresh"]);
         assert!(t.code == 1 && t.stdout.starts_with("UNKNOWN alpha: its tasks could not be read") && t.stdout.contains("unknown, not nothing"), "{mode}: {}", t.stdout);
         assert!(!t.stdout.contains("Inbox is empty") && !t.stdout.contains("nothing is waiting"), "{mode}: {}", t.stdout);
-        // the app: the same view it draws from
+        // the app, which has read them before: what it showed stays, named as old with the reason
         let d = desktop_with(&e, json!("look"), &[("MU_TIMEOUT_SECS", "3")]);
         assert_eq!(d.code, 0, "{mode}: {}", d.stderr);
         let shown = view(d);
+        assert_eq!(shown.inbox.old.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["alpha"], "{mode}");
+        assert!(shown.inbox.unread.is_empty() && shown.inbox.items.len() == 1 && shown.data["projects"]["alpha"]["old_reason"].is_string(), "{mode}: {}", shown.data["projects"]["alpha"]);
+        // one that was started meanwhile has nothing to show: unknown
+        e.close_app();
+        let shown = view(desktop_with(&e, json!("look"), &[("MU_TIMEOUT_SECS", "3")]));
         assert_eq!(shown.inbox.unread.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(), ["alpha"], "{mode}");
-        assert_eq!(shown.inbox.unknown().as_deref(), Some("Could not read the tasks of alpha. What waits there is unknown."), "{mode}");
         assert!(shown.inbox.items.len() == 1 && !shown.data["projects"]["alpha"]["error"].is_null(), "{mode}");
-        // what was known before is kept for the warning, read only
-        assert!(shown.data["projects"]["alpha"]["stale_tasks"].as_array().is_some_and(|l| !l.is_empty()), "{mode}: {}", shown.data["projects"]["alpha"]);
 
         bd_trouble(&e, None);
         let after = e.ok(&["inbox", "--json"]);

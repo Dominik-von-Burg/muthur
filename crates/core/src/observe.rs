@@ -11,7 +11,7 @@ use crate::agents::{self, Agents};
 use crate::deliverable::Deliverable;
 use crate::desktop::Permission;
 use crate::snapshot::Snapshot;
-use crate::status::{self, Ctx, Listed, Read, Readings};
+use crate::status::{self, Ctx, Listed, Old, Read, Readings};
 use crate::task_system::TaskDb;
 use crate::{coordinator, hook, ledger, limits, sessions, starts, usage};
 use jiff::Timestamp;
@@ -29,6 +29,9 @@ const SESSIONS_EVERY: Duration = Duration::from_secs(5);
 const HANGS: Duration = Duration::from_secs(10);
 /// The last answer of a source that does not answer now is named as old from this age on.
 const OLD: Duration = Duration::from_secs(60);
+/// How many projects' tasks are read at the same time. All at once, the programs slow each other down on a slow computer until
+/// several look hung. One that does hang (`HANGS`) no longer counts, so it holds up no other.
+const AT_ONCE: usize = 3;
 /// How long a command waits for a reading before it answers with the last one, named as old.
 const PATIENCE: Duration = Duration::from_secs(130);
 
@@ -133,6 +136,10 @@ struct Source {
     /// The commands of MUTHUR's session that may change it and still run, so any reading may be too early. Each ends with its
     /// own `ran`; one that was refused or stopped has none and ends with the turn.
     open: Vec<String>,
+    /// Since when the last answer is old; None: it is not.
+    behind: Option<Timestamp>,
+    /// Why the last reading failed, while the window keeps showing an earlier one.
+    failed: Option<String>,
 }
 
 impl Source {
@@ -190,6 +197,24 @@ impl Source {
         self.old_at(after).is_some_and(|t| t <= Instant::now())
     }
 
+    /// The reading that just ended gave no answer, only why: the earlier one is kept.
+    fn fail(&mut self, why: String) {
+        self.behind.get_or_insert_with(Timestamp::now);
+        self.failed = Some(why);
+    }
+
+    fn answered(&mut self) {
+        (self.behind, self.failed) = (None, None);
+    }
+
+    /// Since when the last answer is old, and why; None: it is not.
+    fn stale(&mut self, after: Duration) -> Option<Old> {
+        if self.failed.is_none() && !self.old(after) {
+            return None;
+        }
+        Some(Old { since: *self.behind.get_or_insert_with(Timestamp::now), why: self.failed.clone() })
+    }
+
     fn end(&mut self) -> Instant {
         let now = Instant::now();
         let began = self.running.take().unwrap_or(now);
@@ -215,6 +240,10 @@ struct State {
     news: Vec<News>,
     /// The last answers, all in the view that `tried` tells of.
     held: Readings,
+    /// The last reading of each project's tasks that worked: the window goes on showing it while later ones fail.
+    kept: HashMap<String, Arc<Read>>,
+    /// Whose answer the view shows as old (`old_ones`).
+    shown_old: HashMap<String, Old>,
     view: Option<Arc<View>>,
     /// Why the last view could not be put together.
     error: Option<String>,
@@ -384,17 +413,24 @@ pub(crate) fn held(projects: &[&str], sessions: bool, fresh: bool) -> Option<Rea
     let mut held = s.held.clone();
     held.projects.retain(|id, _| projects.contains(&id.as_str()));
     held.sessions = held.sessions.filter(|_| sessions);
-    held.old = old_ones(&s, o.old);
-    held.old.retain(|id| if id.is_empty() { sessions } else { projects.contains(&id.as_str()) });
+    // a command is told of a failed reading as it is; only what has not answered yet is old
+    held.old = old_ones(&mut s, o.old);
+    held.old.retain(|id, old| {
+        old.why = None;
+        let source = if id.is_empty() { Some(&s.sessions).filter(|_| sessions) } else { s.projects.get(id).filter(|_| projects.contains(&id.as_str())) };
+        source.is_some_and(|x| x.old(o.old))
+    });
     // asked for, and not in the answer
-    held.old.extend(needed.iter().filter(|n| missing(&s, n)).map(|(id, _)| id.unwrap_or_default().to_string()));
+    for (id, _) in needed.iter().filter(|n| missing(&s, n)) {
+        held.old.entry(id.unwrap_or_default().to_string()).or_insert_with(|| Old { since: Timestamp::now(), why: None });
+    }
     Some(held)
 }
 
 /// Whose last answer is old: project ids, and "" for the sessions.
-fn old_ones(s: &State, after: Duration) -> HashSet<String> {
-    let sessions = s.sessions.old(after).then(String::new);
-    s.projects.iter().filter(|(_, p)| p.old(after)).map(|(id, _)| id.clone()).chain(sessions).collect()
+fn old_ones(s: &mut State, after: Duration) -> HashMap<String, Old> {
+    let sessions = s.sessions.stale(after).map(|o| (String::new(), o));
+    s.projects.iter_mut().filter_map(|(id, p)| Some((id.clone(), p.stale(after)?))).chain(sessions).collect()
 }
 
 fn touched(cfg: &serde_json::Value, command: &str) -> Vec<String> {
@@ -570,7 +606,7 @@ fn next(o: &Arc<Shared>) -> Option<Turn> {
         if let Ok((agents, ctx)) = &ctx {
             wait = begin_due(o, &mut s, ctx, agents);
         }
-        let old = old_ones(&s, o.old) != s.held.old;
+        let old = old_ones(&mut s, o.old) != s.shown_old;
         if s.changed || s.mu_changed || old || !s.news.is_empty() {
             let view = std::mem::take(&mut s.changed) || old || !s.news.is_empty();
             let mu = std::mem::take(&mut s.mu_changed) || view;
@@ -590,14 +626,25 @@ fn next(o: &Arc<Shared>) -> Option<Turn> {
     }
 }
 
+/// How many more projects' tasks may be read now (`AT_ONCE`).
+fn free<'a>(projects: impl Iterator<Item = &'a Source>, hangs: Duration) -> usize {
+    AT_ONCE.saturating_sub(projects.filter(|p| p.running.is_some() && !p.hangs(hangs)).count())
+}
+
 /// Begin what is due; returns how long until the next one is.
 fn begin_due(o: &Arc<Shared>, s: &mut State, ctx: &Ctx, agents: &Agents<'static>) -> Duration {
     let projects = status::projects(ctx);
     let ids: Vec<&str> = projects.iter().filter_map(|p| p["id"].as_str()).collect();
     s.projects.retain(|id, p| ids.contains(&id.as_str()) || p.running.is_some());
+    s.kept.retain(|id, _| ids.contains(&id.as_str()));
     let written = std::mem::take(&mut s.written);
     let now = Instant::now();
     let mut next = now + o.every.0;
+    let mut free = free(s.projects.values(), o.hangs);
+    // those that waited longest first
+    let mut projects = projects;
+    projects.sort_by_key(|p| p["id"].as_str().and_then(|id| s.projects.get(id)).and_then(|x| x.last).map(|(_, ended)| ended));
+    let mut full = false;
     for p in projects {
         let Some(id) = p["id"].as_str() else { continue };
         let source = s.projects.entry(id.into()).or_default();
@@ -605,7 +652,9 @@ fn begin_due(o: &Arc<Shared>, s: &mut State, ctx: &Ctx, agents: &Agents<'static>
             source.change();
         }
         match source.due(now, o.every.0) {
+            Some(at) if at <= now && free == 0 => full = true,
             Some(at) if at <= now => {
+                free -= 1;
                 source.begin();
                 let (o, cfg, p, id) = (o.clone(), ctx.cfg.clone(), p.clone(), id.to_string());
                 std::thread::spawn(move || {
@@ -616,6 +665,10 @@ fn begin_due(o: &Arc<Shared>, s: &mut State, ctx: &Ctx, agents: &Agents<'static>
             Some(at) => next = next.min(at),
             None => {}
         }
+    }
+    // the next one that ends tells; one that hangs does not, and then makes room
+    if full {
+        next = s.projects.values().filter_map(|p| p.running).map(|b| b + o.hangs).filter(|t| *t > now).fold(next, Instant::min);
     }
     match s.sessions.due(now, o.every.1) {
         Some(at) if at <= now => {
@@ -646,21 +699,41 @@ fn turns(o: &Arc<Shared>) {
             for n in turn.news {
                 match n {
                     News::Tasks(id, read) => {
-                        began.insert(id.clone(), s.projects.entry(id.clone()).or_default().end());
-                        s.held.projects.insert(id.clone(), Arc::new(read));
+                        let read = Arc::new(read);
+                        let kept = s.kept.contains_key(&id);
                         s.owed = true;
-                        fresh.push(id);
+                        s.held.projects.insert(id.clone(), read.clone());
+                        let source = s.projects.entry(id.clone()).or_default();
+                        let start = source.end();
+                        match &read.tasks {
+                            // nothing new is known of it: the window goes on with what was read, named as old
+                            Err(why) if kept => source.fail(why.clone()),
+                            tasks => {
+                                source.answered();
+                                began.insert(id.clone(), start);
+                                if tasks.is_ok() {
+                                    s.kept.insert(id.clone(), read.clone());
+                                }
+                                fresh.push(id);
+                            }
+                        }
                     }
                     News::Sessions(listed) => {
                         s.sessions.end();
+                        s.sessions.answered();
                         s.held.sessions = Some(listed);
                     }
                 }
             }
+            let mut shown = s.held.clone();
             if turn.view {
-                s.held.old = old_ones(&s, o.old);
+                s.shown_old = old_ones(&mut s, o.old);
+                shown.old = s.shown_old.clone();
+                for (id, _) in s.projects.iter().filter(|(_, p)| p.failed.is_some()) {
+                    shown.projects.extend(s.kept.get(id).map(|r| (id.clone(), r.clone())));
+                }
             }
-            s.held.clone()
+            shown
         };
         if let Some(id) = turn.mu {
             let mu = mu_now(&o.home, &id);
@@ -866,6 +939,36 @@ mod tests {
         let other = mu_now(&home, "nope");
         assert_eq!((other.state.as_str(), other.signal), ("", coordinator::Signal::None));
         std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn a_failed_reading_is_old_since_it_failed_until_one_answers() {
+        let hour = Duration::from_secs(3600);
+        let mut s = Source::default();
+        s.begin();
+        s.end();
+        assert_eq!(s.stale(hour), None);
+        s.begin();
+        s.end();
+        s.fail("bd timed out".into());
+        let first = s.stale(hour).unwrap();
+        assert_eq!(first.why.as_deref(), Some("bd timed out"));
+        // the next try, under way or failed too, does not start the time anew
+        s.begin();
+        assert_eq!(s.stale(hour).unwrap().since, first.since);
+        s.end();
+        s.fail("bd failed".into());
+        assert_eq!(s.stale(hour).unwrap(), Old { since: first.since, why: Some("bd failed".into()) });
+        s.answered();
+        assert_eq!(s.stale(hour), None);
+    }
+
+    #[test]
+    fn only_so_many_projects_are_read_at_once_and_one_that_hangs_does_not_count() {
+        let running = |n: usize| (0..n).map(|_| Source { running: Some(Instant::now()), ..Source::default() }).collect::<Vec<_>>();
+        let hour = Duration::from_secs(3600);
+        assert_eq!((free(running(0).iter(), hour), free(running(1).iter(), hour), free(running(5).iter(), hour)), (AT_ONCE, AT_ONCE - 1, 0));
+        assert_eq!(free(running(5).iter(), Duration::ZERO), AT_ONCE);
     }
 
     #[test]

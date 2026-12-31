@@ -53,9 +53,8 @@ impl App {
     /// The Backlog: one collapsible list per project, rows with Open and Adopt.
     pub(crate) fn other_work(&mut self, ui: &mut egui::Ui, s: &Snapshot, p: &Pal) {
         let n: usize = s.inbox.other.iter().map(|(_, l)| l.len()).sum();
-        if let Some(u) = s.inbox.unknown() {
-            padded(ui, |ui| ui.label(RichText::new(format!("{u} Its open tasks are not shown.")).small().color(p.warn)));
-            ui.add_space(6.0);
+        for (project, _) in &s.inbox.unread {
+            padded(ui, |ui| muted(ui, p, &format!("{project}: its open tasks are not known.")));
         }
         // what a project says about its task systems: a calm line, also under an empty list
         let notes = |ui: &mut egui::Ui| {
@@ -69,9 +68,8 @@ impl App {
             }
         };
         if n == 0 {
-            if s.inbox.unread.is_empty() {
-                padded(ui, |ui| muted(ui, p, "The Backlog is empty."));
-            }
+            let gap = self.notice.gap(&s.inbox);
+            padded(ui, |ui| muted(ui, p, gap.as_deref().unwrap_or("The Backlog is empty.")));
             notes(ui);
             return;
         }
