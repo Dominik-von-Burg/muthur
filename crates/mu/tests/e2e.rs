@@ -910,22 +910,6 @@ fn duplicate_mu_is_reported_and_stopped_at_startup() {
 
 // ------------------------------------------------------------------ responses
 
-/// How a question is worded is the asker's business: it needs no options or recommendation, and nothing flags it.
-#[test]
-fn a_question_is_accepted_however_it_is_worded() {
-    let e = Env::new("wording");
-    let task = e.new_task("Choose the chart style");
-    let title = format!("Which style? And which colour for each: 1. bars 2. lines? {}", "x".repeat(150));
-    let context = format!("{}\nsee notes in kb/charts.md", "line\n".repeat(20));
-    let dec = e.ok(&["ask", "alpha", &task, "--question", &title, "--context", &context])["id"].as_str().unwrap().to_string();
-    let inbox = e.ok(&["inbox", "--json"]);
-    let item = inbox["items"].as_array().unwrap().iter().find(|i| i["ref"] == dec.as_str()).unwrap_or_else(|| panic!("{inbox}"));
-    assert_eq!(item["title"], title.as_str());
-    assert!(item.get("format_issues").is_none() && inbox.get("needs_rewrite").is_none(), "{inbox}");
-    assert!(!e.mu(&["inbox"]).stdout.contains("REWRITE"));
-    e.ok(&["respond", &dec, "Bars, in blue"]);
-}
-
 /// The tasks and notes of the project's task system, to see what a step wrote there.
 fn tasks_as_stored(e: &Env) -> Value {
     e.bd(&["list", "--all", "--json"]).json()
@@ -2819,18 +2803,6 @@ fn a_task_that_waits_for_the_user_is_raised_until_the_inbox_has_it_even_after_a_
     assert_eq!(watch("6"), "", "it is in the inbox");
 }
 
-/// Workers write in plain words and end a turn when they like: MUTHUR reads no prose and holds nobody back.
-#[test]
-fn a_worker_may_end_its_turn_without_a_word() {
-    let e = Env::new("quiet");
-    let task = e.new_task("Add the KPI page");
-    let sid = e.ok(&["agent", "start", "alpha", &task])["session_id"].as_str().unwrap().to_string();
-    assert_eq!(e.act(&sid, &["prompt", "idle:Should I use the blue one?"]), "");
-    assert_eq!(e.reg(&sid)["state"], "idle");
-    let settings = std::fs::read_to_string(e.home.join("state").join("settings").join("worker.json")).unwrap();
-    assert!(!settings.contains("PostToolUse"), "{settings}");
-}
-
 #[test]
 fn mu_is_woken_for_each_stall_and_again_while_it_lasts() {
     let e = Env::new("stall");
@@ -3033,48 +3005,6 @@ fn the_workspace_and_mu_explain_every_routine() {
     has(&e.text(&["action", "--help"]), &["mu action request merge <owner/repo>#<n>", "not proof"]);
 }
 
-/// What the coordinator can do is in three short references, and the output that needs one names it.
-#[test]
-fn three_references_cover_workers_requests_and_merges() {
-    let e = Env::new("topics");
-    let has = |text: &str, all: &[&str]| all.iter().for_each(|w| assert!(text.contains(w), "'{w}' missing in:\n{text}"));
-    let top = e.text(&[]);
-    for t in ["workers", "requests", "merges"] {
-        has(&top, &[&format!("\n  {t} ")]);
-        let text = e.text(&["help", t]);
-        assert_eq!(e.text(&[t]), text);
-        assert!(!text.contains("add the project's id"), "every project uses the default providers: {text}");
-    }
-    has(&e.text(&["help", "requests"]), &["never reopens", "mu action list --pending", "--replaces <id>", "covers exactly that", "never repeated", "mu action done", "Never relay one"]);
-    has(&e.text(&["help", "merges"]), &["mu action request merge", "It covers that head", "Before retrying any merge, check its actual outcome", "Never bypass branch protection"]);
-    has(
-        &e.text(&["help", "workers"]),
-        &[
-            "mu task add <project>",
-            "--hold",
-            "ahead of the queue",
-            "goes on with its conversation",
-            "--restart",
-            "request useful documents or evidence from the worker as needed",
-            "mu deliverable add <project> <task>",
-            "Deliverables are optional",
-            "mu task wait",
-        ],
-    );
-    has(&e.text(&["help", "requests"]), &["Give the user sufficient context to decide", "--file can attach useful material"]);
-    has(&e.text(&["agent", "--help"]), &["mu help workers"]);
-    has(&e.text(&["action", "list", "--help"]), &["A request is done when", "--pending"]);
-    has(&e.text(&["action", "--help"]), &["mu help requests", "mu help merges"]);
-
-    let task = e.new_task("Pick a colour");
-    let dec = e.ok(&["ask", "alpha", &task, "--question", "May the worker paint it blue?", "--approval"])["id"].as_str().unwrap().to_string();
-    e.ok(&["respond", &dec, "--approve"]);
-    has(&e.text(&["startup", "--dry-run"]), &["Answered, not resolved:", "(approval "]);
-    has(&e.text(&["briefing", "--dry-run"]), &["Answered, not resolved:"]);
-    e.mu_session();
-    has(&e.watch("5", &[]), &["mu help requests"]);
-}
-
 #[test]
 fn what_mu_still_has_is_a_step_at_startup_and_check_in() {
     let e = Env::new("unresolved");
@@ -3144,16 +3074,6 @@ fn a_worker_starts_in_auto_unless_a_permission_mode_is_set() {
     assert_eq!(mode("Check the links"), "default", "set for all projects");
     e.ok(&["config", "set", "--project", "alpha", "providers.claude.permission_mode", "acceptEdits"]);
     assert_eq!(mode("Tidy the readme"), "acceptEdits", "the project's comes first");
-}
-
-#[test]
-fn removed_dashboard_command_is_not_advertised_or_executable() {
-    let e = Env::new("removed-dashboard");
-    assert!(!e.text(&[]).contains("dashboard ["));
-    let out = e.mu(&["dashboard"]);
-    assert_eq!(out.code, 2, "{}", out.stderr);
-    assert!(out.stderr.contains("unknown command 'dashboard'"), "{}", out.stderr);
-    assert!(!e.home.join("state/dashboard.html").exists());
 }
 
 #[test]

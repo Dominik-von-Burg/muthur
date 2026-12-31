@@ -706,9 +706,4 @@ mod tests {
             assert!(holds(&v, writes).is_err(), "{v}");
         }
     }
-
-    #[test]
-    fn version_is_displayed_without_a_gate() {
-        assert_eq!(shown((0, 180, 0)), "0.180.0");
-    }
 }

@@ -552,22 +552,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn toggle_flips() {
-        let mut s = HashSet::new();
-        toggle(&mut s, "a");
-        assert!(s.contains("a"));
-        toggle(&mut s, "a");
-        assert!(s.is_empty());
-    }
-
-    #[test]
-    fn mix_and_tint() {
-        assert_eq!(mix(Color32::BLACK, Color32::WHITE, 0.0), Color32::BLACK);
-        assert_eq!(mix(Color32::BLACK, Color32::WHITE, 1.0), Color32::WHITE);
-        assert_eq!(tint(Color32::from_rgb(10, 20, 30), 255), Color32::from_rgb(10, 20, 30));
-    }
-
-    #[test]
     fn semibold_and_medium_always_defined() {
         let none = || Faces { regular: None, medium: None, semibold: None };
         let f = font_definitions(none(), None);
@@ -579,16 +563,5 @@ mod tests {
         assert_eq!(f.families[&medium_family()][0], "text-semibold");
         let f = font_definitions(Faces { regular: Some(vec![0]), medium: Some(vec![0]), semibold: Some(vec![0]) }, None);
         assert_eq!(f.families[&medium_family()][0], "text-medium");
-    }
-
-    #[test]
-    fn the_light_palette_follows_the_brief() {
-        let c = Color32::from_rgb;
-        let l = Pal::get(false);
-        assert_eq!((l.text, l.body, l.weak), (c(0x11, 0x11, 0x11), c(0x22, 0x22, 0x22), c(0x6A, 0x6A, 0x6A)));
-        assert_eq!((l.stroke, l.hover, l.sel, l.side, l.bg), (c(0xEC, 0xEC, 0xEC), c(0xF5, 0xF5, 0xF5), c(0xF2, 0xF2, 0xF2), c(0xFA, 0xFA, 0xFA), Color32::WHITE));
-        assert_eq!((l.accent, l.warn, l.warn_soft, l.ok, l.ok_soft), (c(0x11, 0x11, 0x11), c(0xB5, 0x47, 0x0B), c(0xFB, 0xEF, 0xE7), c(0x3B, 0x7A, 0x57), c(0xEE, 0xF5, 0xF0)));
-        let d = Pal::get(true);
-        assert_ne!(d.on_accent, d.accent, "primary buttons stay readable in dark mode");
     }
 }

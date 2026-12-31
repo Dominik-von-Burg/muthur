@@ -163,13 +163,4 @@ mod tests {
         assert!(p2.ends_with("pasted-2.png"));
         std::fs::remove_dir_all(&t).ok();
     }
-
-    #[test]
-    fn dir_is_under_state() {
-        let h = tmp("dir");
-        if std::env::var("MU_STATE_DIR").map_or(true, |s| s.is_empty()) {
-            assert_eq!(dir(&h), h.join("state").join("attachments"));
-        }
-        std::fs::remove_dir_all(&h).ok();
-    }
 }

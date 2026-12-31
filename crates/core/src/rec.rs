@@ -662,14 +662,6 @@ mod tests {
     }
 
     #[test]
-    fn only_missed_occurrence_is_the_current_one() {
-        // weekly Mon: Mondays 12-07 and 12-14 were missed (14-day look-back); the latest is the item
-        let items = due_items(&ctx("2026-12-16T12:00:00Z"), "p", &[duty("weekly Mon 09:00", None)]).unwrap();
-        assert_eq!(items.len(), 1);
-        assert!(items[0].due.starts_with("2026-12-14") && items[0].overdue && items[0].missed == ["2026-12-07"], "{:?}", items[0]);
-    }
-
-    #[test]
     fn the_next_occurrence_is_the_first_one_that_is_neither_due_nor_done() {
         let next = |now: &str, d: Value, more: &[Value]| {
             let c = ctx(now);

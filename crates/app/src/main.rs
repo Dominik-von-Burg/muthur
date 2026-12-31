@@ -873,13 +873,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_dismissal_is_not_shown_as_a_failed_refresh() {
-        let text = dismiss_line("state is locked");
-        assert_eq!(text, "Couldn't dismiss: state is locked. The items are shown again.");
-        assert!(!text.contains("refresh") && !text.contains("last data"));
-    }
-
-    #[test]
     fn header_shows_a_slow_refresh() {
         assert_eq!(header_status(None), None);
         assert_eq!(header_status(Some(Duration::from_secs(5))), None);

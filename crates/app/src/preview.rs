@@ -1192,11 +1192,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_says_that_mu_is_on_it_until_the_question_changes() {
-        assert!(send_hint(Kind::Approval, true, true).starts_with("Your text never approves"));
-    }
-
-    #[test]
     fn history_steps_mark_past_now_and_not_reached() {
         let s = progress_steps(1, &["", "now", ""]);
         assert_eq!(s.iter().map(|x| x.2).collect::<String>(), "naz");

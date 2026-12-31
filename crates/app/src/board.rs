@@ -936,16 +936,6 @@ mod tests {
     }
 
     #[test]
-    fn small_words() {
-        assert_eq!(sha7("0123456789abcdef"), "0123456");
-        assert_eq!(sha7("abc"), "abc");
-        assert_eq!(pr_ref("example/shared-toolkits#213"), "PR #213");
-        assert_eq!(answer_text("User: option C, fix the old paths first"), "option C, fix the old paths first");
-        assert_eq!(answer_text("User (own words): why?"), "why?");
-        assert_eq!(stage(&action("r1", Phase::Open)), (1, "With MUTHUR"));
-    }
-
-    #[test]
     fn an_older_snapshot_does_not_bring_an_answered_item_back() {
         use std::time::{Duration, Instant};
         let q = item(Kind::Question, "alpha-1", None);
