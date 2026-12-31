@@ -14,7 +14,7 @@ You are developing MUTHUR, not acting as its coordinator. The files in `runtime/
 ## Safety
 
 - Workflow approvals are durable records, not native permissions. Preserve project approval rules, provider permissions, branch protection, workspace/role and credential safeguards, and duplicate-execution prevention independently. Pin merge approvals to the reviewed head. Requests and answers are immutable; free text never approves an action.
-- Only the user may answer native permission prompts, one call at a time; no answer is no grant. Keep the coordinator's guard fail-closed: only understood, allowlisted commands, with no permissions beyond the provider's settings except the approved `state/handoff.md` write. Never bypass or write Codex hook trust, even in tests.
+- Only the user may answer native permission prompts, one call at a time; no answer is no grant. Keep the coordinator's guard to one rule: it refuses recognised project work and leaves other commands to native permissions, with no permissions beyond the provider's settings except the approved `state/handoff.md` write. Never bypass or write Codex hook trust, even in tests.
 - Keep secrets only in the OS credential store; never in files, logs, commands, hooks or answers. No fallback store.
 - Never deploy, use live state or point `MU_HOME` at the user's install. Tests must run from `crates/` with Cargo's isolated `MU_HOME` and real-agent CLI blocking. Use mocks, never real agents or services; use a scratch workspace for manual tests.
 

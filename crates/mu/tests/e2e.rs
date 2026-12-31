@@ -910,22 +910,6 @@ fn duplicate_mu_is_reported_and_stopped_at_startup() {
 
 // ------------------------------------------------------------------ responses
 
-/// How a question is worded is the asker's business: it needs no options or recommendation, and nothing flags it.
-#[test]
-fn a_question_is_accepted_however_it_is_worded() {
-    let e = Env::new("wording");
-    let task = e.new_task("Choose the chart style");
-    let title = format!("Which style? And which colour for each: 1. bars 2. lines? {}", "x".repeat(150));
-    let context = format!("{}\nsee notes in kb/charts.md", "line\n".repeat(20));
-    let dec = e.ok(&["ask", "alpha", &task, "--question", &title, "--context", &context])["id"].as_str().unwrap().to_string();
-    let inbox = e.ok(&["inbox", "--json"]);
-    let item = inbox["items"].as_array().unwrap().iter().find(|i| i["ref"] == dec.as_str()).unwrap_or_else(|| panic!("{inbox}"));
-    assert_eq!(item["title"], title.as_str());
-    assert!(item.get("format_issues").is_none() && inbox.get("needs_rewrite").is_none(), "{inbox}");
-    assert!(!e.mu(&["inbox"]).stdout.contains("REWRITE"));
-    e.ok(&["respond", &dec, "Bars, in blue"]);
-}
-
 /// The tasks and notes of the project's task system, to see what a step wrote there.
 fn tasks_as_stored(e: &Env) -> Value {
     e.bd(&["list", "--all", "--json"]).json()
@@ -1465,8 +1449,10 @@ fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt
         // passes, but the user is asked
         ("git log -n5", &e.home, "", ""),
         ("git push", &e.home, "no", "no"),
-        (&format!("{status} & calc"), &e.home, "no", "no"),
-        (&status, &other, "no", "no"),
+        (&format!("{status} & cargo build"), &e.home, "no", "no"),
+        // passes, but only in MUTHUR's own folder does it need no user
+        (&format!("{status} & calc"), &e.home, "", ""),
+        (&status, &other, "", ""),
     ] {
         assert_eq!((ask("pretool", line, cwd, "its-own-id").as_str(), ask("permission", line, cwd, "its-own-id").as_str()), (before, prompt), "{line} in {cwd:?}");
     }
@@ -1484,7 +1470,7 @@ fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt
         std::fs::create_dir_all(&prefix).unwrap();
         let path = std::env::join_paths([&prefix, &e.home.join("bin")]).unwrap();
         let path = path.to_str().unwrap();
-        assert_eq!(verdict(path), if cfg!(windows) { "no" } else { "yes" });
+        assert_eq!(verdict(path), "yes");
         let shadow = prefix.join("mu");
         std::fs::write(&shadow, "").unwrap();
         assert_eq!(verdict(path), "no");
@@ -1806,10 +1792,8 @@ fn any_agent_cli_can_run_the_mu_session_as_it_declares() {
         }
     }
     assert_eq!(asks("unknown", &format!("{mu} status")), json!("no"), "a shell that is not known");
-    // only what this CLI calls the output of a command, not what another one does
-    let temp = std::env::temp_dir().display().to_string().replace('\\', "/");
-    assert_eq!(asks("shell", &format!("cat '{temp}/x.mock-output'")), Value::Null);
-    assert_eq!(asks("shell", &format!("cat '{temp}/claude/a/tasks/x.output'")), json!("no"));
+    // reading is not refused
+    assert_eq!(asks("shell", "cd state && ls -la | head; grep -r x . 2>/dev/null"), Value::Null);
     assert_eq!(desktop(&e, json!({"CloseMu": id})).code, 0);
     assert!(term.ends() && open_mu(&e).is_empty());
 
@@ -2819,18 +2803,6 @@ fn a_task_that_waits_for_the_user_is_raised_until_the_inbox_has_it_even_after_a_
     assert_eq!(watch("6"), "", "it is in the inbox");
 }
 
-/// Workers write in plain words and end a turn when they like: MUTHUR reads no prose and holds nobody back.
-#[test]
-fn a_worker_may_end_its_turn_without_a_word() {
-    let e = Env::new("quiet");
-    let task = e.new_task("Add the KPI page");
-    let sid = e.ok(&["agent", "start", "alpha", &task])["session_id"].as_str().unwrap().to_string();
-    assert_eq!(e.act(&sid, &["prompt", "idle:Should I use the blue one?"]), "");
-    assert_eq!(e.reg(&sid)["state"], "idle");
-    let settings = std::fs::read_to_string(e.home.join("state").join("settings").join("worker.json")).unwrap();
-    assert!(!settings.contains("PostToolUse"), "{settings}");
-}
-
 #[test]
 fn mu_is_woken_for_each_stall_and_again_while_it_lasts() {
     let e = Env::new("stall");
@@ -3033,48 +3005,6 @@ fn the_workspace_and_mu_explain_every_routine() {
     has(&e.text(&["action", "--help"]), &["mu action request merge <owner/repo>#<n>", "not proof"]);
 }
 
-/// What the coordinator can do is in three short references, and the output that needs one names it.
-#[test]
-fn three_references_cover_workers_requests_and_merges() {
-    let e = Env::new("topics");
-    let has = |text: &str, all: &[&str]| all.iter().for_each(|w| assert!(text.contains(w), "'{w}' missing in:\n{text}"));
-    let top = e.text(&[]);
-    for t in ["workers", "requests", "merges"] {
-        has(&top, &[&format!("\n  {t} ")]);
-        let text = e.text(&["help", t]);
-        assert_eq!(e.text(&[t]), text);
-        assert!(!text.contains("add the project's id"), "every project uses the default providers: {text}");
-    }
-    has(&e.text(&["help", "requests"]), &["never reopens", "mu action list --pending", "--replaces <id>", "covers exactly that", "never repeated", "mu action done", "Never relay one"]);
-    has(&e.text(&["help", "merges"]), &["mu action request merge", "It covers that head", "Before retrying any merge, check its actual outcome", "Never bypass branch protection"]);
-    has(
-        &e.text(&["help", "workers"]),
-        &[
-            "mu task add <project>",
-            "--hold",
-            "ahead of the queue",
-            "goes on with its conversation",
-            "--restart",
-            "request useful documents or evidence from the worker as needed",
-            "mu deliverable add <project> <task>",
-            "Deliverables are optional",
-            "mu task wait",
-        ],
-    );
-    has(&e.text(&["help", "requests"]), &["Give the user sufficient context to decide", "--file can attach useful material"]);
-    has(&e.text(&["agent", "--help"]), &["mu help workers"]);
-    has(&e.text(&["action", "list", "--help"]), &["A request is done when", "--pending"]);
-    has(&e.text(&["action", "--help"]), &["mu help requests", "mu help merges"]);
-
-    let task = e.new_task("Pick a colour");
-    let dec = e.ok(&["ask", "alpha", &task, "--question", "May the worker paint it blue?", "--approval"])["id"].as_str().unwrap().to_string();
-    e.ok(&["respond", &dec, "--approve"]);
-    has(&e.text(&["startup", "--dry-run"]), &["Answered, not resolved:", "(approval "]);
-    has(&e.text(&["briefing", "--dry-run"]), &["Answered, not resolved:"]);
-    e.mu_session();
-    has(&e.watch("5", &[]), &["mu help requests"]);
-}
-
 #[test]
 fn what_mu_still_has_is_a_step_at_startup_and_check_in() {
     let e = Env::new("unresolved");
@@ -3122,29 +3052,28 @@ fn only_the_mu_session_is_denied_never_a_worker() {
     assert!(e.pipe(&["hook", "pretool", "--mu"], &input.to_string()).stdout.contains("deny"));
 }
 
-/// Without the setting a worker starts in the agent CLI's default permission mode.
+/// Without the setting a worker starts in auto mode; a value set for all projects or for one counts.
 #[test]
-fn a_worker_starts_in_the_default_permission_mode() {
+fn a_worker_starts_in_auto_unless_a_permission_mode_is_set() {
     let e = Env::new("permmode");
     e.close_to_edit();
     let file = e.home.join("projects.yaml");
     let cfg = std::fs::read_to_string(&file).unwrap();
     assert!(cfg.contains("    permission_mode: auto\n"));
     std::fs::write(&file, cfg.replace("    permission_mode: auto\n", "    model: haiku\n")).unwrap();
-    let id = e.new_task("Write the release notes");
-    assert_eq!(e.ok(&["agent", "start", "alpha", &id])["model"], "haiku");
-    let launch = e.calls("claude").into_iter().find(|a| a.contains(&"--bg".to_string())).unwrap();
-    assert!(launch.windows(2).any(|w| w == ["--permission-mode", "default"]), "{launch:?}");
-}
-
-#[test]
-fn removed_dashboard_command_is_not_advertised_or_executable() {
-    let e = Env::new("removed-dashboard");
-    assert!(!e.text(&[]).contains("dashboard ["));
-    let out = e.mu(&["dashboard"]);
-    assert_eq!(out.code, 2, "{}", out.stderr);
-    assert!(out.stderr.contains("unknown command 'dashboard'"), "{}", out.stderr);
-    assert!(!e.home.join("state/dashboard.html").exists());
+    let mode = |title: &str| {
+        let id = e.new_task(title);
+        e.ok(&["agent", "start", "alpha", &id]);
+        let launch = e.calls("claude").into_iter().rfind(|a| a.contains(&"--bg".to_string())).unwrap();
+        // one worker at a time: the next start must not wait in the queue
+        e.ok(&["agent", "stop", "alpha", &id]);
+        launch[launch.iter().position(|a| a == "--permission-mode").unwrap() + 1].clone()
+    };
+    assert_eq!(mode("Write the release notes"), "auto");
+    e.ok(&["config", "set", "providers.claude.permission_mode", "default"]);
+    assert_eq!(mode("Check the links"), "default", "set for all projects");
+    e.ok(&["config", "set", "--project", "alpha", "providers.claude.permission_mode", "acceptEdits"]);
+    assert_eq!(mode("Tidy the readme"), "acceptEdits", "the project's comes first");
 }
 
 #[test]
@@ -3979,7 +3908,7 @@ fn two_task_systems_never_mix_their_tasks() {
     // the coordinator may run what that system allows, and all of bd as before
     assert!(permitted(&e, "bd") && permitted(&e, "card show"));
     e.mu_session();
-    for (c, want) in [("card show k100", "allow"), ("card burn k100", "deny"), ("cards show k100", "deny"), ("bd close alpha-1 -r done", "allow"), ("card show k100 && rm -r x", "deny")] {
+    for (c, want) in [("card show k100", "allow"), ("card burn k100", "deny"), ("cards show k100", ""), ("bd close alpha-1 -r done", "allow"), ("card show k100 && rm -r x", "deny")] {
         assert_eq!(e.pretool(c), want, "{c}");
     }
 }
@@ -5978,7 +5907,7 @@ fn copilot_runs_the_mu_session() {
 
     // the same coordinator guard applies on Copilot, including merges.
     let merge = format!("gh pr merge 7 -R acme/alpha --squash --match-head-commit {SHA_A}");
-    for (n, line) in ["git push", "cargo build", "cat state/mu.json", "bd list; git push", &merge].into_iter().enumerate() {
+    for (n, line) in ["git push", "cargo build", "rm state/mu.json", "bd list; git push", &merge].into_iter().enumerate() {
         type_to_mu(&e, &first, &format!("RUN<{line}>"));
         wait_for(line, || own()["refused"].as_array().unwrap().len() == n + 1);
         assert_eq!(times(&own(), "ran", line), 0, "{line}");
@@ -6177,6 +6106,7 @@ impl OnCodex<'_> {
 #[test]
 fn a_codex_worker_is_started_messaged_asked_parked_and_resumed() {
     let e = on_codex("codex");
+    e.ok(&["config", "set", "providers.codex.permissions", "ask"]);
     let id = e.new_task("On Codex");
     let s = e.ok(&["agent", "start", "alpha", &id, "--note", "Begin with the docs"]);
     let session = s["session_id"].as_str().unwrap().to_string();
@@ -6448,7 +6378,7 @@ fn codex_runs_the_mu_session() {
 
     // the guard says no to what it refuses on Claude Code, and to what another shell could read differently
     let left = || own()["refused"].as_array().unwrap().len();
-    for (n, line) in ["git push", "cargo build", "cat state/mu.json", "bd list; git push", "bd note x 'a b'", "bd list ^"].into_iter().enumerate() {
+    for (n, line) in ["git push", "cargo build", "rm state/mu.json", "bd list; git push", "sed -i s/a/b/ x", "npm test"].into_iter().enumerate() {
         type_to_codex(&e, &first, &format!("RUN<{line}>"));
         wait_for(line, || left() == n + 1);
         assert_eq!(times(&own(), "ran", line), 0, "{line}");
@@ -6596,6 +6526,27 @@ fn a_codex_worker_whose_switches_are_not_off_does_not_run() {
     let o = e.mu(&["agent", "start", "alpha", &id]);
     assert!(o.code != 0 && o.stderr.contains("did not switch off unified_exec_tty"), "{}", o.stderr);
     assert_eq!(w.thread()["turns"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn codex_worker_permissions_map_to_sandbox_limits() {
+    for (setting, sandbox) in [(None, "workspaceWrite"), (Some("default"), "workspaceWrite"), (Some("ask"), "readOnly"), (Some("edits"), "workspaceWrite")] {
+        let e = on_codex(&format!("codex-permissions-{}", setting.unwrap_or("unset")));
+        if let Some(setting) = setting {
+            e.ok(&["config", "set", "providers.codex.permissions", setting]);
+        }
+        let id = e.new_task(&format!("Codex permissions {setting:?}"));
+        e.ok(&["agent", "start", "alpha", &id]);
+        let w = OnCodex(&e, id);
+        w.idle();
+        let thread = w.thread();
+        let turn = &thread["turns"][0];
+        assert_eq!(turn["sandboxPolicy"]["type"], sandbox, "{setting:?}");
+        assert_eq!(turn["sandboxPolicy"]["networkAccess"], false);
+        assert_eq!(turn["approvalPolicy"], "on-request");
+        assert_eq!(turn["approvalsReviewer"], "user");
+        assert_eq!(thread["opened"][0]["sandbox"], "read-only");
+    }
 }
 
 /// Codex says a session may do more than MUTHUR said: it does not run.

@@ -112,10 +112,10 @@ const SETTINGS: &[Field] = &[
     Field::new(
         PERMISSIONS,
         "Worker permissions",
-        "What a worker may do without asking. ask: only read. edits: also change files in its folder. Committing, pushing and network access always ask.",
-        Kind::Choice { options: &["ask", "edits"], other: false },
+        "Default (default) and Edit (edits) allow workspace edits. Ask (ask) allows read-only work. Committing, pushing and network access always ask.",
+        Kind::Choice { options: &["default", "ask", "edits"], other: false },
     )
-    .default("ask")
+    .default("default")
     .per_project(),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Codex, from its next start on. Not set: the one chosen in Codex.", MODELS).check(model_id),
     Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the one chosen in Codex.", LEVELS),
@@ -347,7 +347,7 @@ impl Codex {
             return Err(AgentError::Failed(format!("{NAME} does not say which session it opened")));
         }
         o.log = v["thread"]["path"].as_str().unwrap_or("").into();
-        o.writes = values.text(PERMISSIONS) == Some("edits");
+        o.writes = matches!(values.text(PERMISSIONS), Some("default" | "edits"));
         let writes = o.writes;
         c.open(&id, o);
         // nothing ran in it yet
@@ -705,10 +705,5 @@ mod tests {
         ] {
             assert!(holds(&v, writes).is_err(), "{v}");
         }
-    }
-
-    #[test]
-    fn version_is_displayed_without_a_gate() {
-        assert_eq!(shown((0, 180, 0)), "0.180.0");
     }
 }

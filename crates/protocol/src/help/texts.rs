@@ -257,7 +257,7 @@ WRITES: a background session of the agent CLI in use (mu.agent_provider, the sam
 metadata exec_thread=<agent CLI>:<session id>, e.g. claude:<uuid>, one note line). The task is MUTHUR's from then on; refused (2) when it is assigned to somebody else. Projects with worktree: true get a worktree
 <workspace>/.mu/worktrees/<task-id> (another folder: worktree_folder) on branch mu/<task-id> from origin/<default branch> (an existing worktree of the task is reused, wherever in the project it is; refused (2) when that branch is checked out outside the project; a plain leftover folder is renamed <task-id>.stale-<time> and a fresh worktree is created).
 Model: --model, else the task's metadata `model` (mu task add --model), else the setting `model` of its agent CLI
-(providers.<agent CLI>.model: the project's, else the general one, else the CLI's default). Its other settings, such as the permission mode, come from there too. The worker prompt only names the task, plus --note: how to work, report, branch and merge is not in it.
+(providers.<agent CLI>.model: the project's, else the general one, else the CLI's default). Its other settings, such as the permission mode, come from there too (not set: the default that mu provider show <agent CLI> names). The worker prompt only names the task, plus --note: how to work, report, branch and merge is not in it.
 flags:
   --note T     what the worker hears first: a line in a new worker's prompt, or the message a parked one wakes up with. Before it always stands that it
                is from MUTHUR, not typed by the user and not the user's approval; no option leaves that out
@@ -506,8 +506,10 @@ which also writes the usage snapshot). Stop rules:
   prompt (MUTHUR): context size read from the transcript tail; at mu.context_limit (default 250000, at most 75% of the model's window) and rotate empty -> rotate=requested.
   pretool (workers: never denied. A shell command the user allowed once in the app, exactly as it was refused, same session, within 30 minutes, is answered with
     allow and the allowance is used up. Workflow approvals (including merge approvals) never grant tool permission. Everything else is left to the
-    agent CLI's permission rules; MUTHUR:) denies project work, and says why and what to do instead: MUTHUR writes only under state/ (never mu.exe's own files there), reads in a project
-    only existing files that hold no secrets, and runs only mu.exe, its task system, read-only git and gh, and workflow issues on mu_repo. It delegates merges to workers. At mu.context_hard_limit (default 300000, at most 90% of the model's window) it denies
+    agent CLI's permission rules; MUTHUR:) denies project work, and says why and what to do instead. In a shell it refuses what it recognises as work: changing files (also by redirecting
+    output; MUTHUR writes only under state/, never mu.exe's own files there), building, running scripts and interpreters, git that does not only read, and gh that does not only read,
+    except workflow issues on mu_repo; merges go to workers. Other commands are not refused and are left to the agent CLI's permission rules. File tools read in a project only existing
+    files that hold no secrets; a shell command that names such a file is refused too. It is a guardrail, not a sandbox. At mu.context_hard_limit (default 300000, at most 90% of the model's window) it denies
     everything except writing state/handoff.md and mu.exe commands, and requests the renewal (a failed request is logged; the deny stands).
 WRITES state/sessions.json, state/mu.json, state/actions.json (+ actions.jsonl), state/hook.log (errors only, capped at 64 KiB).
 output: nothing, {decision: block, reason}, or for pretool {hookSpecificOutput: {permissionDecision: deny|allow, ...}}. Always exit 0 for a known event, except after-turn when it wakes the session and pretool --mu while MUTHUR does not answer (exit 2).

@@ -14,6 +14,14 @@ pub const EDGE: f32 = 20.0;
 pub const LIST_PAD: f32 = 6.0;
 /// A row's inner padding: `EDGE` less the background's inset.
 pub const ROW_PAD: f32 = EDGE - LIST_PAD;
+/// A row's height with a title of two lines: what a row not laid out yet is taken to be.
+pub const ROW_H: f32 = 86.0;
+/// Rows this far above and below the view are laid out too.
+pub const NEAR: f32 = 200.0;
+
+pub fn row_id(e: &Entry) -> Id {
+    Id::unique(("row", e.group as u8, &e.key))
+}
 
 /// A section header: 40 px, the title (12.5 px semibold), the count on the right and a chevron. `flash` (0..1) tints it
 /// (the Answered header right after a decision). Returns true when clicked.
@@ -116,15 +124,15 @@ pub fn row(ui: &mut Ui, p: &Pal, e: &Entry, selected: bool, flash: f32, third: T
                 });
             }
             Third::Live { live, dot, idle_word, reduced, now } => {
-                icons::line(ui, META, 8.0, |ui| {
-                    icons::show(ui, p, e.by, icons::SMALL, "Its worker runs on");
+                // no provider icon: every worker runs on the same one
+                icons::line(ui, META, 0.0, |ui| {
                     live_line(ui, p, live, dot, idle_word, reduced, now);
                 });
             }
         }
     });
     let rect = inner.response.rect;
-    let r = ui.interact(rect, Id::unique(("row", e.group as u8, &e.key)), Sense::click());
+    let r = ui.interact(rect, row_id(e), Sense::click());
     let fill = if selected {
         p.sel
     } else if r.hovered() {
@@ -181,7 +189,6 @@ pub fn empty_text(g: Group) -> &'static str {
     match g {
         Group::Need => "You\u{2019}re caught up.",
         Group::Answered => "No answered requests.",
-        Group::Earlier => "Nothing yet.",
         Group::Verify => "Nothing to check.",
         Group::Running => "No open tasks.",
         Group::Due => "Nothing is due.",
@@ -194,7 +201,7 @@ pub fn empty_text(g: Group) -> &'static str {
 pub fn unknown_text(g: Group, unknown: Option<&str>, old: bool) -> Option<String> {
     let what = match g {
         // MUTHUR's own record of what you answered: always known
-        Group::Answered | Group::Earlier => return None,
+        Group::Answered => return None,
         _ if old => "Changes since then are missing.",
         Group::Need => "Something may wait for you there.",
         Group::Verify => "Something may be there to check.",

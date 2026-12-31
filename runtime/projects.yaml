@@ -52,7 +52,8 @@ attention_labels: []
 
 # Settings of the providers (agent CLIs, task systems, code hosts), only those that differ from the default. Claude Code has:
 #   model              of a worker when MUTHUR did not choose one; else sonnet
-#   permission_mode    what a new worker may do without asking (--permission-mode); else default, Claude Code's own prompts
+#   permission_mode    what a new worker may do without asking (--permission-mode); else auto. Where Claude Code has no auto mode, it
+#                      starts the worker in default, which asks
 #   coordinator_model, coordinator_effort   model and thinking level of the MUTHUR session itself, from its next start on
 #                      (Integrations in the app); else Claude Code's own default
 #   path               full path of its program; else the one on PATH
@@ -60,7 +61,7 @@ attention_labels: []
 # providers:
 #   claude:
 #     model: sonnet
-#     permission_mode: auto
+#     permission_mode: default
 
 # Add one with `mu project add` (new folder) or `mu project import` (existing folder). Example:
 #

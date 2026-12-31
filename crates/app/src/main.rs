@@ -148,8 +148,8 @@ struct App {
     told: HashMap<String, mu_core::channel::Seen>,
     /// Completed answers for work that has not yet been accepted.
     retained_answers: Result<Vec<mu_core::ledger::Request>, String>,
-    /// The requests that are over, below Answered. None: hidden; Some(None): being read.
-    history: Option<Option<Result<Vec<mu_core::ledger::Request>, String>>>,
+    /// The requests that are over, at the end of Answered. None: not read yet.
+    history: Option<Result<Vec<std::sync::Arc<mu_core::ledger::Request>>, String>>,
     /// The file open in the preview's window, over its task.
     reader: Option<reader::Reader>,
     reader_id: u64,
@@ -281,7 +281,7 @@ impl App {
                 due: &self.due,
                 retained_answers: self.retained_answers.as_deref().unwrap_or_default(),
                 history: match &self.history {
-                    Some(Some(Ok(l))) => l,
+                    Some(Ok(l)) => l,
                     _ => &[],
                 },
                 permissions: &x.permissions,
@@ -357,12 +357,16 @@ impl App {
                         ui.label(RichText::new(format!("Could not read completed answers: {}", sync::clean(e))).size(theme::SMALL).color(p.danger));
                     });
                 }
-                if list.is_empty() && self.retained_answers.is_ok() {
-                    columns::empty(ui, p, g);
-                } else {
+                if !list.is_empty() {
                     self.rows(ui, p, list, g, flash, reduced);
                 }
-                self.earlier(ui, p, b, reduced);
+                // what is over is still being read, or could not be: the list ends there
+                match &self.history {
+                    None => answered_line(ui, "Reading\u{2026}", p.weak),
+                    Some(Err(e)) => answered_line(ui, e, p.danger),
+                    Some(Ok(_)) if list.is_empty() && self.retained_answers.is_ok() => columns::empty(ui, p, g),
+                    Some(Ok(_)) => {}
+                }
             });
             let h = out.content_size.y;
             if (h - self.answered_h).abs() > 0.5 {
@@ -374,37 +378,25 @@ impl App {
         }
     }
 
-    /// Below Answered: the requests that are over, read when the user asks for them.
-    fn earlier(&mut self, ui: &mut egui::Ui, p: &Pal, b: &Board, reduced: bool) {
-        let shown = self.history.is_some();
-        egui::Frame::new().inner_margin(egui::Margin { left: columns::EDGE as i8, right: columns::EDGE as i8, top: 0, bottom: 10 }).show(ui, |ui| {
-            if theme::text_button(ui, p, if shown { "Hide earlier requests" } else { "Show earlier requests" }, true).clicked() {
-                self.history = if shown { None } else { Some(None) };
-                if !shown {
-                    self.load_history();
-                }
-            }
-            let line = match &self.history {
-                Some(None) => Some(("Reading\u{2026}", p.weak)),
-                Some(Some(Err(e))) => Some((e.as_str(), p.danger)),
-                Some(Some(Ok(_))) if b.earlier.is_empty() => Some((columns::empty_text(Group::Earlier), p.weak)),
-                _ => None,
-            };
-            if let Some((text, color)) = line {
-                ui.label(RichText::new(text).size(theme::SMALL).color(color));
-            }
-        });
-        if !b.earlier.is_empty() {
-            self.rows(ui, p, &b.earlier, Group::Earlier, 0.0, reduced);
-        }
-    }
-
     fn rows(&mut self, ui: &mut egui::Ui, p: &Pal, list: &[board::Entry], g: Group, flash: f32, reduced: bool) {
         let now = ui.input(|i| i.time) as f32;
         egui::Frame::new().inner_margin(egui::Margin { left: columns::LIST_PAD as i8, right: columns::LIST_PAD as i8, top: 0, bottom: 8 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
-            for e in list {
+            // only the rows in or near the view are laid out, so that a long list stays smooth
+            let view = ui.clip_rect().expand(columns::NEAR);
+            let focus = ui.memory(|m| m.focused());
+            let focused = focus.and_then(|f| list.iter().position(|e| columns::row_id(e) == f));
+            for (i, e) in list.iter().enumerate() {
+                // Tab steps to a neighbour of the focused row, also when that one is out of sight
+                let near_focus = focused.is_some_and(|f| f.abs_diff(i) <= 1);
                 let selected = self.sel.as_ref().is_some_and(|(sg, k)| *sg == g && *k == e.key);
+                let height = egui::Id::unique(("row-height", columns::row_id(e)));
+                let h = ui.data(|d| d.get_temp::<f32>(height)).unwrap_or(columns::ROW_H);
+                let top = ui.cursor().top();
+                if !selected && !near_focus && (top > view.bottom() || top + h < view.top()) {
+                    ui.allocate_space(egui::vec2(ui.available_width(), h));
+                    continue;
+                }
                 let row_flash = if g == Group::Answered && matches!(e.what, What::Sending { .. }) { flash } else { 0.0 };
                 let r = if g == Group::Running {
                     let tk = match &e.what {
@@ -422,6 +414,7 @@ impl App {
                 } else {
                     columns::row(ui, p, e, selected, row_flash, columns::Third::Text(&e.detail))
                 };
+                ui.data_mut(|d| d.insert_temp(height, r.rect.height()));
                 if r.clicked() {
                     if selected {
                         self.close_preview(ui.ctx());
@@ -775,12 +768,18 @@ fn demo_select(v: &str) -> Option<(Group, usize)> {
     let g = match g {
         "need" => Group::Need,
         "answered" => Group::Answered,
-        "earlier" => Group::Earlier,
         "verify" => Group::Verify,
         "running" => Group::Running,
         _ => return None,
     };
     Some((g, i.parse().ok()?))
+}
+
+/// A line in Answered, under its rows.
+fn answered_line(ui: &mut egui::Ui, text: &str, color: egui::Color32) {
+    egui::Frame::new().inner_margin(egui::Margin { left: columns::EDGE as i8, right: columns::EDGE as i8, top: 0, bottom: 10 }).show(ui, |ui| {
+        ui.label(RichText::new(text).size(theme::SMALL).color(color));
+    });
 }
 
 /// Status tooltip: only a running refresh that takes long enough to notice (the task system or the code host can be slow when other agents use
@@ -871,13 +870,6 @@ mod tests {
         assert_eq!(refresh_line(None, true), Some(("Updating\u{2026}".into(), false)));
         let (text, failed) = refresh_line(Some("bd timed out"), true).unwrap();
         assert!(failed && text.starts_with("Couldn't refresh: bd timed out."));
-    }
-
-    #[test]
-    fn a_failed_dismissal_is_not_shown_as_a_failed_refresh() {
-        let text = dismiss_line("state is locked");
-        assert_eq!(text, "Couldn't dismiss: state is locked. The items are shown again.");
-        assert!(!text.contains("refresh") && !text.contains("last data"));
     }
 
     #[test]

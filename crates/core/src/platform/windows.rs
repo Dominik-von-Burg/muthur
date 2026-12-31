@@ -88,6 +88,9 @@ pub fn local(text: &str) -> String {
 }
 
 /// Windows requires the packaged directory first. Linux can exclude an earlier mu by name.
-pub(crate) fn clear_mu_prefix(_folder: &std::path::Path, _mu: &str) -> bool {
-    false
+/// May `folder` stand before MUTHUR's on PATH? Only without any file that a shell or Windows runs as `mu`. Git Bash, which
+/// runs hooks and Bash commands of agent CLIs, puts folders of its own there.
+pub(crate) fn clear_mu_prefix(folder: &std::path::Path, mu: &str) -> bool {
+    let stem = mu.strip_suffix(".exe").unwrap_or(mu);
+    ["", ".exe", ".com", ".bat", ".cmd", ".ps1"].iter().all(|end| matches!(folder.join(format!("{stem}{end}")).symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
 }

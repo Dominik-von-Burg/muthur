@@ -74,7 +74,7 @@ pub fn classify(a: &Value) -> Live {
 
 pub fn start(cli: &dyn Cli, spec: &StartSpec) -> Result<Started, AgentError> {
     let mut args: Vec<String> =
-        ["--bg", "-n", spec.name, "--model", spec.model, "--permission-mode", spec.values.text(super::PERMISSION_MODE).unwrap_or("default"), "--settings", &spec.settings.to_string_lossy()]
+        ["--bg", "-n", spec.name, "--model", spec.model, "--permission-mode", spec.values.text(super::PERMISSION_MODE).unwrap_or("auto"), "--settings", &spec.settings.to_string_lossy()]
             .iter()
             .map(|x| x.to_string())
             .collect();

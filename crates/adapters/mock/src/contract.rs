@@ -115,10 +115,7 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
 
     // what it does not know, it does not make up
     assert_eq!(cli.read_status(&Value::Null), StatusLine::default(), "{who}");
-    assert!(cli.status_in_log(&dir.join("no.log")) == Default::default(), "{who}");
-    for f in ["projects.yaml", "state/mu.json", "project/src/main.rs"] {
-        assert!(!cli.is_command_output(&dir.join(f)), "{who}: {f} is no output of a command");
-    }
+    assert_eq!(cli.status_in_log(&dir.join("no.log")), StatusLine::default(), "{who}");
 
     // hooks: who calls, what it wants to do, and answers that cannot be confused
     let event = |name: &str, v: Value| {
