@@ -12,7 +12,7 @@ use crate::channel::Channels;
 use crate::cmd::{ipc, Request};
 use crate::desktop::{self, Effect, Instruction};
 use crate::observe::Observer;
-use crate::{agents, checkin, config, deliverable, done, hook, learn, ledger, limits, platform, queue, sessions, starts, status, usage};
+use crate::{agents, checkin, config, deliverable, done, hook, ledger, limits, platform, queue, sessions, starts, status, usage};
 use serde_json::Value;
 use std::fs::File;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -183,7 +183,7 @@ fn read_state(home: &Path) {
     let _ = config::held(home);
     let _ = (ledger::load(home), sessions::load(home), queue::load(home));
     let _ = (ledger::mu_state(home), deliverable::all(home), limits::load(home, 0), usage::snapshot_tokens(home));
-    let _ = (learn::counts(home), checkin::last_briefing(home));
+    let _ = checkin::last_briefing(home);
     let _ = crate::rec::runs(home);
     done::read_saved(home);
 }

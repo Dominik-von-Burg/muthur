@@ -73,14 +73,13 @@ fn mu_repo_info(home: &Path, repo: &str) -> Value {
 }
 
 /// Everything a check-in needs beyond the tasks of each project: workers and their problems (`mu agent list`),
-/// The user's responses still to relay, MUTHUR's repo, learnings, maintenance and a pending handoff. `only`: the workers of
+/// The user's responses still to relay, MUTHUR's repo, maintenance and a pending handoff. `only`: the workers of
 /// this project, when `readings` hold no other.
 pub fn extras(ctx: &Ctx, cli: &Agents, readings: &status::Readings, only: Option<&str>) -> Value {
     json!({
         "workers": agents::list_from(cli, ctx, readings, only).unwrap_or_else(|e| json!({"error": e})),
         "responses": ledger::load(&ctx.home).map_or_else(|e| json!({"error": e}), |all| responses(&all)),
         "mu_repo": mu_repo(&ctx.cfg).map(|r| mu_repo_info(&ctx.home, &r)),
-        "learnings": crate::learn::counts(&ctx.home).unwrap_or_else(|e| json!({"error": e})),
         "maintenance": maintenance(&ctx.home, ctx),
         "handoff": state_dir(&ctx.home).join("handoff.md").is_file(),
     })

@@ -12,4 +12,3 @@ Merge     Send the worker the approval with its merge_rule (mu action show <rid>
 Done      With the task, or mu action done <rid>.
 Refused   Native permission is the user's to decide, not to retry or reword.
 Never bypass branch protection, required checks or reviews. The user installs MUTHUR releases.
-Maintenance PRs: mu learn list --status proposed names learnings; mark them applied after merge.

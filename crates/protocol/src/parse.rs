@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn unknown_flags_refused() {
-        for a in [&["status", "--bogus"][..], &["learn", "list", "--dir", "x"], &["action", "show", "r1", "-x"], &["respond", "r1", "--approve", "--recorded-by", "app"]] {
+        for a in [&["status", "--bogus"][..], &["inbox", "--dir", "x"], &["action", "show", "r1", "-x"], &["respond", "r1", "--approve", "--recorded-by", "app"]] {
             assert!(refused(a), "{a:?}");
         }
         let e = parse(&["shutdown", "begin", "--now"]).unwrap_err();

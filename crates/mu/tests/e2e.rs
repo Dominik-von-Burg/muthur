@@ -983,16 +983,13 @@ fn a_question_is_stored_once_and_its_answer_is_noted_on_the_task() {
     assert_eq!(view(&e).inbox.over.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), [rid.as_str()], "its task is open: the app still shows it");
     let o = e.mu(&["action", "show", "r999"]);
     assert!(o.code == 2 && o.stderr.contains("no request 'r999'"), "{}", o.stderr);
-    // an answer is no learning by itself; the maintenance pass reads it here, also when it left the list
-    assert_eq!(e.ok(&["learn", "list"]), json!([]));
+    // the maintenance pass reads it here, also when it left the list
     let since = e.ok(&["action", "history", "--since", "2000-01-01"]);
     assert_eq!((since[0]["id"].as_str(), since[0]["ref"].as_str(), since[0]["response"].as_str()), (Some(rid.as_str()), Some(task.as_str()), Some("User: option B (Lines)")), "{since}");
     assert_eq!(e.ok(&["action", "history", "--since", "2999-01-01"]), json!([]));
     for bad in [&["action", "history", "--since", "friday"][..], &["action", "history", &rid, "--since", "2000-01-01"]] {
         assert_eq!(e.mu(bad).code, 2, "{bad:?}");
     }
-    e.ok(&["learn", "add", "--project", "alpha", "--source", &rid, "--kind", "decision", "--said", "Lines", "--rule", "Use line charts"]);
-    assert_eq!(e.ok(&["learn", "list", "--status", "open"]).as_array().unwrap().len(), 1);
 }
 
 /// #2, chief#114 (r712, r714, r724, r833): no worker is left, so MUTHUR does what the user answered, or wrote in their own words. An
@@ -3070,7 +3067,6 @@ fn the_workspace_and_mu_explain_every_routine() {
     // session start
     has(&e.text(&["startup", "--help"]), &["finished shutdown is cleared", "unfinished tasks with their worker", "state/handoff.md"]);
     has(&e.text(&["startup"]), &["Workers running: 0"]);
-    has(&e.text(&["learn", "--help"]), &["a correction or standing instruction", "Nothing is logged by itself"]);
 
     // check-in
     has(&e.text(&["briefing", "--help"]), &["--dry-run"]);
@@ -7180,17 +7176,7 @@ fn a_killed_service_leaves_an_unknown_start_that_is_not_repeated() {
 // ---- chief-dll: memory is the truth, the files are the saved copy ----
 
 /// The files of MUTHUR that hold what is current. The history (actions.jsonl, usage.jsonl) is read when somebody asks.
-const SAVED: [&str; 9] = [
-    "projects.yaml",
-    "state/actions.json",
-    "state/sessions.json",
-    "state/queue.json",
-    "state/mu.json",
-    "state/deliverables.json",
-    "state/dismissed.json",
-    "state/learnings.jsonl",
-    "state/limits.json",
-];
+const SAVED: [&str; 8] = ["projects.yaml", "state/actions.json", "state/sessions.json", "state/queue.json", "state/mu.json", "state/deliverables.json", "state/dismissed.json", "state/limits.json"];
 
 #[test]
 fn after_the_start_nothing_reads_a_state_or_settings_file() {
@@ -7201,7 +7187,6 @@ fn after_the_start_nothing_reads_a_state_or_settings_file() {
     let short = w["short_id"].as_str().unwrap().to_string();
     let q = e.ok(&["ask", "alpha", &task, "--question", "Ship it under the new name?", "--approval"]);
     let rid = q["id"].as_str().unwrap().to_string();
-    e.ok(&["learn", "add", "--project", "alpha", "--source", &rid, "--kind", "decision", "--said", "Lines", "--rule", "Use line charts"]);
 
     let read = |e: &Env| {
         let st = e.ok(&["status"]);
@@ -7210,7 +7195,6 @@ fn after_the_start_nothing_reads_a_state_or_settings_file() {
             st["projects"]["alpha"]["mu_tasks"],
             e.ok(&["action", "show", &rid])["status"],
             e.ok(&["config", "get"])["settings"],
-            e.ok(&["learn", "list"]),
             listed(e)
         ])
     };
@@ -7314,7 +7298,7 @@ fn a_slow_or_failing_save_holds_up_nothing_else_and_is_named() {
     run(&["status"]);
     assert_eq!(desktop_with(&e, json!("look"), slow).code, 0);
     std::thread::scope(|s| {
-        let writer = s.spawn(|| run(&["learn", "add", "--project", "alpha", "--source", &rid, "--kind", "decision", "--said", "Lines", "--rule", "Use line charts"]));
+        let writer = s.spawn(|| run(&["task", "pause"]));
         std::thread::sleep(std::time::Duration::from_millis(500));
         let asked = std::time::Instant::now();
         run(&["action", "list"]);

@@ -15,6 +15,8 @@ Ask for documents or evidence when you need them. Check whether the result meets
 Run `mu` to see the commands. Use `mu <command> --help` for details.
 Use it to record tasks, decisions, approvals and questions.
 
+A rule or correction the user states only in chat or in a worker's session is recorded nowhere else. Right away, make it a task on hold in the project it concerns, with their words (`mu task add <project> --hold`). Do the same when something you asked them should not have reached them. MUTHUR's own rules go to the project with its source, or else to its repo (`mu help workflow-issues`).
+
 Respect native permissions and project approval rules. Never bypass safeguards or edit MUTHUR's state by hand.
 
 ## Work with the user

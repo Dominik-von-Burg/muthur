@@ -1,4 +1,4 @@
-//! MUTHUR core: everything behind the `mu` CLI and the `mu-app` window (status, inbox, respond, approve, learn).
+//! MUTHUR core: everything behind the `mu` CLI and the `mu-app` window (status, inbox, respond, approve).
 //! It reaches agent CLIs, task systems and code hosts only through their interfaces (`adapters`), and never does anything
 //! about a PR.
 pub mod action;
@@ -23,7 +23,6 @@ pub mod guide;
 pub mod hook;
 pub mod inbox;
 pub mod issue;
-pub mod learn;
 pub mod ledger;
 pub mod limits;
 pub mod observe;
