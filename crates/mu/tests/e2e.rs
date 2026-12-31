@@ -3122,19 +3122,28 @@ fn only_the_mu_session_is_denied_never_a_worker() {
     assert!(e.pipe(&["hook", "pretool", "--mu"], &input.to_string()).stdout.contains("deny"));
 }
 
-/// Without the setting a worker starts in the agent CLI's default permission mode.
+/// Without the setting a worker starts in auto mode; a value set for all projects or for one counts.
 #[test]
-fn a_worker_starts_in_the_default_permission_mode() {
+fn a_worker_starts_in_auto_unless_a_permission_mode_is_set() {
     let e = Env::new("permmode");
     e.close_to_edit();
     let file = e.home.join("projects.yaml");
     let cfg = std::fs::read_to_string(&file).unwrap();
     assert!(cfg.contains("    permission_mode: auto\n"));
     std::fs::write(&file, cfg.replace("    permission_mode: auto\n", "    model: haiku\n")).unwrap();
-    let id = e.new_task("Write the release notes");
-    assert_eq!(e.ok(&["agent", "start", "alpha", &id])["model"], "haiku");
-    let launch = e.calls("claude").into_iter().find(|a| a.contains(&"--bg".to_string())).unwrap();
-    assert!(launch.windows(2).any(|w| w == ["--permission-mode", "default"]), "{launch:?}");
+    let mode = |title: &str| {
+        let id = e.new_task(title);
+        e.ok(&["agent", "start", "alpha", &id]);
+        let launch = e.calls("claude").into_iter().rfind(|a| a.contains(&"--bg".to_string())).unwrap();
+        // one worker at a time: the next start must not wait in the queue
+        e.ok(&["agent", "stop", "alpha", &id]);
+        launch[launch.iter().position(|a| a == "--permission-mode").unwrap() + 1].clone()
+    };
+    assert_eq!(mode("Write the release notes"), "auto");
+    e.ok(&["config", "set", "providers.claude.permission_mode", "default"]);
+    assert_eq!(mode("Check the links"), "default", "set for all projects");
+    e.ok(&["config", "set", "--project", "alpha", "providers.claude.permission_mode", "acceptEdits"]);
+    assert_eq!(mode("Tidy the readme"), "acceptEdits", "the project's comes first");
 }
 
 #[test]
