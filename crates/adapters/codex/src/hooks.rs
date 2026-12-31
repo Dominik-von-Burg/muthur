@@ -108,7 +108,7 @@ pub fn read_event(name: &str, input: &Value) -> HookInput {
     let event = match name {
         "session-start" => Event::SessionStarted,
         "prompt" => Event::TurnStarted,
-        "stop" => Event::TurnEnded { background: false },
+        "stop" => Event::TurnEnded { background: None },
         "pretool" => Event::Tool(tool_call(input)),
         "ran" => Event::Ran(tool_call(input)),
         "permission" if input["item"].is_null() => Event::MayRun(tool_call(input)),

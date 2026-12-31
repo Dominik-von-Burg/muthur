@@ -59,7 +59,7 @@ A test makes a session act with `claude mock <short-id|session-id|name> <step>..
 | `permission[:text]` | blocked / waiting, waitingFor `permission prompt` | Notification `permission_prompt` |
 | `idle[:last message]` | idle (busy when the Stop hook blocks) | Stop, then Notification `idle_prompt` unless blocked |
 | `continued[:last message]` | idle | the same with `stop_hook_active`: the turn a blocked Stop went on with |
-| `background` | idle | the same with a shell in `background_tasks` |
+| `background` | working / busy | the same with a shell in `background_tasks` |
 | `finish` | done, no process (parked) | Stop |
 | `end` | stopped | SessionEnd |
 | `crash` | stopped | none (a dead session) |

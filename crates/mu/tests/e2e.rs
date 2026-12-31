@@ -2807,7 +2807,7 @@ fn a_blocked_worker_without_a_question_is_a_problem() {
 /// plan-466 (chief-bz3): blocked, its worker idle, no question open, the user asked only in chat, and the next MUTHUR
 /// session told by the handoff note that this is on purpose.
 #[test]
-fn a_task_that_waits_for_the_user_is_raised_until_the_inbox_has_it_even_after_a_renewal() {
+fn a_task_that_waits_for_the_user_is_raised_for_each_stop_and_at_each_start_until_it_is_recorded() {
     let e = Env::new("train466");
     let task = e.new_task("Kanban page");
     let sid = e.ok(&["agent", "start", "alpha", &task])["session_id"].as_str().unwrap().to_string();
@@ -2816,7 +2816,7 @@ fn a_task_that_waits_for_the_user_is_raised_until_the_inbox_has_it_even_after_a_
     e.ok(&["action", "done", &decision]);
     assert_eq!(e.bd(&["update", &task, "-s", "blocked"]).code, 0);
     e.mu_session();
-    let watch = |secs: &str| e.watch(secs, &[("MU_STALL_POLL_MS", "300"), ("MU_STALL_SECS", "0"), ("MU_STALL_REPEAT_SECS", "2")]);
+    let watch = |secs: &str| e.watch(secs, &[("MU_STALL_POLL_MS", "300"), ("MU_STALL_STOPPED_SECS", "0")]);
     let named = |out: &str| out.contains(&format!("stalled {task} (alpha)"));
     let out = watch("60");
     assert!(named(&out), "{out}");
@@ -2826,8 +2826,7 @@ fn a_task_that_waits_for_the_user_is_raised_until_the_inbox_has_it_even_after_a_
     let startup = e.run(MU, &["startup"], &[]).stdout;
     let steps = startup.split("Handoff from").next().unwrap();
     assert!(steps.contains(&format!("{task} (alpha): the task is waiting, but nothing says for what")), "{startup}");
-    let out = watch("60");
-    assert!(named(&out), "named again: {out}\n{startup}");
+    assert_eq!(watch("6"), "", "the same stop is told once; the next session has it from its start");
 
     // only what is recorded ends it: another task it waits for, a date, a question
     let blocker = e.new_task("First this");
@@ -2859,11 +2858,11 @@ fn a_task_that_waits_for_the_user_is_raised_until_the_inbox_has_it_even_after_a_
 }
 
 #[test]
-fn mu_is_woken_for_each_stall_and_again_while_it_lasts() {
+fn mu_is_woken_for_each_stall() {
     let e = Env::new("stall");
     // the first look sees a stall, the next one reports it
     e.mu_session();
-    let watch = |secs: &str| e.watch(secs, &[("MU_STALL_POLL_MS", "300"), ("MU_STALL_SECS", "0")]);
+    let watch = |secs: &str| e.watch(secs, &[("MU_STALL_POLL_MS", "300"), ("MU_STALL_SECS", "0"), ("MU_STALL_STOPPED_SECS", "0")]);
     let (blocked, parked, gone, asks, busy) = (e.new_task("Blocked one"), e.new_task("Parked one"), e.new_task("Gone one"), e.new_task("Asks one"), e.new_task("Busy one"));
     let queued = e.new_task("Queued one");
     // it asked in its own chat: Claude Code calls it blocked, at its prompt
@@ -2888,6 +2887,37 @@ fn mu_is_woken_for_each_stall_and_again_while_it_lasts() {
     e.ok(&["shutdown", "begin"]);
     e.pipe(&["hook", "prompt"], &json!({"session_id": sid}).to_string());
     assert_eq!(watch("5"), "", "not during a shutdown");
+}
+
+#[test]
+fn a_worker_that_stopped_is_told_at_once_and_one_that_waits_for_its_command_later() {
+    let e = Env::new("stopped");
+    let task = e.new_task("Build it");
+    let sid = e.ok(&["agent", "start", "alpha", &task])["session_id"].as_str().unwrap().to_string();
+    e.act(&sid, &["prompt", "background"]);
+    e.mu_session();
+    // no regular look comes in this time: only the end of the turn makes one
+    let soon = [("MU_STALL_STOPPED_SECS", "1")];
+    let out = std::thread::scope(|s| {
+        let told = s.spawn(|| e.watch("60", &soon));
+        std::thread::sleep(std::time::Duration::from_secs(5));
+        assert!(!told.is_finished(), "its command runs");
+        // with the same environment: another one would restart the service
+        let env = [soon[0], ("MU_WATCH_SECS", "60")];
+        assert_eq!(e.run(MOCK, &["claude", "mock", &sid, "prompt", "idle"], &env).code, 0);
+        told.join().unwrap()
+    });
+    assert!(out.contains(&format!("stalled {task} (alpha)")) && out.contains("worker idle"), "{out}");
+    assert_eq!(e.watch("5", &soon), "", "once");
+    // it goes on right after its turn
+    e.act(&sid, &["prompt", "idle", "prompt"]);
+    assert_eq!(e.watch("5", &soon), "", "it works");
+    e.act(&sid, &["background"]);
+    assert_eq!(e.watch("5", &soon), "", "its command runs");
+    let late = [("MU_STALL_POLL_MS", "300"), ("MU_STALL_WAITING_SECS", "1")];
+    let out = e.watch("60", &late);
+    assert!(out.contains(&format!("stalled {task} (alpha)")) && out.contains("worker waiting"), "{out}");
+    assert_eq!(e.watch("5", &late), "", "once");
 }
 
 #[test]

@@ -82,6 +82,17 @@ fn prompt(input: &Value) -> Event {
     Event::Asks(call_of(input, input["tool_input"]["description"].as_str().unwrap_or("").trim()))
 }
 
+/// Stop: will something wake the session? `background_tasks` are the shells, monitors and subagents that run, `session_crons` the
+/// scheduled wakeups. Claude Code leaves them out when it cannot tell. (`claude agents` calls a session with either `busy` or `working`.)
+fn background(input: &Value) -> Option<bool> {
+    let any = |k: &str| input[k].as_array().map(|a| !a.is_empty());
+    match (any("background_tasks"), any("session_crons")) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
+    }
+}
+
 pub fn read_event(name: &str, input: &Value) -> HookInput {
     let s = |k: &str| input[k].as_str().unwrap_or("").to_string();
     let event = match name {
@@ -89,7 +100,7 @@ pub fn read_event(name: &str, input: &Value) -> HookInput {
         "prompt" => Event::TurnStarted,
         "pretool" => Event::Tool(tool_call(input["tool_name"].as_str().unwrap_or(""), &input["tool_input"])),
         "ran" => Event::Ran(tool_call(input["tool_name"].as_str().unwrap_or(""), &input["tool_input"])),
-        "stop" => Event::TurnEnded { background: input["background_tasks"].as_array().is_some_and(|a| !a.is_empty()) },
+        "stop" => Event::TurnEnded { background: background(input) },
         "notification" => match input["notification_type"].as_str().unwrap_or("") {
             "permission_prompt" => Event::NeedsPermission(input["message"].as_str().filter(|m| !m.is_empty()).unwrap_or("permission prompt").into()),
             "idle_prompt" => Event::Idle,
@@ -370,8 +381,14 @@ mod tests {
 
     #[test]
     fn turn_ends() {
-        let background = |tasks: Value| matches!(read_event("stop", &json!({"background_tasks": tasks})).event, Event::TurnEnded { background: true });
-        assert!(background(json!([{"id": "1", "type": "shell", "status": "running"}])) && !background(json!([])) && !background(Value::Null));
+        let ended = |input: Value| match read_event("stop", &input).event {
+            Event::TurnEnded { background } => background,
+            e => panic!("{e:?}"),
+        };
+        let (shell, cron) = (json!([{"id": "1", "type": "shell", "status": "running"}]), json!([{"id": "2", "recurring": false}]));
+        for (tasks, crons, want) in [(shell, json!([]), Some(true)), (json!([]), cron, Some(true)), (json!([]), json!([]), Some(false)), (json!([]), Value::Null, None), (Value::Null, Value::Null, None)] {
+            assert_eq!(ended(json!({"background_tasks": tasks, "session_crons": crons})), want, "{tasks} {crons}");
+        }
     }
 
     #[test]
