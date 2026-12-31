@@ -5,7 +5,8 @@
 //!   failed and need a retry or a check. Never a task that waits to be started: that
 //!   is in the Queue, with the reason when its start failed. Nor a due duty: it shows only in the titlebar's Scheduled.
 //! - Answered: what you decided (Sending, With MUTHUR, Done), newest first. Completed answers stay until
-//!   their task is accepted, independently of the active action list.
+//!   their task is accepted, independently of the active action list. The requests that are over follow in the
+//!   same list, the last to end first.
 //! - To verify: closed MUTHUR tasks waiting for your check.
 //! - Running: the other open MUTHUR tasks, with their worker's tokens, and what is being started right now.
 //!
@@ -19,6 +20,7 @@ use mu_core::rec::DueItem;
 use mu_core::snapshot::Snapshot;
 use mu_core::tasks::MuTask;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Group {
@@ -26,8 +28,6 @@ pub enum Group {
     Answered,
     Verify,
     Running,
-    /// Requests that are over, shown below Answered when the user asks for them.
-    Earlier,
     /// The due duties of the titlebar's Scheduled: no column section, only the list its previews step through.
     Due,
 }
@@ -46,7 +46,6 @@ impl Group {
             Group::Answered => "Answered",
             Group::Verify => "To verify",
             Group::Running => "Running",
-            Group::Earlier => "Earlier",
             Group::Due => "Scheduled",
         }
     }
@@ -58,7 +57,7 @@ pub enum What {
     /// A question, approval or PR review waiting for an answer.
     Item(Item),
     /// An action that failed or is blocked: retry it, check its result, or clear it once MUTHUR reported on it.
-    Blocked(Request),
+    Blocked(Arc<Request>),
     Due(DueItem),
     /// A worker's call that needs the user's permission: it waits at a prompt, or its agent CLI's safety check refused it
     /// (then it stays until an "Allow once" was used).
@@ -69,7 +68,10 @@ pub enum What {
         answer: String,
         sent: bool,
     },
-    Action(Request),
+    Action(Arc<Request>),
+    /// A request that is over: it continues Answered below the others. Shared with the history read, which can be long:
+    /// the board is built anew every frame.
+    Over(Arc<Request>),
     Done(DoneItem),
     Task(MuTask),
 }
@@ -102,7 +104,6 @@ pub struct Entry {
 pub struct Board {
     pub need: Vec<Entry>,
     pub answered: Vec<Entry>,
-    pub earlier: Vec<Entry>,
     pub verify: Vec<Entry>,
     pub running: Vec<Entry>,
     /// The duties of the titlebar's Scheduled that are due and not started.
@@ -121,7 +122,6 @@ impl Board {
             Group::Answered => &self.answered,
             Group::Verify => &self.verify,
             Group::Running => &self.running,
-            Group::Earlier => &self.earlier,
             Group::Due => &self.due,
         }
     }
@@ -143,8 +143,8 @@ pub struct Input<'a> {
     pub due: &'a [DueItem],
     /// Completed answers for work not yet accepted, from the core's read-only projection.
     pub retained_answers: &'a [Request],
-    /// The requests that are over, newest first, while they show.
-    pub history: &'a [Request],
+    /// The requests that are over, newest first.
+    pub history: &'a [Arc<Request>],
     /// Done keys closed here, hidden until the projection drops them.
     pub dismissed: Option<&'a HashSet<String>>,
     /// Done keys sent back here, hidden until the projection drops them.
@@ -441,7 +441,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
                 warn: true,
                 title: action_title(r),
                 detail: format!("{reference} · {}", r.id),
-                what: What::Blocked((*r).clone()),
+                what: What::Blocked(Arc::new((*r).clone())),
             });
         } else {
             b.answered.push(Entry {
@@ -456,7 +456,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
                 warn: false,
                 title: action_title(r),
                 detail: your_answer(r),
-                what: What::Action((*r).clone()),
+                what: What::Action(Arc::new((*r).clone())),
             });
         }
     }
@@ -481,18 +481,26 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
             warn: false,
             title: action_title(r),
             detail: your_answer(r),
-            what: What::Action(r.clone()),
+            what: What::Action(Arc::new(r.clone())),
         });
     }
+    // Local sends first, then the live permissions, then all recorded answers newest first,
+    // regardless of whether they still need processing or came from the journal.
+    b.answered.sort_by_key(|e| match &e.what {
+        What::Sending { .. } => (0, std::cmp::Reverse(String::new()), std::cmp::Reverse(0)),
+        What::Action(r) => (2, std::cmp::Reverse(r.recorded_at.clone()), std::cmp::Reverse(r.id.trim_start_matches('r').parse::<u64>().unwrap_or(0))),
+        _ => (1, std::cmp::Reverse(String::new()), std::cmp::Reverse(0)),
+    });
     let visible: HashSet<_> = b.answered.iter().filter_map(|e| match &e.what {
         What::Action(r) => Some(r.id.clone()),
         _ => None,
     }).collect();
+    // Then the requests that are over, as they ended last.
     for r in i.history.iter().filter(|r| !ib.actions.iter().any(|a| a.id == r.id) && !visible.contains(&r.id)) {
         let answer = answer_text(&r.response);
-        b.earlier.push(Entry {
-            key: format!("earlier:{}", r.id),
-            group: Group::Earlier,
+        b.answered.push(Entry {
+            key: format!("action:{}", r.id),
+            group: Group::Answered,
             repo: r.project.clone(),
             source: String::new(),
             system: None,
@@ -509,16 +517,9 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
             warn: false,
             title: action_title(r),
             detail: if answer.is_empty() { "Not answered".into() } else { your_answer(r) },
-            what: What::Action(r.clone()),
+            what: What::Over(Arc::clone(r)),
         });
     }
-    // Local sends first, then the live permissions, then all recorded answers newest first,
-    // regardless of whether they still need processing or came from the journal.
-    b.answered.sort_by_key(|e| match &e.what {
-        What::Sending { .. } => (0, std::cmp::Reverse(String::new()), std::cmp::Reverse(0)),
-        What::Action(r) => (2, std::cmp::Reverse(r.recorded_at.clone()), std::cmp::Reverse(r.id.trim_start_matches('r').parse::<u64>().unwrap_or(0))),
-        _ => (1, std::cmp::Reverse(String::new()), std::cmp::Reverse(0)),
-    });
     let waiting = i.waiting.unwrap_or(&empty_set);
     for t in ib.tasks.iter().filter(|t| t.place().is_none() || starts_now(t) || has_worker(t)) {
         let tk = (t.project.clone(), t.id.clone());
@@ -568,11 +569,11 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
         e.by = match &e.what {
             What::Item(it) => it.pr.as_deref().and_then(mu_core::pr::host_id),
             What::Task(t) => i.activity.and_then(|a| a.agents.get(&(t.project.clone(), t.id.clone())).copied()),
-            What::Action(r) => answered_in(r),
+            What::Action(r) | What::Over(r) => answered_in(r),
             _ => None,
         };
     };
-    [&mut b.need, &mut b.answered, &mut b.earlier, &mut b.verify, &mut b.running, &mut b.due].into_iter().flatten().for_each(identify);
+    [&mut b.need, &mut b.answered, &mut b.verify, &mut b.running, &mut b.due].into_iter().flatten().for_each(identify);
     b
 }
 
@@ -580,7 +581,7 @@ pub fn build(s: &Snapshot, i: &Input) -> Board {
 fn task_of(w: &What) -> Option<&str> {
     match w {
         What::Item(it) | What::Sending { item: it, .. } => it.task.as_deref().or(it.group.as_ref().map(|(k, _)| k.as_str())).or(Some(&it.reference)).filter(|t| !t.contains('#')),
-        What::Blocked(r) | What::Action(r) => r.task.as_deref().or(Some(&r.reference).filter(|_| r.kind != "queue").map(String::as_str)).filter(|t| !t.contains('#')),
+        What::Blocked(r) | What::Action(r) | What::Over(r) => r.task.as_deref().or(Some(&r.reference).filter(|_| r.kind != "queue").map(String::as_str)).filter(|t| !t.contains('#')),
         What::Due(d) => Some(&d.duty_id),
         What::Permission(r) => Some(&r.permit.task),
         What::Done(d) => Some(&d.id),
@@ -769,29 +770,29 @@ mod tests {
         let inbox = Inbox { actions: vec![processing.clone()], done: vec![done.clone()], tasks: vec![task("p-2", "")], ..Default::default() };
         let s = snap(inbox);
         let retained = [old.clone(), recent.clone(), processing.clone()];
-        let history = [old, recent, processing];
+        let history = [old, recent, processing].map(Arc::new);
         let b = build(&s, &Input { retained_answers: &retained, history: &history, ..Default::default() });
         assert_eq!(b.answered.iter().map(|e| (e.key.as_str(), e.tag.as_str())).collect::<Vec<_>>(),
             [("action:r3", "Done"), ("action:r2", "With MUTHUR"), ("action:r1", "Done")]);
-        assert!(b.earlier.is_empty());
         let dismissed = HashSet::from([done.key]);
         let b = build(&s, &Input { retained_answers: &retained, history: &history, dismissed: Some(&dismissed), ..Default::default() });
-        assert_eq!(b.answered.len(), 2);
-        assert_eq!(b.earlier.iter().map(|e| e.key.as_str()).collect::<Vec<_>>(), ["earlier:r1"]);
+        assert_eq!(b.answered.iter().map(|e| (e.key.as_str(), matches!(e.what, What::Over(_)))).collect::<Vec<_>>(),
+            [("action:r3", false), ("action:r2", false), ("action:r1", true)], "accepted: it follows as over");
     }
 
     #[test]
-    fn requests_that_are_over_show_apart_from_the_answered_ones() {
+    fn requests_that_are_over_follow_the_answered_ones() {
         let done = Request { subject: json!({"title": "Which colour?"}), response: "User: option A".into(), task: Some("p-1".into()), ..action("r1", Phase::Done) };
         let gone = Request { subject: json!({"title": "Which font?"}), response: String::new(), ..action("r2", Phase::Withdrawn) };
         let call = Request { kind: mu_core::permit::KIND.into(), subject: json!({"text": "npm install"}), ..action("r3", Phase::Done) };
-        let history = [done, gone, call, action("r9", Phase::Done)];
+        let history = [done, gone, call, action("r9", Phase::Done)].map(Arc::new);
         let inbox = Inbox { actions: vec![action("r9", Phase::Done)], ..Default::default() };
         let b = build(&snap(inbox.clone()), &Input { history: &history, ..Default::default() });
-        let rows: Vec<_> = b.earlier.iter().map(|e| (e.title.as_str(), e.tag.as_str(), e.detail.as_str())).collect();
-        assert_eq!(rows[..2], [("Which colour?", "Done", "You: option A"), ("Which font?", "Withdrawn", "Not answered")]);
-        assert_eq!((rows[2].0, rows.len(), b.answered.len()), ("Run npm install", 3, 1), "r9 is still in Answered");
-        assert!(build(&snap(inbox), &Input::default()).earlier.is_empty(), "only when asked for");
+        let rows: Vec<_> = b.answered.iter().map(|e| (e.title.as_str(), e.tag.as_str(), e.detail.as_str())).collect();
+        assert_eq!(rows[1..3], [("Which colour?", "Done", "You: option A"), ("Which font?", "Withdrawn", "Not answered")]);
+        assert_eq!((rows[3].0, rows.len()), ("Run npm install", 4), "r9 is still answered: it shows once, on top");
+        assert!(matches!(b.answered[0].what, What::Action(_)) && b.answered[1..].iter().all(|e| matches!(e.what, What::Over(_))));
+        assert_eq!(build(&snap(inbox), &Input::default()).answered.len(), 1);
     }
 
     #[test]
