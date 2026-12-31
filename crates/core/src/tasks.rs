@@ -19,8 +19,6 @@ pub enum Waits {
     Question,
     /// The user's review of its pull request.
     Review,
-    /// A free worker slot, for a start somebody asked for.
-    Slot,
     /// Open tasks it depends on, or its subtasks with a question for the user.
     Tasks { ids: Vec<String> },
     /// A day `mu task wait` recorded, and what for.
@@ -94,9 +92,6 @@ impl Recorded {
         }
         if crate::status::pr_ready(t) {
             return Some(Waits::Review);
-        }
-        if about(Request::waits_for_slot) {
-            return Some(Waits::Slot);
         }
         // a blocker this project does not have counts as open
         let mut ids: Vec<String> = t.blocked_by.iter().filter(|b| !issues.iter().any(|x| x.id == **b && x.closed())).cloned().collect();
@@ -330,7 +325,7 @@ mod tests {
         }
         let waits = |w| MuTask { waits: Some(w), ..Default::default() };
         assert!([Waits::Question, Waits::Review].into_iter().all(|w| !waits(w).waits_to_start()), "the user's turn");
-        assert!([Waits::Slot, Waits::Answer, Waits::Tasks { ids: vec![] }].into_iter().all(|w| waits(w).waits_to_start()));
+        assert!([Waits::Answer, Waits::Tasks { ids: vec![] }].into_iter().all(|w| waits(w).waits_to_start()));
         let day = || Waits::Day { until: "2027-01-08".into(), what: "the vendor".into() };
         assert_eq!(waits(day()).label(), "Open · waits until 2027-01-08 for the vendor");
         assert_eq!(MuTask { state: TaskState::Waiting, ..waits(Waits::Tasks { ids: vec!["p-1".into(), "p-2".into()] }) }.label(), "Waiting for p-1, p-2");
@@ -364,7 +359,6 @@ mod tests {
         let told = request("p-1", Phase::Open, "decision", "2026-01-01T00:00:00Z");
         assert_eq!((one(told), one(request("p-1", Phase::Done, "decision", ""))), (None, None), "MUTHUR has the answer: that excuses nothing");
         assert_eq!(one(request("p-1", Phase::Open, "start", "")), None, "MUTHUR's own operation");
-        assert_eq!(one(Request { binding: json!({"queued": {}}), ..request("p-1", Phase::Open, "start", "") }), Some(Waits::Slot));
 
         let dependent = Task { blocked_by: vec!["a".into(), "b".into(), "elsewhere".into()], ..t.clone() };
         let blockers = [task(json!({"id": "a", "status": "closed"})), task(json!({"id": "b", "status": "open"}))];

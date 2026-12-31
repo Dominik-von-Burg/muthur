@@ -1,30 +1,26 @@
-//! What happens by itself: workers that are finished end, then starts that wait for a free worker slot (chief-1he), then the queue's Ready tasks in order
+//! What happens by itself: workers that are finished end, then the queue's Ready tasks start in order
 //! (chief-gx9, `queue`). Also starts that no longer matter.
 //!
 //! `run_waiting` is the only place that decides it (`kick`: from the service's readings (`observe`) and a change to the
-//! queue), one run at a time. A start asked for with `max_parallel` workers running is recorded as open with how to start it (`waits_for_slot`) and goes
-//! once a slot is free. A Ready task goes while fewer than that run in its project. Either one leaves
-//! its list in the same locked write that claims it, so two runs cannot start it twice, and a start that failed or whose
+//! queue), one run at a time. A Ready task goes while fewer than `max_parallel` workers run in its project. A start asked for while that many
+//! run is a Ready task too, with how to start it (`queue::Asked`). A task leaves
+//! the queue in the same locked write that claims it, so two runs cannot start it twice, and a start that failed or whose
 //! outcome is unknown is never repeated by itself.
 use crate::action::CLEARED;
 use crate::agents::{self, Agents};
 use crate::ledger::{self, Observed, Phase, Request, Store};
 use crate::sessions::Session;
 use crate::status::{self, Ctx};
-use crate::{hook, queue as line, refuse};
+use crate::{hook, queue as line};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::mpsc::{channel, Sender};
 use std::sync::OnceLock;
 
-/// Technical failures (the task system or the CLI did not answer) before a waiting start is given back to the user.
+/// Technical failures (the task system or the CLI did not answer) before a Ready task goes to On hold.
 const TRIES: u64 = 3;
 
 impl Request {
-    /// A start that waits for a free worker slot.
-    pub fn waits_for_slot(&self) -> bool {
-        self.kind == "start" && self.phase == Phase::Open && self.binding["queued"].is_object()
-    }
     /// A start that failed before anything was started: it may be tried again.
     pub fn nothing_started(&self) -> bool {
         self.phase == Phase::Failed && self.binding["safe_restart"] == true
@@ -35,61 +31,11 @@ impl Request {
     }
 }
 
-pub(crate) fn find<'a>(all: &'a [Request], project: &str, task: &str) -> Option<&'a Request> {
-    all.iter().find(|r| r.waits_for_slot() && r.project == project && r.reference == task)
-}
-
-fn busy_note(running: usize, max: usize) -> String {
-    format!("{running} of {max} workers running. It starts by itself when one is free.")
-}
-
-/// Record that `draft` (a start) waits for a slot, or keep the one that already does. `how`: the note, model and replace flag.
-pub(crate) fn queue(ctx: &Ctx, mut draft: Request, how: Value, running: usize, max: usize) -> Result<Value, String> {
-    let _lock = status::lock(&status::state_dir(&ctx.home), "submission")?;
-    let r = ledger::update(&ctx.home, |st| {
-        let note = busy_note(running, max);
-        if let Some(r) = st.requests.iter_mut().find(|r| r.waits_for_slot() && r.project == draft.project && r.reference == draft.reference) {
-            r.result_note = note;
-            r.binding["queued"] = how;
-            return Ok(r.clone());
-        }
-        if !draft.id.is_empty() {
-            return Err(refuse(WITHDRAWN));
-        }
-        crate::action::admit(st, &draft)?;
-        st.counter += 1;
-        draft.id = format!("r{}", st.counter);
-        draft.phase = Phase::Open;
-        draft.recorded_at = ledger::now();
-        draft.result_note = note;
-        draft.binding = json!({"queued": how});
-        st.requests.push(draft.clone());
-        Ok(draft)
-    })?;
-    Ok(json!({"task": r.reference, "project": r.project, "waiting": true, "reason": format!("waiting for a free worker slot: {running} of {max} workers running"),
-        "request": {"id": r.id, "status": r.status(), "phase": r.phase.key()}}))
-}
-
-pub(crate) const WITHDRAWN: &str = "This start no longer waits for a worker slot (withdrawn or already started). Refresh.";
-
-/// Take back the start of a task that waits for a worker slot. False: there is none.
-pub(crate) fn take_back(home: &Path, project: &str, task: &str) -> Result<bool, String> {
-    if find(&ledger::load(home)?, project, task).is_none() {
-        return Ok(false);
-    }
-    ledger::update(home, |st| {
-        let r = st.requests.iter_mut().find(|r| r.waits_for_slot() && r.project == project && r.reference == task).ok_or_else(|| refuse(WITHDRAWN))?;
-        withdraw(r, "The task was put on hold before a worker was free.");
-        Ok(true)
-    })
-}
-
 /// Take a start off every list. It failed (it did not start anything itself); the history keeps the note.
 fn settle_one(r: &mut Request, task: &str, why: &str) {
     let before = std::mem::take(&mut r.result_note);
     let before = before.trim_start_matches('\u{2}');
-    r.result_note = if r.waits_for_slot() || before.is_empty() { why.into() } else { format!("{why} Before: {before}") };
-    r.phase = Phase::Failed;
+    r.result_note = if before.is_empty() { why.into() } else { format!("{why} Before: {before}") };
     r.task = Some(task.into());
     if r.failed_at.is_empty() {
         r.failed_at = ledger::now();
@@ -98,13 +44,6 @@ fn settle_one(r: &mut Request, task: &str, why: &str) {
         r.binding = json!({});
     }
     r.binding[CLEARED] = json!(ledger::now());
-}
-
-/// The user no longer wants a start that still waits: nothing was started, and the task can be started again later.
-pub(crate) fn withdraw(r: &mut Request, why: &str) {
-    let task = r.reference.clone();
-    settle_one(r, &task, why);
-    r.binding["safe_restart"] = json!(true);
 }
 
 /// The task a start is about: a duty's occurrence once it exists.
@@ -123,11 +62,11 @@ fn number(r: &Request) -> u64 {
     r.id.trim_start_matches('r').parse().unwrap_or(0)
 }
 
-/// Starts that failed, or still wait, leave the user's list once their task was started another way or is closed. Only
+/// Starts that failed leave the user's list once their task was started another way or is closed. Only
 /// positive evidence counts: a later start request of the task, a registered worker that began after it, or the closed task.
 pub(crate) fn settle(st: &mut Store, seen: &Observed, sessions: &[Session], local: &jiff::tz::TimeZone) {
     let starts: Vec<(u64, String, String, String)> = st.requests.iter().filter(|r| r.kind == "start").map(|r| (number(r), r.project.clone(), r.reference.clone(), r.id.clone())).collect();
-    for r in st.requests.iter_mut().filter(|r| matches!(r.kind.as_str(), "start" | "duty-start") && (r.phase == Phase::Failed || r.waits_for_slot()) && !r.cleared()) {
+    for r in st.requests.iter_mut().filter(|r| matches!(r.kind.as_str(), "start" | "duty-start") && r.phase == Phase::Failed && !r.cleared()) {
         let Some(task) = task_of(r, seen) else { continue };
         let began = |s: &&Session| {
             // a duty start hands over to the start of its occurrence: that one says how it went
@@ -157,11 +96,10 @@ fn shutting_down(home: &Path) -> bool {
     !ledger::mu_state(home)["shutdown"].as_str().unwrap_or("").is_empty()
 }
 
-/// What happens by itself, one run at a time: end the workers that are finished, then start what may start as far as slots are
-/// free, the waiting starts, oldest first, then the Ready tasks.
+/// What happens by itself, one run at a time: end the workers that are finished, then start what may start as far as slots are free.
 pub(crate) fn run_waiting(agents: &Agents, ctx: &Ctx) -> Result<Value, String> {
     let Ok(_one) = status::lock_wait(&status::state_dir(&ctx.home), "waiting-starts", 0) else {
-        return Ok(json!({"started": [], "waiting": [], "failed": [], "note": "another run is starting them"}));
+        return Ok(json!({"started": [], "failed": [], "note": "another run is starting them"}));
     };
     interrupted(&ctx.home)?;
     // first: each one frees a slot
@@ -179,52 +117,12 @@ pub(crate) fn run_waiting(agents: &Agents, ctx: &Ctx) -> Result<Value, String> {
 
 /// The starts of `run_waiting`; nothing while `queue::hold_back` names a reason.
 fn start_all(agents: &Agents, ctx: &Ctx) -> Result<Value, String> {
-    let (mut started, mut waiting, mut failed) = (vec![], vec![], vec![]);
-    let queued: Vec<Request> = ledger::load(&ctx.home)?.into_iter().filter(Request::waits_for_slot).collect();
+    let (mut started, mut failed) = (vec![], vec![]);
     if let Some(why) = line::hold_back(&ctx.home) {
-        return Ok(json!({"started": started, "waiting": queued.iter().map(|r| r.id.clone()).collect::<Vec<_>>(), "failed": failed, "note": why}));
-    }
-    let mut full: Vec<String> = vec![];
-    for r in queued {
-        // a task system that does not answer holds up its own tasks only
-        if full.contains(&r.project) || crate::observe::hangs(&r.project) || line::hold_back(&ctx.home).is_some() {
-            waiting.push(r.id);
-            continue;
-        }
-        match agents::start_queued(agents, ctx, &r) {
-            Ok(v) if v["waiting"] == true => {
-                full.push(r.project);
-                waiting.push(r.id);
-            }
-            Ok(_) => started.push(r.id),
-            Err(e) => {
-                hook::log(&ctx.home, &format!("waiting start {} ({}): {}", r.id, r.reference, e.trim_start_matches('\u{2}')));
-                // past this phase `submit` has recorded the outcome itself; before it nothing was started
-                let gave_up = ledger::update(&ctx.home, |st| {
-                    let Some(q) = st.requests.iter_mut().find(|q| q.id == r.id && q.waits_for_slot()) else { return Ok(true) };
-                    if shutting_down(&ctx.home) {
-                        return Ok(false);
-                    }
-                    let tries = q.binding["tries"].as_u64().unwrap_or(0) + 1;
-                    let said = e.trim_start_matches('\u{2}');
-                    if e.starts_with('\u{2}') || tries >= TRIES {
-                        q.phase = Phase::Failed;
-                        q.failed_at = ledger::now();
-                        q.result_note = format!("Nothing was started. {said}");
-                        q.binding = json!({"safe_restart": true});
-                        line::settled(&ctx.home, &r.project, &r.reference, Some(said))?;
-                        return Ok(true);
-                    }
-                    q.binding["tries"] = json!(tries);
-                    q.result_note = format!("Could not start yet, MUTHUR tries again: {said}");
-                    Ok(false)
-                })?;
-                if gave_up { &mut failed } else { &mut waiting }.push(r.id);
-            }
-        }
+        return Ok(json!({"started": started, "failed": failed, "note": why}));
     }
     let note = run_ready(agents, ctx, &mut started, &mut failed);
-    let mut out = json!({"started": started, "waiting": waiting, "failed": failed});
+    let mut out = json!({"started": started, "failed": failed});
     if let Err(e) = note {
         hook::log(&ctx.home, &format!("queue not checked: {e}"));
         out["note"] = json!(e);
@@ -242,7 +140,8 @@ fn interrupted(home: &Path) -> Result<(), String> {
 }
 
 /// Start each project's Ready tasks, top first, while it has a free slot. A task that waits for something
-/// (`tasks::Recorded::waits`) keeps its place and holds up nothing. Err: the sessions could not be listed, nothing was decided.
+/// (`tasks::Recorded::waits`) keeps its place and holds up nothing, unless its start was asked for: that goes all the
+/// same. Err: the sessions could not be listed, nothing was decided.
 fn run_ready(agents: &Agents, ctx: &Ctx, started: &mut Vec<String>, failed: &mut Vec<String>) -> Result<(), String> {
     for p in ctx.cfg["projects"].as_array().into_iter().flatten().filter(|p| p["workspace"].is_string()) {
         let pid = p["id"].as_str().unwrap_or("");
@@ -281,9 +180,16 @@ fn run_ready(agents: &Agents, ctx: &Ctx, started: &mut Vec<String>, failed: &mut
             let own = line::own(&ctx.home, pid)?;
             let find = |id: &str| issues.iter().find(|t| t.id == id);
             // a task that cannot be seen keeps its place
-            line::tidy(&ctx.home, pid, |id| find(id).map_or(!complete, |t| line::never_by_itself(t, &issues, &own).is_none() && !workers.contains_key(&(pid.to_string(), id.to_string()))))?;
+            // a start that was asked for is only over when the task is closed or a worker runs: any other reason is said when it is tried
+            let open = |id: &str| find(id).is_none_or(|t| !t.closed());
+            let works = |id: &str| workers.contains_key(&(pid.to_string(), id.to_string()));
+            line::tidy(&ctx.home, pid, |id, asked| match asked {
+                true => open(id) && !works(&format!("@{id}")),
+                false => find(id).map_or(!complete, |t| line::never_by_itself(t, &issues, &own).is_none() && !works(id)),
+            })?;
             let may = |id: &str| find(id).is_some_and(|t| !t.closed() && crate::tasks::may_go_on(recorded.waits(pid, t, &issues).as_ref()));
-            let Some(id) = line::load(&ctx.home)?.ready.into_iter().find(|e| e.project == pid && !tried.contains(&e.id) && may(&e.id)).map(|e| e.id) else { break };
+            let next = |e: &line::Entry| e.project == pid && !tried.contains(&e.id) && if e.asked.is_some() { open(&e.id) } else { may(&e.id) };
+            let Some(line::Entry { id, asked, .. }) = line::load(&ctx.home)?.ready.into_iter().find(next) else { break };
             tried.push(id.clone());
             match agents::start_ready(agents, ctx, pid, &id) {
                 Ok(v) if v["waiting"] == true => break,
@@ -299,6 +205,9 @@ fn run_ready(agents: &Agents, ctx: &Ctx, started: &mut Vec<String>, failed: &mut
                             continue;
                         }
                         line::settled(&ctx.home, pid, &id, Some(&e))?;
+                        if asked.is_some() {
+                            gave_up(&ctx.home, pid, &id, &find(&id).map_or(String::new(), |t| t.title.clone()), &e)?;
+                        }
                     }
                     failed.push(id);
                 }
@@ -308,10 +217,34 @@ fn run_ready(agents: &Agents, ctx: &Ctx, started: &mut Vec<String>, failed: &mut
     Ok(())
 }
 
+/// A start somebody asked for failed before it was recorded as a request: record that, so that they also see it when the queue
+/// does not show the task.
+fn gave_up(home: &Path, project: &str, id: &str, title: &str, why: &str) -> Result<(), String> {
+    ledger::update(home, |st| {
+        st.counter += 1;
+        st.requests.push(Request {
+            id: format!("r{}", st.counter),
+            kind: "start".into(),
+            project: project.into(),
+            reference: id.into(),
+            task: Some(id.into()),
+            subject: json!({"title": title}),
+            response: "Start worker".into(),
+            phase: Phase::Failed,
+            recorded_at: ledger::now(),
+            failed_at: ledger::now(),
+            result_note: format!("Nothing was started. {}", why.trim_start_matches('\u{2}')),
+            binding: json!({"safe_restart": true}),
+            ..Default::default()
+        });
+        Ok(())
+    })
+}
+
 /// Let the service look (`agents::start_waiting`) when something may start, or a worker may be `finished` with its closed task: launching a worker takes up to 90 s, and neither the
 /// readings nor the user may wait for that.
 pub(crate) fn kick(home: &Path, finished: bool) {
-    let some = || line::load(home).is_ok_and(|q| !q.ready.is_empty() || q.starting.is_some()) || ledger::load(home).is_ok_and(|l| l.iter().any(Request::waits_for_slot));
+    let some = || line::load(home).is_ok_and(|q| !q.ready.is_empty() || q.starting.is_some());
     if cfg!(test) || !(finished && !shutting_down(home) || line::hold_back(home).is_none() && some()) {
         return;
     }

@@ -1814,16 +1814,22 @@ fn a_start_without_a_free_slot_waits_and_starts_once() {
 
     let v = e.ok(&["agent", "start", "alpha", &b, "--note", "Mind the gap", "--model", "haiku", "--effort", "low"]);
     assert_eq!((v["waiting"].as_bool(), v["reason"].as_str()), (Some(true), Some("waiting for a free worker slot: 1 of 1 workers running")), "{v}");
-    let rid = v["request"]["id"].as_str().unwrap().to_string();
-    let r = action(&e, &rid);
-    assert_eq!((r["phase"].as_str(), r["status"].as_str()), (Some("open"), Some("queued")), "{r}");
+    assert!(actions(&e, "start").is_empty(), "it has no list of its own");
     assert!(e.issue(&b)["status"] == "open" && sessions_of(&e, &b) == 0, "nothing ran");
     assert_eq!((&shown_task(&e, &b)["state"], &shown_task(&e, &b)["queue"]), (&json!("open"), &json!("ready")));
-    // Start again keeps the one request; no slot is free, so nothing starts
-    assert_eq!(e.ok(&["agent", "start", "alpha", &b])["request"]["id"], rid.as_str());
-    assert_eq!(e.start_waiting(), json!({"started": [], "waiting": [rid], "failed": []}));
+    // it goes before what is only Ready, also when it was Ready itself
+    let c = e.ok(&["task", "add", "alpha", "--title", "Third task"])["id"].as_str().unwrap().to_string();
+    let d = e.ok(&["task", "add", "alpha", "--title", "Fourth task"])["id"].as_str().unwrap().to_string();
+    assert_eq!(line_up(&e).0, [&b, &c, &d].map(String::clone));
+    e.ok(&["agent", "start", "alpha", &d]);
+    // Start again keeps its place, note and model; no slot is free, so nothing starts
+    e.ok(&["agent", "start", "alpha", &b]);
+    assert_eq!(line_up(&e).0, [&b, &d, &c].map(String::clone));
+    assert_eq!(e.start_waiting(), json!({"started": [], "failed": []}));
+    // the app is closed and opened again: the queue still knows how to start it
+    e.close_to_edit();
 
-    // a slot frees: two runs at once start one worker, under the same request, as it was asked for
+    // a slot frees: two runs at once start one worker, as it was asked for
     e.ok(&["agent", "stop", "alpha", &a]);
     std::thread::scope(|s| {
         for _ in 0..2 {
@@ -1836,8 +1842,6 @@ fn a_start_without_a_free_slot_waits_and_starts_once() {
     assert!(e.calls("claude").iter().any(|a| a.contains(&"--bg".into()) && a.windows(2).any(|w| w == ["--effort", "low"])));
     assert!(s["prompt"].as_str().unwrap().contains(&format!("{FROM_MU} Mind the gap")) && s["model"].as_str().unwrap().contains("haiku"), "{s}");
     // M8: a start that worked is only in the history, not in the list every program reads
-    assert_eq!(e.mu(&["action", "show", &rid]).code, 2);
-    assert_eq!(e.ok(&["action", "history", &rid]).as_array().unwrap().last().unwrap()["action"]["phase"], "done");
     assert!(actions(&e, "start").is_empty() && actions(&e, "stop").is_empty());
     let locks = std::fs::read_dir(e.home.join("state")).unwrap().flatten().map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".lock"));
     assert_eq!(locks.collect::<Vec<_>>(), ["app.lock"], "no lock file stays behind but the one of the app");
@@ -1850,29 +1854,23 @@ fn a_task_on_hold_never_starts_and_a_waiting_start_can_be_taken_back() {
     let e = Env::with("slotback", 1);
     let [a, b, c, only_queued] = ["First", "Second", "Third", "Later"].map(|t| e.new_task(t));
     e.ok(&["agent", "start", "alpha", &a]);
-    let wait = |id: &str| e.ok(&["agent", "start", "alpha", id])["request"]["id"].as_str().unwrap().to_string();
+    let wait = |id: &str| assert_eq!(e.ok(&["agent", "start", "alpha", id])["waiting"], true);
     // taken back: the task stays in the queue, and can be started again
-    let r = wait(&b);
-    let rev = action(&e, &r)["revision"].as_u64().unwrap().to_string();
-    e.ok(&["action", "clear", &r, "--revision", &rev]);
-    assert!(!is_listed(&e, &r) && shown_task(&e, &b)["state"] == "open");
-    // so does Hold
-    let held = wait(&b);
+    wait(&b);
     assert_eq!(place(&e, &b), "ready");
     e.ok(&["task", "hold", "alpha", &b]);
-    assert!(!is_listed(&e, &held) && place(&e, &b) == "on hold");
+    assert_eq!(place(&e, &b), "on hold");
     // removed from the queue: its start goes with it
-    let gone = wait(&c);
+    wait(&c);
     e.ok(&["task", "remove", "alpha", &c]);
-    assert!(!is_listed(&e, &gone));
+    assert!(line_up(&e).0.is_empty());
     // never during a shutdown
-    let again = wait(&b);
-    assert!(again != r && again != held);
+    wait(&b);
     e.ok(&["agent", "stop", "alpha", &a]);
     e.ok(&["shutdown", "begin"]);
     assert_eq!(e.start_waiting()["started"], json!([]));
     e.ok(&["shutdown", "clear"]);
-    assert_eq!(e.start_waiting()["started"], json!([again]));
+    assert_eq!(e.start_waiting()["started"], json!([b]));
     assert_eq!([&b, &c, &only_queued].map(|t| sessions_of(&e, t)), [1, 0, 0]);
 }
 
@@ -1888,7 +1886,7 @@ fn waiting_starts_go_by_themselves() {
     e.ok(&["agent", "stop", "alpha", &a]);
     desktop_ok(&e, json!("look"));
     wait_for("the app's refresh starts it", || e.issue(&b)["status"] == "in_progress");
-    wait_for("the start is complete", || !is_listed(&e, "r2") && e.start_waiting()["note"].is_null());
+    wait_for("the start is complete", || actions(&e, "start").is_empty() && e.start_waiting()["note"].is_null());
     assert_eq!(e.ok(&["agent", "start", "alpha", &c])["waiting"], true);
     e.ok(&["agent", "stop", "alpha", &b]);
     wait_for("the end of the worker before it starts it", || e.issue(&c)["status"] == "in_progress");
@@ -1969,7 +1967,7 @@ fn ready_tasks_start_by_themselves_and_fill_every_free_slot() {
     let [b, c, d] = ready_tasks(&e, ["Second", "Third", "Fourth"]);
     resume_quietly(&e);
     assert_eq!(run_queue(&e)["started"], json!([b, c]), "top first, up to the limit");
-    assert_eq!(run_queue(&e), json!({"started": [], "waiting": [], "failed": []}), "three run");
+    assert_eq!(run_queue(&e), json!({"started": [], "failed": []}), "three run");
     assert_eq!(line_up(&e), (vec![d.clone()], vec![]));
     finish(&e, &a);
     assert_eq!(run_queue(&e)["started"], json!([d]));
@@ -2061,7 +2059,7 @@ fn order_hold_and_pause_are_kept_and_obeyed() {
     assert_eq!((order, &view.data["queue"]["paused"]), (vec![a.as_str(), c.as_str(), b.as_str(), d.as_str()], &json!(true)));
 
     // paused: nothing starts by itself, the user's own start works
-    assert_eq!(run_queue(&e), json!({"started": [], "waiting": [], "failed": [], "note": "Paused"}));
+    assert_eq!(run_queue(&e), json!({"started": [], "failed": [], "note": "Paused"}));
     e.ok(&["agent", "start", "alpha", &b]);
     finish(&e, &b);
     desktop_ok(&e, json!({"Hold": ["alpha", a]}));
@@ -2296,8 +2294,7 @@ fn a_duty_start_without_a_free_slot_waits_in_the_queue() {
     let occ = v["occurrence_id"].as_str().unwrap().to_string();
     assert_eq!(v["waiting"], true, "{v}");
     assert!(actions(&e, "duty-start").is_empty(), "done: handed over to the occurrence's own start");
-    let r = actions(&e, "start").into_iter().find(|r| r["ref"] == occ.as_str()).unwrap();
-    assert_eq!(r["status"], "queued");
+    assert_eq!(line_up(&e).0, [occ.clone()], "the user started it: the queue may");
     assert_eq!(shown_task(&e, &occ)["queue"], "ready");
     e.ok(&["agent", "stop", "alpha", &a]);
     e.start_waiting();
@@ -2314,10 +2311,11 @@ fn a_start_that_really_fails_stays_visible_until_the_task_is_started() {
     let e = Env::with("slotfail", 1);
     let (a, b) = (e.new_task("First task"), e.new_task("Second task"));
     e.ok(&["agent", "start", "alpha", &a]);
-    let rid = e.ok(&["agent", "start", "alpha", &b])["request"]["id"].as_str().unwrap().to_string();
+    assert_eq!(e.ok(&["agent", "start", "alpha", &b])["waiting"], true);
     e.ok(&["agent", "stop", "alpha", &a]);
     let o = e.start_waiting_with(&[("MU_MOCK_LAUNCH", "untrusted")]);
-    assert_eq!(o.json()["failed"], json!([rid]), "{}", o.stderr);
+    assert_eq!(o.json()["failed"], json!([b]), "{}", o.stderr);
+    let rid = actions(&e, "start")[0]["id"].as_str().unwrap().to_string();
     let r = action(&e, &rid);
     assert!(r["phase"] == "failed" && r["result_note"].as_str().unwrap().contains("does not trust the folder"), "{r}");
     assert!(is_listed(&e, &rid));
@@ -2355,6 +2353,58 @@ fn inject(e: &Env, id: u64, mut a: Value) -> String {
 }
 
 #[test]
+fn a_parked_worker_waits_for_a_free_slot_and_wakes_once() {
+    let e = Env::with("slotparked", 1);
+    let (a, b) = (e.new_task("Parked task"), e.new_task("Busy task"));
+    let sid = e.seed_worker(&a, json!({"state": "blocked", "status": "idle"}), "idle", OLD);
+    e.act(&sid, &["retire"]);
+    e.ok(&["agent", "start", "alpha", &b]);
+    assert_eq!(e.ok(&["agent", "start", "alpha", &a, "--note", "Go on with option B"])["waiting"], true);
+    assert_eq!(e.start_waiting()["started"], json!([]));
+    e.ok(&["agent", "stop", "alpha", &b]);
+    e.start_waiting();
+    wait_for("it wakes", || e.mock_session(&sid)["state"] == "working");
+    let resumed = || e.calls("claude").into_iter().filter(|c| c.contains(&"--resume".to_string())).collect::<Vec<_>>();
+    assert!(resumed()[0].last().unwrap().contains("Go on with option B"), "{:?}", resumed());
+    e.act(&sid, &["retire"]);
+    assert_eq!((e.start_waiting()["started"].clone(), resumed().len()), (json!([]), 1), "asked once, woken once");
+}
+
+/// Before the queue kept them, waiting starts were open requests.
+#[test]
+fn a_start_that_waited_in_an_older_muthur_is_named_and_not_lost() {
+    let e = Env::with("slotolder", 1);
+    let t = e.new_task("Waited before");
+    let rid = inject(
+        &e,
+        7,
+        json!({"kind": "start", "ref": t, "task": t, "phase": "open", "response": "Start worker", "recorded_at": "2026-12-22T06:00:00Z", "subject": {"title": "Waited before"},
+            "binding": {"queued": {"note": "Mind the gap", "model": null, "effort": null, "replace": false}}}),
+    );
+    desktop_ok(&e, json!("look"));
+    let r = action(&e, &rid);
+    assert!(r["phase"] == "failed" && r["result_note"].as_str().unwrap().contains("Start the task again"), "{r}");
+    assert!(is_listed(&e, &rid) && place(&e, &t) == "on hold");
+    e.ok(&["agent", "start", "alpha", &t]);
+    assert!(!is_listed(&e, &rid) && sessions_of(&e, &t) == 1);
+}
+
+#[test]
+fn a_waiting_start_that_is_refused_is_named_and_not_lost() {
+    let e = Env::with("slotrefused", 1);
+    let (a, b) = (e.new_task("First task"), e.new_task("Second task"));
+    e.ok(&["agent", "start", "alpha", &a]);
+    assert_eq!(e.ok(&["agent", "start", "alpha", &b])["waiting"], true);
+    assert_eq!(e.bd(&["update", &b, "--assignee", "somebody-else"]).code, 0);
+    e.ok(&["agent", "stop", "alpha", &a]);
+    let o = e.start_waiting();
+    assert_eq!((&o["started"], &o["failed"]), (&json!([]), &json!([b])), "{o}");
+    let r = actions(&e, "start").remove(0);
+    assert!(r["phase"] == "failed" && r["result_note"].as_str().unwrap().starts_with("Nothing was started."), "{r}");
+    assert_eq!(e.start_waiting()["failed"], json!([]), "once");
+}
+
+#[test]
 fn a_start_with_an_unknown_outcome_is_never_repeated() {
     let e = Env::with("slotunknown", 2);
     let t = e.new_task("Interrupted task");
@@ -2366,7 +2416,7 @@ fn a_start_with_an_unknown_outcome_is_never_repeated() {
     );
     assert!(is_listed(&e, &rid));
     assert_eq!(action(&e, &rid)["phase"], "failed");
-    assert_eq!(e.start_waiting(), json!({"started": [], "waiting": [], "failed": []}));
+    assert_eq!(e.start_waiting(), json!({"started": [], "failed": []}));
     let o = e.mu(&["agent", "start", "alpha", &t]);
     assert!(o.code == 2 && o.stderr.contains(&format!("Already submitted as {rid}")), "{}", o.stderr);
     assert!(sessions_of(&e, &t) == 0 && is_listed(&e, &rid));

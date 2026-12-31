@@ -28,10 +28,10 @@ output: {generated_at, since, projects: {<id>: {review_ready, in_progress, block
     which: state/queue.json), and their subtasks; not decisions or idle scheduled tasks. state: open | in progress | waiting, as its task system says (a closed task is done);
     beside it, and never part of it: worker: starting | busy | waiting (at a permission prompt) | idle | parked, lost (in progress, but no
     worker), unknown (the sessions could not be listed), conflict (not the session the task names), or null; queued: open and MUTHUR's, so mu task remove takes it; since: date of the last update;
-    waits: what it waits for, or null when nothing is recorded: {on: question (the user's answer) | review (label review-ready) | slot (a free worker)
+    waits: what it waits for, or null when nothing is recorded: {on: question (the user's answer) | review (label review-ready)
     | tasks, ids (open tasks it depends on, subtasks with a question for the user) | day, until, for (mu task wait) | answer (the user's, on its way
-    to MUTHUR)}; in_progress, blocked, stalled and attention tasks carry it too; queue: its place while it waits to be started (ready: it starts by itself, pos, asked: started and
-    waiting for a worker, reason: why MUTHUR put it on hold),
+    to MUTHUR)}; in_progress, blocked, stalled and attention tasks carry it too; queue: its place while it waits to be started (ready: it starts by itself, pos, asked: somebody started it and
+    it waits for a free worker, reason: why MUTHUR put it on hold),
   other_open: [{id, title, status, issue_type, public, updated_at}]: every other open task (not decisions,
     recurring occurrences or epics); a task that is assigned to somebody else in its task system is in no list here; public: what others see closed when it is dropped (GitHub #117), else null,
   attention: [{id, title, labels, updated}],
@@ -49,8 +49,7 @@ output: {generated_at, since, projects: {<id>: {review_ready, in_progress, block
   save_errors (only while a change could not be saved to disk; MUTHUR tries again),
   requests_error (only if the requests in state/actions.json could not be read: what the user answered is then unknown),
   workers: the JSON of mu agent list --json ({agents, problems, reaped, errors}),
-  responses: {pending: requests MUTHUR or a worker still has (recorded, notified), failed: failed and not dismissed by the user,
-    waiting_for_slot: starts that wait for a free worker slot; MUTHUR starts them by itself}
+  responses: {pending: requests MUTHUR or a worker still has (recorded, notified), failed: failed and not dismissed by the user}
     each {id, kind, ref, project, task, status, response (shortened)},
   mu_repo: {repo, prs: [{number, spec}] | {error}} or null: the PRs of MUTHUR's own repo that wait for the user's approval or need a new
     one, from state/actions.json; nothing is read from the code host (projects.yaml mu_repo, else the repo the release was built from),
@@ -215,7 +214,6 @@ names the old one in `replaces` (mu ask --replaces). recorded_by says who put th
   sending    being written to the task system right now. One that was interrupted becomes failed; nothing is repeated by itself.
   recorded   with you, and you have not been told yet (you are told by itself).
   notified   with you or the worker: mu help requests.
-  queued     a start that waits for a free worker slot.
   done       dealt with. It says nothing about how the task or the approved action went.
   failed     the write failed or was interrupted. The note says what happened. It stays in the user's list until they dismiss it (Clear in the
              app). An answer to a question never fails: when only the note on its task did, result_note says so.
@@ -241,7 +239,7 @@ refused (2): --since not YYYY-MM-DD, or given with an id.
 example: mu action history --since 2026-12-18"),
     ("action request merge <owner/repo#n> [--task <project>:<id>]", "ask the user to approve a pull request", "WRITES state/actions.json. The pull request shows in mu inbox and the app with Approve; the app fetches the review itself. A review-ready task that names its PR needs no request. Ask again when the pull request changed after the approval: that is a new request, and the earlier approval can no longer be used."),
     ("action done <rid> [--note TEXT]", "an answer of the user is dealt with", "WRITES state/actions.json. Every request ends with its task; this ends one before: an answer that was passed on or carried out, an approval once its action or merge is through or given up. A question the user has not answered is taken back. The note is for the history: what became of it."),
-    ("action clear <rid> --revision N", "take an entry off the user's list", "WRITES state/actions.json. Only when the user said so (the app has a Clear button for it), and only from the MUTHUR session. Any request they answered: the outcome and its note stay in the history; nothing is verified or repeated. An approval that was not used yet can no longer be used, and its PR is back in the inbox. A start that still waits for a free worker slot is taken back. After it the same thing can be asked for again.
+    ("action clear <rid> --revision N", "take an entry off the user's list", "WRITES state/actions.json. Only when the user said so (the app has a Clear button for it), and only from the MUTHUR session. Any request they answered: the outcome and its note stay in the history; nothing is verified or repeated. An approval that was not used yet can no longer be used, and its PR is back in the inbox. After it the same thing can be asked for again.
 refused (2): a card the user has not answered, a request that is being sent, a revision that is not the current one."),
 ];
 
@@ -269,7 +267,7 @@ flags:
 output: {task, session_id, short_id, name, cwd, worktree, model, effort, agent}
 Before it binds the task, it waits (up to 90 s) until the worker has begun its first turn; a session that does not is stopped again and
   the command fails (exit 1) with the task unchanged. The worker shows as `starting` in mu status and the app meanwhile.
-With max_parallel live workers in the project nothing is started: the start waits (output {task, project, waiting: true, reason, request}; the task
+With max_parallel live workers in the project nothing is started: the start waits (output {task, project, waiting: true, reason}; the task
   goes to the top of the queue) and MUTHUR starts it when a slot is free. Do not repeat it. To withdraw it: mu task hold <project> <task-id>.
 The queue starts tasks without this command (mu task add --help): use it for work that is wanted now, and to resume a task. When the start fails,
   the task is on hold in the queue, with the reason.
@@ -543,7 +541,7 @@ read (how old the shown tasks are, mu status --help)}
     (
         "task hold <project> <task-id>",
         "keep a waiting task from starting by itself",
-        "WRITES: state/queue.json only; the task itself does not change. Also takes back a start that waits for a free worker.
+        "WRITES: state/queue.json only; the task itself does not change. Also takes back a start that waits for a free worker, with its note and model.
 A task whose start failed is put on hold by MUTHUR, with the reason.
 refused (2): it is being started right now, or is not an open task.",
     ),

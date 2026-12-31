@@ -31,7 +31,7 @@ pub enum Phase {
     Awaiting,
     /// Saved, and the write it stands for runs now. One that was interrupted fails: nothing is repeated by itself.
     Sending,
-    /// Recorded: MUTHUR or the worker has it. A start that waits for a free worker slot is here too (`waits_for_slot`).
+    /// Recorded: MUTHUR or the worker has it.
     #[default]
     Open,
     Done,
@@ -295,10 +295,9 @@ impl Request {
     }
 
     /// The phase in one word, with what telling MUTHUR adds to it: an open request is `recorded` until MUTHUR was told of
-    /// it, then `notified`; a start that waits for a worker slot is `queued`.
+    /// it, then `notified`.
     pub fn status(&self) -> &'static str {
         match self.phase {
-            Phase::Open if self.waits_for_slot() => "queued",
             Phase::Open if self.mu_notified_at.is_empty() => "recorded",
             Phase::Open => "notified",
             p => p.key(),
@@ -307,7 +306,7 @@ impl Request {
 
     /// MUTHUR or a worker still has to deal with it.
     pub(crate) fn to_handle(&self) -> bool {
-        self.phase == Phase::Open && !self.waits_for_slot() && !self.cleared()
+        self.phase == Phase::Open && !self.cleared()
     }
 
     /// A start, a stop, a queue change or a permission: MUTHUR carries it out itself, nobody has to be told.
