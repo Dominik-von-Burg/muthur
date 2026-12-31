@@ -11,8 +11,9 @@ use serde_json::{json, Map, Value};
 use std::path::Path;
 
 pub const METHODS: [&str; 3] = ["squash", "merge", "rebase"];
-/// Concurrent workers a new project gets when --max-parallel is not given.
-pub const DEFAULT_MAX_PARALLEL: u64 = 10;
+/// Concurrent workers of a project without a `max_parallel`, and what a new one gets without --max-parallel: low, each worker
+/// may build and test on this computer.
+pub const DEFAULT_MAX_PARALLEL: u64 = 2;
 
 /// Runs git and sets up the task database (tests fake it).
 pub trait Runner {
@@ -411,7 +412,7 @@ mod tests {
         let calls = f.calls.borrow().clone();
         assert_eq!(calls[0], format!("git init --quiet {ws}"));
         assert_eq!(calls[1], set_up(adapters::default_task_system().id(), &ws, &Setup { prefix: "new-proj", import: false, stealth: false }));
-        assert_eq!(out["entry"], json!({"id": "new-proj", "name": "New project", "workspace": ws, "pr": "none", "worktree": false, "max_parallel": 10}));
+        assert_eq!(out["entry"], json!({"id": "new-proj", "name": "New project", "workspace": ws, "pr": "none", "worktree": false, "max_parallel": 2}));
         let text = std::fs::read_to_string(d.join("home/projects.yaml")).unwrap();
         let ids: Vec<Value> = config::editable(&text).unwrap()["projects"].as_array().unwrap().iter().map(|p| p["id"].clone()).collect();
         assert_eq!(ids, [json!("a"), json!("b"), json!("new-proj")], "{text}");

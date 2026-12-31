@@ -292,11 +292,9 @@ pub(crate) fn tidy(home: &Path, project: &str, waits: impl Fn(&str) -> bool) -> 
     })
 }
 
-/// How many workers the queue keeps busy in a project: `queue_parallel` (default 1: one task after the other), never more
-/// than `max_parallel`, the limit for every start.
+/// How many workers of a project may run at once, however they are started: `max_parallel`.
 pub fn limit(p: &Value) -> usize {
-    let max = p["max_parallel"].as_u64().unwrap_or(1);
-    p["queue_parallel"].as_u64().unwrap_or(1).min(max) as usize
+    p["max_parallel"].as_u64().unwrap_or(crate::project::DEFAULT_MAX_PARALLEL) as usize
 }
 
 /// Why a task can never start by itself, whatever its place.
@@ -494,11 +492,10 @@ mod tests {
     }
 
     #[test]
-    fn the_queue_runs_one_task_after_the_other_unless_told_otherwise() {
-        assert_eq!(limit(&json!({"max_parallel": 10})), 1, "max_parallel alone never makes the queue start more");
-        assert_eq!(limit(&json!({"max_parallel": 10, "queue_parallel": 3})), 3);
-        assert_eq!(limit(&json!({"max_parallel": 2, "queue_parallel": 3})), 2);
-        assert_eq!(limit(&json!({})), 1);
+    fn a_project_has_one_limit_and_a_low_one_when_none_is_set() {
+        assert_eq!(limit(&json!({"max_parallel": 3})), 3);
+        assert_eq!(limit(&json!({"max_parallel": 3, "queue_parallel": 1})), 3, "the retired setting counts for nothing");
+        assert_eq!(limit(&json!({})), 2);
     }
 
     #[test]
@@ -528,7 +525,7 @@ mod tests {
         let l = listing(&d);
         let ids = |k: &str| l["projects"][0][k].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap()).collect::<Vec<_>>();
         assert_eq!((ids("ready"), ids("on_hold")), (vec!["e", "b", "a"], vec!["c"]), "a question and a running task are not in the queue: {l}");
-        assert_eq!((&l["projects"][0]["workers"], &l["projects"][0]["limit"], &l["projects"][0]["ready"][2]["state"]), (&json!(1), &json!(1), &json!("Open · waits for c")));
+        assert_eq!((&l["projects"][0]["workers"], &l["projects"][0]["limit"], &l["projects"][0]["ready"][2]["state"]), (&json!(1), &json!(3), &json!("Open · waits for c")));
         std::fs::remove_dir_all(&h).ok();
     }
 }

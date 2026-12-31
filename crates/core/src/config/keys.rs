@@ -45,8 +45,7 @@ const PROJECT_KEYS: &[(&str, Kind, &str)] = &[
     ("attention_labels", Kind::List(Item::Label), "labels listed under attention in mu status (replaces the top-level list for this project)"),
     ("worktree", Kind::Bool, "true | false: start workers in a MUTHUR-made git worktree"),
     ("worktree_folder", Kind::Folder, "where in this project those worktrees are, one folder per task (else mu.worktree_folder)"),
-    ("max_parallel", Kind::Int(1, 10), "concurrent workers allowed, 1 to 10, however they are started"),
-    ("queue_parallel", Kind::Int(1, 10), "tasks the queue starts by itself run this many at a time, 1 to 10 (else 1: one after the other); max_parallel stays the upper limit"),
+    ("max_parallel", Kind::Int(1, 10), "workers that may run at once, however they are started, 1 to 10 (else 2)"),
     ("workflows", Kind::List(Item::Text), "on-request procedures, e.g. 'Name: path/in/project.md'"),
 ];
 

@@ -12,9 +12,8 @@
 #   attention_labels  optional; overrides the top-level attention_labels for this project
 #   worktree      start workers in a MUTHUR-made git worktree (branch mu/<task-id>)
 #   worktree_folder  optional: the folder inside the project for its worktrees; else mu.worktree_folder, else .mu/worktrees
-#   max_parallel  concurrent workers allowed in this project, 1 to 10 (new projects get 10)
-#   queue_parallel  optional, 1 to 10: how many workers may run while the queue starts the next task by itself (default 1: one task
-#                 after the other); never above max_parallel
+#   max_parallel  workers of this project that may run at once, however they are started, 1 to 10 (else 2); the queue fills
+#                 every free slot
 #   providers     optional: settings of a provider for this project alone, as in the providers: block below
 #   (recurring duties live among each project's tasks, labeled `duty`; see `mu recurring --help`)
 #   workflows     on-request procedures the coordinator may route to (paths are in the project)

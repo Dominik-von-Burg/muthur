@@ -737,7 +737,7 @@ fn agent_start_refusals_and_failed_launches() {
     // a live worker, max_parallel, closed tasks, shutdown
     let o = e.mu(&["agent", "start", "alpha", &t1]);
     assert!(o.code == 2 && o.stderr.contains("already has a live worker"), "{}", o.stderr);
-    assert_eq!(e.ok(&["agent", "start", "alpha", &t2])["reason"], "waiting for a free worker slot, 1 of 1 busy");
+    assert_eq!(e.ok(&["agent", "start", "alpha", &t2])["reason"], "waiting for a free worker slot: 1 of 1 workers running");
     assert_eq!(e.bd(&["close", &t2, "-r", "not needed"]).code, 0);
     let o = e.mu(&["agent", "start", "alpha", &t2]);
     assert!(o.code == 2 && o.stderr.contains("is closed"), "{}", o.stderr);
@@ -1810,7 +1810,7 @@ fn a_start_without_a_free_slot_waits_and_starts_once() {
     e.ok(&["agent", "start", "alpha", &a]);
 
     let v = e.ok(&["agent", "start", "alpha", &b, "--note", "Mind the gap", "--model", "haiku"]);
-    assert_eq!((v["waiting"].as_bool(), v["reason"].as_str()), (Some(true), Some("waiting for a free worker slot, 1 of 1 busy")), "{v}");
+    assert_eq!((v["waiting"].as_bool(), v["reason"].as_str()), (Some(true), Some("waiting for a free worker slot: 1 of 1 workers running")), "{v}");
     let rid = v["request"]["id"].as_str().unwrap().to_string();
     let r = action(&e, &rid);
     assert_eq!((r["phase"].as_str(), r["status"].as_str()), (Some("open"), Some("queued")), "{r}");
@@ -1953,30 +1953,23 @@ fn started_by_itself(e: &Env, id: &str) {
 }
 
 #[test]
-fn ready_tasks_start_by_themselves_one_after_the_other() {
-    // max_parallel is 3: the queue still runs one task at a time
+fn ready_tasks_start_by_themselves_and_fill_every_free_slot() {
     let e = Env::with("auto", 3);
+    // a registry from before: the retired setting still loads and limits nothing
+    let yaml = e.home.join("projects.yaml");
+    std::fs::write(&yaml, std::fs::read_to_string(&yaml).unwrap().replace("    max_parallel: 3\n", "    max_parallel: 3\n    queue_parallel: 1\n")).unwrap();
     // nobody calls anything but `task add`, which looks at the queue itself
     let a = e.ok(&["task", "add", "alpha", "--title", "First", "--model", "haiku"])["id"].as_str().unwrap().to_string();
     started_by_itself(&e, &a);
     assert!(e.mock_sessions()[0]["model"].as_str().unwrap().contains("haiku"), "with the model stored on it");
-    let [b, c] = ready_tasks(&e, ["Second", "Third"]);
+    let [b, c, d] = ready_tasks(&e, ["Second", "Third", "Fourth"]);
     resume_quietly(&e);
-    assert_eq!(run_queue(&e), json!({"started": [], "waiting": [], "failed": []}), "one worker runs");
-    assert_eq!(line_up(&e), (vec![b.clone(), c.clone()], vec![]));
+    assert_eq!(run_queue(&e)["started"], json!([b, c]), "top first, up to the limit");
+    assert_eq!(run_queue(&e), json!({"started": [], "waiting": [], "failed": []}), "three run");
+    assert_eq!(line_up(&e), (vec![d.clone()], vec![]));
     finish(&e, &a);
-    assert_eq!(run_queue(&e)["started"], json!([b]));
-    assert_eq!(run_queue(&e)["started"], json!([]));
-    // the user may start more than the queue does; every worker counts for it
-    e.ok(&["agent", "start", "alpha", &c]);
-    assert_eq!(line_up(&e), (vec![], vec![]), "started: it left the queue");
-    // more at a time is a setting; the app's refresh is the other trigger
-    e.ok(&["config", "set", "--project", "alpha", "queue_parallel", "3"]);
-    let [d, f] = ready_tasks(&e, ["Fourth", "Fifth"]);
-    resume_quietly(&e);
-    desktop_ok(&e, json!("look"));
-    started_by_itself(&e, &d);
-    assert_eq!([&a, &b, &c, &d, &f].map(|t| sessions_of(&e, t)), [1, 1, 1, 1, 0]);
+    assert_eq!(run_queue(&e)["started"], json!([d]));
+    assert_eq!([&a, &b, &c, &d].map(|t| sessions_of(&e, t)), [1, 1, 1, 1]);
 }
 
 #[test]
