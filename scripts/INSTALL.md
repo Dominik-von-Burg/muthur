@@ -8,7 +8,9 @@ You need Git, GitHub CLI (`gh`, signed in with `gh auth login`), Beads (`bd`) an
 - GitHub Copilot CLI 1.0.129+
 - OpenAI Codex CLI 0.175
 
-Download the [latest release](https://github.com/Dominik-von-Burg/muthur/releases/latest) and unpack it into its own folder. Start `mu-app.exe` on Windows (the binaries are unsigned) or `mu-app` on Linux (Ubuntu 24.04+ x86_64). For future updates, close the app and unpack the new archive over the installation; settings and state are not included in the archive.
+Download the [latest release](https://github.com/Dominik-von-Burg/muthur/releases/latest) and unpack it into its own folder. Start `mu-app.exe` on Windows (the binaries are unsigned) or `mu-app` on Linux (Ubuntu 24.04+ x86_64). 
+
+To update, click **Update** in the title bar; it appears when a newer release exists (MUTHUR looks at start and every six hours). MUTHUR downloads the package, checks it against the digest GitHub states, closes as usual, replaces its program files and starts again. Versions without the button, and updates by hand: close the app and unpack the new archive over the installation. Settings and state are not included in the archive. `workspace/AGENTS.md` and `workspace/skills/` are replaced either way; the button keeps copies that differ in `previous-version/`. A build from source is not offered updates.
 
 On Linux, the desktop may need `sudo apt install libxkbcommon-x11-0 libegl1 libgl1`. If MUTHUR cannot find Claude Code or Beads, set `MU_CLAUDE` or `MU_BD` to the full executable path.
 

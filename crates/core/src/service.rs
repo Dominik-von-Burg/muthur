@@ -90,7 +90,7 @@ pub struct Service {
     listener: Mutex<Option<JoinHandle<()>>>,
     observer: OnceLock<Observer>,
     channels: Channels,
-    _lock: File,
+    lock: Mutex<Option<File>>,
 }
 
 impl Service {
@@ -107,7 +107,7 @@ impl Service {
         let listener = std::thread::spawn(move || listen(&s, &listener));
         let s = shared.clone();
         let channels = Channels::start(home, Box::new(move || s.begin(false).map(|c| Box::new(c) as _)));
-        Ok(Service { shared, listener: Mutex::new(Some(listener)), observer: OnceLock::new(), channels, _lock: lock })
+        Ok(Service { shared, listener: Mutex::new(Some(listener)), observer: OnceLock::new(), channels, lock: Mutex::new(Some(lock)) })
     }
 
     /// What the service sees. It looks from the first call on.
@@ -162,6 +162,12 @@ impl Service {
             }
         }
         done
+    }
+
+    /// Stop, and let another MUTHUR have this workspace while this process still runs: it starts the updated one.
+    pub fn release(&self) {
+        self.stop(Duration::ZERO);
+        *self.lock.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 

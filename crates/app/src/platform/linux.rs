@@ -16,6 +16,16 @@ const APP_ID: &str = "muthur";
 /// The window has just been made.
 pub fn adopt(_: &eframe::CreationContext<'_>) {}
 
+/// The file of a release that holds MUTHUR for this system.
+pub fn release_asset(tag: &str) -> String {
+    format!("{tag}-linux-{}.tar.gz", std::env::consts::ARCH)
+}
+
+/// The program that unpacks it.
+pub fn tar() -> String {
+    "tar".into()
+}
+
 pub fn viewport(v: egui::ViewportBuilder) -> egui::ViewportBuilder {
     // made from assets/icon.ico (scripts/icons.py). Wayland takes the icon from the .desktop file instead
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../../assets/icon.png")).unwrap_or_default();

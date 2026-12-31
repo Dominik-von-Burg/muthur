@@ -65,6 +65,6 @@ pub fn stop() {
         let _ = ask(CloseMu(id));
     }
     if let Some(s) = SERVICE.get() {
-        s.stop(Duration::ZERO);
+        s.release();
     }
 }

@@ -11,6 +11,16 @@ use std::path::PathBuf;
 /// Why a file cannot be read that is there.
 pub const NOT_READABLE: &str = "Windows does not allow reading this file. Another program may have locked it.";
 
+/// The file of a release that holds MUTHUR for this system.
+pub fn release_asset(tag: &str) -> String {
+    format!("{tag}.zip")
+}
+
+/// The program that unpacks it: Windows' own tar, which reads zip files (the tar of Git does not).
+pub fn tar() -> String {
+    format!("{}\\System32\\tar.exe", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()))
+}
+
 /// The window has just been made.
 pub fn adopt(cc: &eframe::CreationContext<'_>) {
     if let Ok(RawWindowHandle::Win32(window)) = cc.window_handle().map(|h| h.as_raw()) {

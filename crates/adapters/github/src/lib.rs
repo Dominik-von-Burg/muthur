@@ -3,9 +3,10 @@
 mod command;
 mod issues;
 mod read;
+mod release;
 mod report;
 
-use mu_core::code_host::{CodeHost, HostCommand, MergeOrder, Revision};
+use mu_core::code_host::{CodeHost, HostCommand, MergeOrder, Release, Revision};
 use mu_core::provider::{Icon, Provider};
 use mu_core::review::Review;
 
@@ -77,6 +78,12 @@ impl CodeHost for GitHub {
     fn current_repo(&self, repo: &str) -> Result<String, String> {
         let v = mu_core::run_json("gh", &["repo", "view", repo, "--json", "nameWithOwner"])?;
         Ok(v["nameWithOwner"].as_str().unwrap_or(repo).to_string())
+    }
+    fn latest_release(&self, repo: &str) -> Result<Release, String> {
+        release::latest(repo)
+    }
+    fn download_release(&self, repo: &str, tag: &str, asset: &str, dir: &std::path::Path) -> Result<(), String> {
+        release::download(repo, tag, asset, dir)
     }
     fn command(&self, args: &[String]) -> HostCommand {
         command::classify(args)
