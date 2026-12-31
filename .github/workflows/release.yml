@@ -44,6 +44,14 @@ jobs:
         with:
           workspaces: crates
 
+      # Only published builds know which release they are, so only they offer updates (app/src/update.rs).
+      - name: Mark the release build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "MU_RELEASE=muthur-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "MU_RELEASE_TIME=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
+
       - name: Build and test
         working-directory: crates
         run: |
@@ -119,6 +127,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: crates
+
+      # Only published builds know which release they are, so only they offer updates (app/src/update.rs).
+      - name: Mark the release build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "MU_RELEASE=muthur-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "MU_RELEASE_TIME=$(git log -1 --format=%cI)" >> "$GITHUB_ENV"
 
       - name: Build and test
         working-directory: crates

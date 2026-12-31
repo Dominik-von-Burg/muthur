@@ -27,6 +27,7 @@ pub enum Click {
     Warnings,
     Refresh,
     PasteImage,
+    Update,
 }
 
 /// One meter: label, share left 0..1 (None when unknown), the text after the bar and its tooltip.
@@ -107,6 +108,8 @@ pub struct Bar<'a> {
     pub warnings: usize,
     pub meters: [Meter; 3],
     pub can_paste: bool,
+    /// A newer version of MUTHUR can be installed: the button's text.
+    pub update: Option<&'static str>,
 }
 
 fn text_w(ui: &Ui, text: &str, size: f32) -> f32 {
@@ -360,6 +363,11 @@ pub fn titlebar(ui: &mut Ui, p: &Pal, rect: Rect, bar: &Bar) -> (Vec<Click>, [Re
                     clicks.push(Click::PasteImage);
                 }
             }
+            if let Some(text) = bar.update {
+                if tb_link(ui, p, text, p.accent).on_hover_text("A newer version of MUTHUR is available").clicked() {
+                    clicks.push(Click::Update);
+                }
+            }
         });
     });
     (clicks, anchors)
@@ -518,6 +526,7 @@ mod tests {
             warnings,
             meters: meters(Some(1), Some(10), &[], 0),
             can_paste: true,
+            update: None,
         }
     }
 

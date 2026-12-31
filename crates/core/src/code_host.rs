@@ -7,6 +7,7 @@
 use crate::provider::Provider;
 use crate::review::Review;
 use serde_json::{json, Value};
+use std::path::Path;
 
 /// Its `Provider::id` is the first word of a project's `pr:` setting, and the prefix of this host's repos (`<id>:<repo>`, see `pr`).
 pub trait CodeHost: Provider + Sync {
@@ -33,6 +34,17 @@ pub trait CodeHost: Provider + Sync {
     fn revision(&self, repo: &str, number: &str) -> Result<Revision, String>;
     /// The name the host uses for `repo` now (a renamed repo redirects). Called by `mu doctor`.
     fn current_repo(&self, repo: &str) -> Result<String, String>;
+
+    // ---- releases, for MUTHUR's own updates ----
+
+    /// The release of `repo` marked latest (never a draft or prerelease). Read-only, called by the app only.
+    fn latest_release(&self, _repo: &str) -> Result<Release, String> {
+        Err(format!("{} has no releases MUTHUR can read", self.name()))
+    }
+    /// Save one file of a release into `dir`, over HTTPS. Called by the app only.
+    fn download_release(&self, _repo: &str, _tag: &str, _asset: &str, _dir: &Path) -> Result<(), String> {
+        Err(format!("{} has no releases MUTHUR can download", self.name()))
+    }
 
     // ---- command lines ----
 
@@ -109,6 +121,25 @@ impl Checks {
     pub fn to_json(&self) -> Value {
         json!({"passed": self.passed, "failed": self.failed, "pending": self.pending})
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Release {
+    pub tag: String,
+    /// The date of the released commit (RFC 3339), not of the publication.
+    pub created_at: String,
+    /// (file name, digest as the host gives it: `sha256:<hex>`)
+    pub assets: Vec<(String, String)>,
+}
+
+pub fn latest_release(repo: &str) -> Result<Release, String> {
+    let (host, repo) = crate::pr::host_of(repo)?;
+    host.latest_release(repo)
+}
+
+pub fn download_release(repo: &str, tag: &str, asset: &str, dir: &Path) -> Result<(), String> {
+    let (host, repo) = crate::pr::host_of(repo)?;
+    host.download_release(repo, tag, asset, dir)
 }
 
 /// Load what the user reviews for `spec` from its host.

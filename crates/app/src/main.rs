@@ -32,6 +32,7 @@ mod sync;
 mod tasks;
 mod term;
 mod theme;
+mod update;
 mod work;
 use board::{Board, Group, What};
 use eframe::egui::{self, Id, RichText};
@@ -125,6 +126,7 @@ struct App {
     due_errors: HashMap<String, String>,
     due_confirm: HashSet<String>,
     mu: mu::MuPane,
+    updater: update::Updater,
     /// Which sections are open.
     open: HashMap<Group, bool>,
     /// The row whose preview shows: (group, key); the row's widget, to give the keyboard back to on close.
@@ -163,7 +165,7 @@ struct App {
 }
 
 impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, before: update::FromBefore) -> Self {
         let (tx, rx) = channel();
         if let Some(core) = client::observe() {
             let ctx = cc.egui_ctx.clone();
@@ -215,6 +217,7 @@ impl App {
             due_errors: HashMap::new(),
             due_confirm: HashSet::new(),
             mu,
+            updater: update::Updater::new(&cc.egui_ctx, before),
             open: Group::ALL.iter().map(|g| (*g, true)).collect(),
             sel: None,
             sel_row: None,
@@ -574,7 +577,7 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             closing::Outcome::Close { .. } => self.mu.stopped(),
-            closing::Outcome::Stay => {}
+            closing::Outcome::Stay => update::cancel(),
         }
     }
 }
@@ -620,6 +623,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.drain();
+        self.updater.started();
         let ctx = ui.ctx().clone();
         self.shots.tick(&ctx);
         theme::track_kb_focus(&ctx);
@@ -668,6 +672,7 @@ impl eframe::App for App {
             warnings,
             meters: chrome::meters(cu, cl, &limits, now),
             can_paste: self.mu.running(),
+            update: self.updater.label(),
         };
         let mut anchors = [egui::Rect::NOTHING; 5];
         egui::Panel::top("titlebar").exact_size(chrome::TITLE_H).resizable(false).show_separator_line(false).frame(egui::Frame::new().fill(p.bg)).show(ui, |ui| {
@@ -687,6 +692,10 @@ impl eframe::App for App {
                     chrome::Click::Warnings => Popup::Warnings,
                     chrome::Click::Refresh => {
                         self.refresh();
+                        continue;
+                    }
+                    chrome::Click::Update => {
+                        self.updater.clicked();
                         continue;
                     }
                     chrome::Click::PasteImage => {
@@ -741,6 +750,10 @@ impl eframe::App for App {
             }
         }
         self.integrations_dialog(&ctx, &p);
+        // the package is ready: close as the user would, so that busy workers are asked about first
+        if self.closing.is_none() && !self.may_close && self.updater.ui(&ctx, &p) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         if let Some(outcome) = self.closing.as_mut().and_then(|c| c.ui(&ctx, &p, |project, id| snap.as_ref()?.inbox.tasks.iter().find(|t| t.project == project && t.id == id).map(|t| t.title.clone())))
         {
             self.closed(&ctx, outcome);
@@ -831,6 +844,7 @@ fn install_adapters() {
 }
 
 fn main() -> eframe::Result {
+    let before = update::from_before();
     install_adapters();
     match client::start(&status::find_home()) {
         Ok(()) => {}
@@ -848,8 +862,9 @@ fn main() -> eframe::Result {
     let size = std::env::var("MU_APP_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([1440.0, 900.0]);
     let viewport = platform::main_viewport(egui::ViewportBuilder::default().with_inner_size(size).with_min_inner_size([1080.0, 560.0]).with_title("MUTHUR").with_decorations(false));
     let opts = eframe::NativeOptions { viewport, ..Default::default() };
-    let closed = eframe::run_native("mu", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))));
+    let closed = eframe::run_native("mu", opts, Box::new(|cc| Ok(Box::new(App::new(cc, before)))));
     client::stop();
+    update::apply();
     closed
 }
 
