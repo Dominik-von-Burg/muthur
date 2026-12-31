@@ -68,6 +68,7 @@ fn claude_code_keeps_the_agent_contract() {
     let cli = ClaudeCode(Sessions::default());
     let p = Payloads {
         guarded: false,
+        registers: false,
         shell: |who, line| json!({"session_id": who, "tool_name": "Bash", "tool_input": {"command": line}}),
         write: |who, file| json!({"session_id": who, "tool_name": "Write", "tool_input": {"file_path": file}}),
         unknown_tool: |who, line| json!({"session_id": who, "tool_name": "FutureShell", "tool_input": {"command": line}}),
@@ -89,6 +90,7 @@ fn copilot_keeps_the_agent_contract() {
     std::fs::create_dir_all(&d).unwrap();
     let p = Payloads {
         guarded: true,
+        registers: true,
         shell: |who, line| json!({"sessionId": who, "toolName": "bash", "toolArgs": {"command": line}}),
         write: |who, file| json!({"sessionId": who, "toolName": "create", "toolArgs": {"path": file}}),
         unknown_tool: |who, line| json!({"sessionId": who, "toolName": "future_shell", "toolArgs": {"command": line}}),
@@ -111,6 +113,7 @@ fn codex_keeps_the_agent_contract() {
     std::fs::create_dir_all(&d).unwrap();
     let p = Payloads {
         guarded: false,
+        registers: true,
         shell: |who, line| json!({"session_id": who, "tool_name": "Bash", "tool_input": {"command": line}}),
         write: |who, file| json!({"session_id": who, "tool_name": "apply_patch", "tool_input": {"command": format!("*** Begin Patch\n*** Add File: {file}\n+x\n*** End Patch")}}),
         unknown_tool: |who, line| json!({"session_id": who, "tool_name": "future_shell", "tool_input": {"command": line}}),
@@ -127,6 +130,7 @@ fn the_mock_agent_keeps_the_agent_contract() {
     std::fs::create_dir_all(&d).unwrap();
     let p = Payloads {
         guarded: true,
+        registers: false,
         shell: |who, line| json!({"run": who, "do": "shell", "line": line}),
         write: |who, file| json!({"run": who, "do": "write", "file": file}),
         unknown_tool: |who, line| json!({"run": who, "do": "teleport", "line": line}),

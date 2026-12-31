@@ -303,7 +303,12 @@ fn start_as(agents: &Agents, ctx: &Ctx, a: &StartArgs, by: By) -> Result<Value, 
             // a hook may already have registered the real id: keep that entry's state, drop the placeholder
             list.retain(|x| x.session_id != pending);
             match list.iter_mut().find(|x| x.session_id == uuid) {
-                Some(x) => x.short_id = short.clone(),
+                Some(x) => {
+                    x.short_id = short.clone();
+                    if x.transcript.is_empty() {
+                        x.transcript = s.transcript.clone();
+                    }
+                }
                 None => list.push(s.clone()),
             }
             Ok(())
