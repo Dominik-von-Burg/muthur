@@ -6186,6 +6186,7 @@ impl OnCodex<'_> {
 #[test]
 fn a_codex_worker_is_started_messaged_asked_parked_and_resumed() {
     let e = on_codex("codex");
+    e.ok(&["config", "set", "providers.codex.permissions", "ask"]);
     let id = e.new_task("On Codex");
     let s = e.ok(&["agent", "start", "alpha", &id, "--note", "Begin with the docs"]);
     let session = s["session_id"].as_str().unwrap().to_string();
@@ -6570,6 +6571,27 @@ fn a_codex_worker_whose_switches_are_not_off_does_not_run() {
     let o = e.mu(&["agent", "start", "alpha", &id]);
     assert!(o.code != 0 && o.stderr.contains("did not switch off unified_exec_tty"), "{}", o.stderr);
     assert_eq!(w.thread()["turns"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn codex_worker_permissions_map_to_sandbox_limits() {
+    for (setting, sandbox) in [(None, "workspaceWrite"), (Some("default"), "workspaceWrite"), (Some("ask"), "readOnly"), (Some("edits"), "workspaceWrite")] {
+        let e = on_codex(&format!("codex-permissions-{}", setting.unwrap_or("unset")));
+        if let Some(setting) = setting {
+            e.ok(&["config", "set", "providers.codex.permissions", setting]);
+        }
+        let id = e.new_task(&format!("Codex permissions {setting:?}"));
+        e.ok(&["agent", "start", "alpha", &id]);
+        let w = OnCodex(&e, id);
+        w.idle();
+        let thread = w.thread();
+        let turn = &thread["turns"][0];
+        assert_eq!(turn["sandboxPolicy"]["type"], sandbox, "{setting:?}");
+        assert_eq!(turn["sandboxPolicy"]["networkAccess"], false);
+        assert_eq!(turn["approvalPolicy"], "on-request");
+        assert_eq!(turn["approvalsReviewer"], "user");
+        assert_eq!(thread["opened"][0]["sandbox"], "read-only");
+    }
 }
 
 /// Codex says a session may do more than MUTHUR said: it does not run.
