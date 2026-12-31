@@ -268,9 +268,9 @@ fn count(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The settings `v` cannot be used without and does not have. One that each project has for itself is not among them.
+/// The settings `v` cannot be used without and does not have.
 fn missing(v: &View) -> Vec<&str> {
-    let lacks = |s: &&Setting| s.required && !s.project_only && if s.kind == "secret" { s.saved == Some(false) } else { s.value.is_null() };
+    let lacks = |s: &&Setting| s.required && if s.kind == "secret" { s.saved == Some(false) } else { s.value.is_null() };
     v.settings.iter().filter(lacks).map(|s| s.label.as_str()).collect()
 }
 
@@ -574,31 +574,27 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
     ui.add_space(2.0);
     ui.add(Label::new(RichText::new(&s.description).size(META).color(p.weak)).wrap());
     ui.add_space(6.0);
-    if s.project_only && d.project.is_none() {
-        ui.add(Label::new(RichText::new("Each project has its own. Choose the project above.").size(META).color(p.body)).wrap());
-    } else {
-        let id = Id::unique(("provider-field", &d.provider, &key));
-        if !d.fields.contains(&id) {
-            d.fields.push(id);
-        }
-        let mut edit = d.edits.remove(&key);
-        let before = edit.clone();
-        let mut own = d.typed.remove(&key);
-        ui.add_enabled_ui(ready, |ui| control(ui, p, s, &d.project, id, &mut edit, &mut own));
-        if own {
-            d.typed.insert(key.clone());
-        }
-        if edit != before {
-            d.errors.remove(&key);
-        }
-        let problem = s.problem.as_ref().filter(|_| edit.is_none()).map(|e| (e, p.warn));
-        if let Some((e, color)) = d.errors.get(&key).map(|e| (e, p.danger)).or(problem) {
-            ui.add_space(4.0);
-            ui.add(Label::new(RichText::new(clean(e)).size(META).color(color)).wrap());
-        }
-        if let Some(e) = edit {
-            d.edits.insert(key, e);
-        }
+    let id = Id::unique(("provider-field", &d.provider, &key));
+    if !d.fields.contains(&id) {
+        d.fields.push(id);
+    }
+    let mut edit = d.edits.remove(&key);
+    let before = edit.clone();
+    let mut own = d.typed.remove(&key);
+    ui.add_enabled_ui(ready, |ui| control(ui, p, s, &d.project, id, &mut edit, &mut own));
+    if own {
+        d.typed.insert(key.clone());
+    }
+    if edit != before {
+        d.errors.remove(&key);
+    }
+    let problem = s.problem.as_ref().filter(|_| edit.is_none()).map(|e| (e, p.warn));
+    if let Some((e, color)) = d.errors.get(&key).map(|e| (e, p.danger)).or(problem) {
+        ui.add_space(4.0);
+        ui.add(Label::new(RichText::new(clean(e)).size(META).color(color)).wrap());
+    }
+    if let Some(e) = edit {
+        d.edits.insert(key, e);
     }
     ui.add_space(16.0);
 }
@@ -619,12 +615,6 @@ fn control(ui: &mut Ui, p: &Pal, s: &Setting, project: &Project, id: Id, edit: &
     let skip = options.len();
     let field = |ui: &mut Ui, text: &mut String, hint: String| ui.add(TextEdit::singleline(text).id(id).desired_width(f32::INFINITY).hint_text(hint)).changed();
     match s.kind.as_str() {
-        "bool" => {
-            options.extend([("On", "true"), ("Off", "false")].map(|(word, v)| (word.to_string(), now.as_deref() == Some(v))));
-            if let Some(i) = buttons(ui, p, &options, true, false) {
-                now = i.checked_sub(skip).map(|i| ["true", "false"][i].to_string());
-            }
-        }
         "choice" => {
             options.extend(s.options.iter().map(|o| (o.clone(), now.as_ref() == Some(o))));
             if let Some(i) = buttons(ui, p, &options, true, false) {
@@ -671,11 +661,7 @@ fn control(ui: &mut Ui, p: &Pal, s: &Setting, project: &Project, id: Id, edit: &
             }
         }
         kind => {
-            let form = match (kind, s.range) {
-                ("number", Some((lo, hi))) => format!("{lo} to {hi}"),
-                ("file" | "folder", _) => "Its full path".into(),
-                _ => String::new(),
-            };
+            let form = if kind == "file" { "Its full path" } else { "" };
             let hint = match (inherited, form.is_empty()) {
                 (Some(_), _) | (None, true) => {
                     if s.required && !can_unset {
@@ -684,7 +670,7 @@ fn control(ui: &mut Ui, p: &Pal, s: &Setting, project: &Project, id: Id, edit: &
                         unset
                     }
                 }
-                (None, false) => form,
+                (None, false) => form.into(),
             };
             let mut text = now.clone().unwrap_or_default();
             if field(ui, &mut text, hint) {
@@ -810,48 +796,43 @@ mod tests {
         let mut kinds: Vec<&str> = view.settings.iter().map(|s| s.kind.as_str()).collect();
         kinds.sort_unstable();
         kinds.dedup();
-        assert_eq!(kinds, ["bool", "choice", "choices", "file", "folder", "number", "secret", "text"]);
+        assert_eq!(kinds, ["choice", "choices", "file", "secret", "text"]);
         let d = std::cell::RefCell::new(Dialog::new("mock".into()));
         let mut w = Screen::new(|ui| dialog(ui.ctx(), &Pal::get(false), Some(&s), &mut d.borrow_mut(), &[], true));
         for f in &view.settings {
             assert!(w.shows(&f.label) && w.shows(&f.description), "{}: {:?}", f.id, w.all());
         }
-        assert!(w.shows("Default: Off") && w.shows("Default: 2") && w.shows("Default: read, write"), "what counts now: {:?}", w.all());
+        assert!(w.shows("Default: 2") && w.shows("Default: read, write"), "what counts now: {:?}", w.all());
         assert!(!w.shows("Save"), "nothing to save");
 
         w.type_in("MUTHUR's model", "Another value", "tiny-9");
         w.type_in("Greeting", "Default", "Hello, you");
         w.type_in("Key", "Not entered", "hush");
-        w.click("Verbose", "On");
-        w.type_in("Retries", "Default: 2", "4");
+        w.click("Retries", "4");
         w.click("Mood", "brisk");
         w.click("Tools", "shell");
         w.type_in("Program", "Its full path", "C:/x.exe");
-        w.type_in("Log folder", "Its full path", "C:/logs");
         let some = |id: &str, v: &str| (id.to_string(), Some(v.to_string()));
         let all = [
             some("coordinator_model", "tiny-9"),
             some("greeting", "Hello, you"),
             some("key", "hush"),
-            some("logs", "C:/logs"),
             some("mood", "brisk"),
             some("path", "C:/x.exe"),
             some("retries", "4"),
             some("tools", "read, write, shell"),
-            some("verbose", "true"),
         ];
         assert_eq!(edits(&d), all);
         assert!(!w.shows("hush"), "a secret is not shown while it is typed");
-        assert!(w.shows("Save 9 changes"));
+        assert!(w.shows("Save 7 changes"));
         // back to what is stored is no change
         w.click("Mood", "Default: calm");
-        w.click("Verbose", "Default: Off");
-        assert_eq!(edits(&d).len(), 7);
-        assert_eq!(w.click("Mock Agent", "Save 7 changes"), Some(Act::Save));
+        assert_eq!(edits(&d).len(), 6);
+        assert_eq!(w.click("Mock Agent", "Save 6 changes"), Some(Act::Save));
 
         let requests: Vec<String> = d.borrow().changes(&s.all).iter().map(|(_, c)| json!(c).to_string()).collect();
         assert!(requests.iter().any(|r| r.contains("SetSecret") && r.contains("\"key\"")), "{requests:?}");
-        assert_eq!(requests.iter().filter(|r| r.contains("SetForProvider")).count(), 6);
+        assert_eq!(requests.iter().filter(|r| r.contains("SetForProvider")).count(), 5);
         assert!(!requests.iter().any(|r| r.contains("hush")));
     }
 
@@ -911,7 +892,7 @@ mod tests {
 
     #[test]
     fn a_stored_value_shows_and_can_be_taken_back() {
-        let cfg = "providers:\n  mock:\n    mood: angry\n    greeting: Hi\n    tools: [shell]\n    verbose: true\nprojects: []\n";
+        let cfg = "providers:\n  mock:\n    mood: angry\n    greeting: Hi\n    tools: [shell]\nprojects: []\n";
         let mut s = state(view_of("stored", cfg, None));
         let key = s.all.iter_mut().find(|v| v.id == "mock").unwrap().settings.iter_mut().find(|s| s.kind == "secret").unwrap();
         key.saved = Some(true);
@@ -920,14 +901,13 @@ mod tests {
         assert!(w.shows("Hi") && w.shows("providers.mock.mood must be one of calm, brisk"), "{:?}", w.all());
         assert!(w.shows("Saved. Type a new one to replace it"));
         w.click("Mood", "Default");
-        w.click("Verbose", "Default");
         w.click("Key", "Remove");
         w.click("Tools", "shell");
         let none = |id: &str| (id.to_string(), None);
-        assert_eq!(edits(&d), [none("key"), none("mood"), none("tools"), none("verbose")], "an unusable value can be replaced by the default, and none chosen is the default");
+        assert_eq!(edits(&d), [none("key"), none("mood"), none("tools")], "an unusable value can be replaced by the default, and none chosen is the default");
         assert!(w.shows("It is removed when you save."));
         w.click("Key", "Keep");
-        assert_eq!(edits(&d).len(), 3);
+        assert_eq!(edits(&d).len(), 2);
     }
 
     #[test]
@@ -943,7 +923,7 @@ mod tests {
         w.frame(vec![]);
         w.frame(vec![]);
         assert!(w.shows("Hi") && w.shows("As for all projects: 3") && !w.shows("Mood"), "{:?}", w.all());
-        w.type_in("Retries", "As for all projects: 3", "5");
+        w.click("Retries", "5");
         let keys: Vec<Key> = d.borrow().edits.keys().cloned().collect();
         assert_eq!(keys, [(None, "greeting".to_string()), (beta, "retries".to_string())], "both are saved, each in its place");
         d.borrow_mut().project = Some("gone".into());
@@ -962,9 +942,9 @@ mod tests {
         let answer = |n, done| Answer { n, done, state: Ok(state(vec![])) };
         panel.answered(answer(1, vec![]), &ctx);
         assert!(panel.saving, "the answer to an earlier question");
-        panel.answered(answer(2, vec![(About::Setting(key("greeting")), Ok(Value::Null)), (About::Setting(key("retries")), Err("\u{2}from 0 to 5".into()))]), &ctx);
+        panel.answered(answer(2, vec![(About::Setting(key("greeting")), Ok(Value::Null)), (About::Setting(key("retries")), Err("\u{2}one of 0, 1".into()))]), &ctx);
         let d = panel.dialog.as_ref().unwrap();
-        assert_eq!((d.edits.len(), d.errors[&key("retries")].as_str(), panel.saving), (1, "from 0 to 5", false));
+        assert_eq!((d.edits.len(), d.errors[&key("retries")].as_str(), panel.saving), (1, "one of 0, 1", false));
         // saved at last: the dialog closes
         panel.answered(answer(3, vec![(About::Setting(key("retries")), Ok(Value::Null))]), &ctx);
         assert!(panel.dialog.is_none());

@@ -32,7 +32,11 @@ pub fn identity(p: &(impl Provider + ?Sized)) {
     assert!(png.starts_with(b"\x89PNG\r\n\x1a\n") && &png[12..16] == b"IHDR", "{who}: the icon is a PNG");
     let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
     assert!(side(16) == side(20) && side(16) >= 64, "{who}: the icon is square and large enough");
-    for f in p.settings() {
+    let plain = |s: &str, also: char| !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == also);
+    assert!(plain(p.id(), '-'), "{who}: the id is lowercase letters, digits and -");
+    for (n, f) in p.settings().iter().enumerate() {
+        assert!(plain(f.id, '_') && f.id != provider::ENABLED && p.settings()[..n].iter().all(|o| o.id != f.id), "{who}: the id {} is allowed and used once", f.id);
+        assert!(!f.secret() || !f.per_project && f.default.is_none(), "{who}: the secret {} has no default and is the same for all projects", f.id);
         assert!(!f.label.is_empty() && f.description.ends_with('.'), "{who}: {} is explained to the user", f.id);
         if let Kind::Choice { options, other } | Kind::Choices { options, other } = f.kind {
             assert!(other || !options.is_empty(), "{who}: {} can be chosen", f.id);

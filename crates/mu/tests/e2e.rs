@@ -3622,7 +3622,7 @@ fn another_agent_cli_runs_every_worker() {
     let runs = || serde_json::from_str::<Value>(&std::fs::read_to_string(e.mock.join("mock-agent.json")).unwrap()).unwrap()["runs"].clone();
     assert_eq!(
         (runs()[0]["retries"].clone(), runs()[1]["retries"].clone(), runs()[0]["tools"].clone()),
-        (json!(4), json!(1), json!(["read", "shell"])),
+        (json!("4"), json!("1"), json!(["read", "shell"])),
         "its own settings reach it: the project's, then the general one"
     );
     assert_eq!((sa["agent"].as_str(), sb["agent"].as_str(), sb["session_id"].as_str(), sb["model"].as_str()), (Some("mock"), Some("mock"), Some("run-1"), Some("tiny-1")));
@@ -3668,7 +3668,7 @@ fn another_agent_cli_runs_every_worker() {
     park(json!([]));
     e.ok(&["config", "set", "--project", "beta", "providers.mock.retries", "2"]);
     assert_eq!(e.ok(&["agent", "start", "beta", &b])["session_id"], "run-1");
-    assert_eq!(runs()[0]["retries"], 2, "a resumed one gets the settings again, as they are now");
+    assert_eq!(runs()[0]["retries"], "2", "a resumed one gets the settings again, as they are now");
     // the registry counts in seconds: what MUTHUR recorded in this one would count instead
     std::thread::sleep(std::time::Duration::from_millis(1100));
     park(json!(["resume"]));
@@ -7347,26 +7347,26 @@ fn every_provider_is_managed_the_same_way_from_the_app_and_mu() {
     let mock = show("mock");
     assert!(mock["category"] == "agent" && mock["capabilities"].as_array().unwrap().iter().any(|c| c[1] == false), "{mock}");
     let retries = field(&mock, "retries");
-    assert_eq!((retries["kind"].as_str(), retries["range"].clone(), retries["stored"].clone(), retries["value"].clone()), (Some("number"), json!([0, 5]), Value::Null, json!(2)));
+    assert_eq!((retries["kind"].as_str(), retries["stored"].clone(), retries["value"].clone()), (Some("choice"), Value::Null, json!("2")));
 
     // mu writes, the window shows it, and the other way round; a project's value stands apart
     e.ok(&["provider", "set", "mock", "retries", "3"]);
-    assert_eq!(field(&one(in_app(json!({"Providers": null})), "mock"), "retries")["value"], 3);
+    assert_eq!(field(&one(in_app(json!({"Providers": null})), "mock"), "retries")["value"], "3");
     let set = |setting: &str, value: Value, project: Value| desktop(&e, json!({"SetForProvider": {"provider": "mock", "setting": setting, "value": value, "project": project}}));
-    assert_eq!(field(&one(set("retries", json!("5"), json!("beta")).json(), "mock"), "retries")["value"], 5);
+    assert_eq!(field(&one(set("retries", json!("5"), json!("beta")).json(), "mock"), "retries")["value"], "5");
     let beta = field(&e.ok(&["provider", "show", "mock", "--project", "beta"]), "retries");
-    assert_eq!((beta["stored"].clone(), field(&show("mock"), "retries")["stored"].clone()), (json!(5), json!(3)));
-    assert_eq!(e.ok(&["config", "get", "--project", "beta", "providers.mock.retries"])["value"], 5, "one place for all");
+    assert_eq!((beta["stored"].clone(), field(&show("mock"), "retries")["stored"].clone()), (json!("5"), json!("3")));
+    assert_eq!(e.ok(&["config", "get", "--project", "beta", "providers.mock.retries"])["value"], "5", "one place for all");
     for _ in 0..2 {
         e.ok(&["provider", "unset", "mock", "retries", "--project", "beta"]);
     }
-    assert_eq!(field(&e.ok(&["provider", "show", "mock", "--project", "beta"]), "retries")["value"], 3);
+    assert_eq!(field(&e.ok(&["provider", "show", "mock", "--project", "beta"]), "retries")["value"], "3");
 
     // refused with the reason, nothing changed
     let yaml = || std::fs::read_to_string(e.home.join("projects.yaml")).unwrap();
     let before = yaml();
     for (args, why) in [
-        (&["provider", "set", "mock", "retries", "9"][..], "from 0 to 5"),
+        (&["provider", "set", "mock", "retries", "9"][..], "one of 0, 1"),
         (&["provider", "set", "mock", "mood", "angry"], "calm"),
         (&["provider", "set", "mock", "mood", "calm", "--project", "beta"], "same for all projects"),
         (&["provider", "set", "mock", "nope", "1"], "unknown setting"),

@@ -420,9 +420,9 @@ fn all_providers_are_in_one_list() {
     assert_eq!((can("slack"), can("pager")), (vec!["approvals", "merges", "text", "edits"], vec!["text"]));
 
     // the settings of one nobody knew before are read like all others
-    let cfg = json!({"providers": {"mock": {"retries": 4, "mood": "brisk"}, "pager": {"channel": "C1", "users": ["U1", "U2"], "bot_token": "in the wrong place"}}, "projects": [{"id": "a", "providers": {"mock": {"retries": 0, "tools": ["shell"]}}}]});
+    let cfg = json!({"providers": {"mock": {"retries": "4", "mood": "brisk"}, "pager": {"channel": "C1", "users": ["U1", "U2"], "bot_token": "in the wrong place"}}, "projects": [{"id": "a", "providers": {"mock": {"retries": "0", "tools": ["shell"]}}}]});
     let v = values(&MockAgent, &cfg, Some(&cfg["projects"][0]));
-    assert_eq!((v.number("retries"), v.list("tools"), v.text("mood"), v.flag("verbose")), (Some(0), vec!["shell"], Some("brisk"), false));
+    assert_eq!((v.text("retries"), v.list("tools"), v.text("mood")), (Some("0"), vec!["shell"], Some("brisk")));
     let v = values(&MockChannel, &cfg, None);
     assert_eq!((v.list("users"), v.text("bot_token")), (vec!["U1", "U2"], None));
     let e = v.usable(&MockChannel, &[]).unwrap_err();

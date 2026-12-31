@@ -696,8 +696,8 @@ const PROVIDER: &[Cmd] = &[
     (
         "provider show <provider> [--project ID]",
         "one provider: what it can do, what needs it, its settings and their values",
-        "Read-only. {id, name, category, enabled, choosable, needed_by, sessions, capabilities, connection, settings: [{id, label, description, kind, options, other, range,
-required, per_project, project_only, stored, value, saved, problem}]}. stored: what is set here; value: what counts. enabled of an agent CLI: it is the one in use;
+        "Read-only. {id, name, category, enabled, choosable, needed_by, sessions, capabilities, connection, settings: [{id, label, description, kind, options, other,
+required, per_project, stored, value, saved, problem}]}. stored: what is set here; value: what counts. enabled of an agent CLI: it is the one in use;
 choosable: it can be. connection: how a request channel stands (Off, Connecting, Connected, or why it is not connected: Unusable waits for other settings, Trouble is tried again). With --project: the settings a
 project can have for itself, as they are there. A secret shows no value, only whether one is saved; the user enters it in the app.
 example: mu provider show claude",

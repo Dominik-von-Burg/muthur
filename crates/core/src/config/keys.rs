@@ -97,8 +97,7 @@ impl Op {
 
 pub(super) fn key_list(project: bool) -> String {
     let t = if project { PROJECT_KEYS } else { TOP_KEYS };
-    let of_providers = crate::adapters::providers().flat_map(|p| p.provider().settings()).filter_map(|f| f.entry).filter(|_| project);
-    t.iter().map(|k| k.0).chain(of_providers).chain(["providers.<provider>.<setting>"]).collect::<Vec<_>>().join(", ")
+    t.iter().map(|k| k.0).chain(["providers.<provider>.<setting>"]).collect::<Vec<_>>().join(", ")
 }
 
 pub(super) fn resolve(project: Option<&str>, key: &str) -> Result<Target, String> {
@@ -108,9 +107,6 @@ pub(super) fn resolve(project: Option<&str>, key: &str) -> Result<Target, String
         if f.secret() {
             return Err(refuse(format!("{key} is a secret: only the user enters it, in the app. It is not kept in projects.yaml, and no command shows or changes it")));
         }
-        if let Some(k) = f.entry {
-            return Err(refuse(format!("every project has its own: use --project ID {k}")));
-        }
         if project.is_some() && !f.per_project {
             return Err(refuse(format!("{key} is the same for all projects - leave out --project")));
         }
@@ -119,9 +115,6 @@ pub(super) fn resolve(project: Option<&str>, key: &str) -> Result<Target, String
     if let Some(id) = project {
         if key == "id" {
             return Err(refuse(format!("id is the stable key of project {id} and cannot change - register the project again with mu project add/import and remove this one")));
-        }
-        if let Some((_, f)) = provider::field_of_entry(key) {
-            return Ok(Target { scope: Scope::Project(id.to_string()), key: key.into(), kind: Kind::Provider(f), shown: key.into() });
         }
         let Some(&(k, kind, _)) = PROJECT_KEYS.iter().find(|k| k.0 == key) else {
             return Err(refuse(format!("unknown project setting '{key}' - known: {}", key_list(true))));
@@ -135,7 +128,7 @@ pub(super) fn resolve(project: Option<&str>, key: &str) -> Result<Target, String
     } else if let Some(&(k, kind, _)) = TOP_KEYS.iter().find(|t| t.0 == key && !t.0.contains(['.', '<'])) {
         return Ok(Target { scope: Scope::Top, key: k.into(), kind, shown: key.into() });
     }
-    if PROJECT_KEYS.iter().any(|k| k.0 == key) || provider::field_of_entry(key).is_some() {
+    if PROJECT_KEYS.iter().any(|k| k.0 == key) {
         return Err(refuse(format!("'{key}' is a project setting - add --project ID")));
     }
     Err(refuse(format!("unknown setting '{key}' - known: {}; with --project ID: {}", key_list(false), key_list(true))))

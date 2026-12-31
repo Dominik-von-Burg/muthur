@@ -13,7 +13,7 @@ use crate::{cmd, config, pr, sessions, status};
 use serde::{Deserialize, Serialize};
 
 /// The key of the switch in a provider's block.
-pub(crate) const ENABLED: &str = "enabled";
+pub const ENABLED: &str = "enabled";
 
 /// The setting that says which agent program MUTHUR uses, for its own session and every worker.
 pub const AGENT_KEY: &str = "mu.agent_provider";
@@ -162,16 +162,13 @@ pub struct Setting {
     pub id: String,
     pub label: String,
     pub description: String,
-    /// `text`, `secret`, `bool`, `number`, `choice`, `choices`, `file` or `folder`.
+    /// `text`, `secret`, `choice`, `choices` or `file`.
     pub kind: String,
     pub options: Vec<String>,
     /// A value that is not among the options is possible too.
     pub other: bool,
-    pub range: Option<(i64, i64)>,
     pub required: bool,
     pub per_project: bool,
-    /// Only projects have it.
-    pub project_only: bool,
     /// What is stored here, null when nothing is. Never a secret.
     pub stored: Value,
     /// What counts, null when nothing does. Never a secret.
@@ -183,22 +180,14 @@ pub struct Setting {
 }
 
 fn setting(home: &Path, p: &dyn Provider, f: &Field, cfg: &Value, project: Option<&Value>, values: &Values) -> Setting {
-    let (kind, options, other, range): (_, &[&str], _, _) = match f.kind {
-        Kind::Text => ("text", &[], true, None),
-        Kind::Secret => ("secret", &[], true, None),
-        Kind::Bool => ("bool", &[], false, None),
-        Kind::Number(lo, hi) => ("number", &[], true, Some((lo, hi))),
-        Kind::Choice { options, other } => ("choice", options, other, None),
-        Kind::Choices { options, other } => ("choices", options, other, None),
-        Kind::File => ("file", &[], true, None),
-        Kind::Folder => ("folder", &[], true, None),
+    let (kind, options, other): (_, &[&str], _) = match f.kind {
+        Kind::Text => ("text", &[], true),
+        Kind::Secret => ("secret", &[], true),
+        Kind::Choice { options, other } => ("choice", options, other),
+        Kind::Choices { options, other } => ("choices", options, other),
+        Kind::File => ("file", &[], true),
     };
-    let stored = match (f.entry, project) {
-        _ if f.secret() => &Value::Null,
-        (Some(k), Some(e)) => &e[k],
-        (Some(_), None) => &Value::Null,
-        (None, e) => &e.unwrap_or(cfg)["providers"][p.id()][f.id],
-    };
+    let stored = if f.secret() { &Value::Null } else { &project.unwrap_or(cfg)["providers"][p.id()][f.id] };
     let secret = f.secret().then(|| crate::credentials::secret(home, p, f.id).map(|s| s.is_some()));
     let (saved, store) = match secret {
         Some(Ok(there)) => (Some(there), None),
@@ -212,10 +201,8 @@ fn setting(home: &Path, p: &dyn Provider, f: &Field, cfg: &Value, project: Optio
         kind: kind.into(),
         options: options.iter().map(|o| o.to_string()).collect(),
         other,
-        range,
         required: f.required,
         per_project: f.per_project,
-        project_only: f.entry.is_some(),
         stored: stored.clone(),
         value: values.get(f.id).cloned().unwrap_or(Value::Null),
         saved,
