@@ -129,6 +129,13 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
         sessions::resume(&self.0, spec)
     }
     fn coordinator(&self, spec: &CoordinatorSpec) -> Result<TerminalCommand, AgentError> {
+        if let (Some(model), Some(effort)) = (spec.values.text(COORDINATOR_MODEL), spec.values.text(COORDINATOR_EFFORT)) {
+            if let Ok(Some(catalog)) = self.coordinator_models() {
+                if catalog.iter().find(|m| m.model == model).and_then(|m| m.efforts.as_ref()).is_some_and(|levels| !levels.iter().any(|level| level == effort)) {
+                    return Err(AgentError::Refused(format!("The model '{model}' has no thinking level '{effort}'")));
+                }
+            }
+        }
         let (program, pre) = mu_core::resolve(&program()).map_err(AgentError::Failed)?;
         let mut args: Vec<String> = pre.iter().map(|p| p.display().to_string()).collect();
         args.extend(["--session-id".into(), spec.session_id.into(), "-n".into(), spec.name.into()]);
