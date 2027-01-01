@@ -2,6 +2,7 @@
 //! settings files, hook payloads, trust, logs and token usage is here. (The status line, with the plan limits, is still read in
 //! mu-core: only the coordinator has one, and it runs on Claude Code.)
 mod hooks;
+mod models;
 mod sessions;
 mod trust;
 mod usage;
@@ -41,14 +42,14 @@ const SETTINGS: &[Field] = &[
         Kind::Choice { options: &["default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"], other: false },
     )
     .default("auto"),
-    Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, from its next start on. Not set: Claude Code's own default.", Kind::Choice { options: MODELS, other: true })
+    Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, from its next start on. Not set: Claude Code's own default.", Kind::Choice { options: &[], other: true })
         .check(known_model),
-    // a model without the chosen level runs at its next lower one
+    // Claude may downgrade an unverified manually entered effort.
     Field::new(
         COORDINATOR_EFFORT,
         "MUTHUR's thinking level",
         "The thinking level of the MUTHUR session, from its next start on. Not set: Claude Code's own default.",
-        Kind::Choice { options: &["low", "medium", "high", "xhigh", "max"], other: false },
+        Kind::Choice { options: &[], other: true },
     ),
     Field::new(PATH, "Program", "The full path of Claude Code's program. Not set: the claude found on PATH.", Kind::File),
 ];
@@ -85,6 +86,9 @@ impl<C: Cli> Provider for ClaudeCode<C> {
 impl<C: Cli> AgentCli for ClaudeCode<C> {
     fn program(&self) -> &'static str {
         "claude"
+    }
+    fn coordinator_models(&self) -> Result<Option<Vec<ModelChoice>>, String> {
+        models::discover(&program()).map(Some)
     }
     fn abilities(&self) -> Abilities {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
