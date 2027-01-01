@@ -103,7 +103,7 @@ impl Dialog {
 
     fn changes_program_and_model(&self) -> bool {
         use mu_core::agent_cli::{PATH, COORDINATOR_MODEL, COORDINATOR_EFFORT};
-        self.edits.contains_key(PATH)
+        self.catalog_request != 0 && !matches!(&self.catalog, Some(Ok(None))) && self.edits.contains_key(PATH)
             && (self.edits.contains_key(COORDINATOR_MODEL) || self.edits.contains_key(COORDINATOR_EFFORT))
     }
 
@@ -635,7 +635,8 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
             _ => BTreeMap::new(),
         }
     } else { BTreeMap::new() };
-    ui.add_enabled_ui(ready, |ui| control_named(ui, p, s, id, &mut edit, &mut own, &names));
+    let dynamic = d.catalog_request != 0 && !matches!(&d.catalog, Some(Ok(None)));
+    ui.add_enabled_ui(ready, |ui| control(ui, p, s, id, &mut edit, &mut own, &names, dynamic));
     if s.id == mu_core::agent_cli::COORDINATOR_EFFORT && s.other && d.catalog_request != 0 {
         muted(ui, p, "Thinking levels are not verified for this model.");
     }
@@ -657,11 +658,7 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
 }
 
 /// The control of one setting. `edit`: None while it is as stored; `own`: the user typed the value instead of picking it.
-fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<String>>, own: &mut bool) {
-    control_named(ui, p, s, id, edit, own, &BTreeMap::new());
-}
-
-fn control_named(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<String>>, own: &mut bool, names: &BTreeMap<String, String>) {
+fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<String>>, own: &mut bool, names: &BTreeMap<String, String>, dynamic: bool) {
     if s.kind == "secret" {
         return secret(ui, p, s, id, edit);
     }
@@ -678,7 +675,7 @@ fn control_named(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Op
     match s.kind.as_str() {
         "choice" => {
             options.extend(s.options.iter().map(|o| (o.clone(), now.as_ref() == Some(o))));
-            let picked = if [mu_core::agent_cli::COORDINATOR_MODEL, mu_core::agent_cli::COORDINATOR_EFFORT].contains(&s.id.as_str()) {
+            let picked = if dynamic && [mu_core::agent_cli::COORDINATOR_MODEL, mu_core::agent_cli::COORDINATOR_EFFORT].contains(&s.id.as_str()) {
                 let mut picked = None;
                 egui::ComboBox::from_id_salt(id.with("catalog")).selected_text(now.as_ref().map(|v| names.get(v).unwrap_or(v).as_str()).unwrap_or(&unset)).width(ui.available_width()).show_ui(ui, |ui| {
                     for (i, (label, on)) in options.iter().enumerate() {
@@ -856,6 +853,24 @@ mod tests {
 
     fn edits(d: &std::cell::RefCell<Dialog>) -> Vec<(String, Option<String>)> {
         d.borrow().edits.iter().map(|(s, v)| (s.clone(), v.clone())).collect()
+    }
+
+    #[test]
+    fn discovery_guards_only_dynamic_model_edits() {
+        use mu_core::agent_cli::{COORDINATOR_MODEL, COORDINATOR_EFFORT, PATH, ModelChoice};
+        let mut d = Dialog::new("mock".into());
+        d.edits.insert(COORDINATOR_MODEL.into(), Some("new".into()));
+        d.edits.insert(COORDINATOR_EFFORT.into(), Some("high".into()));
+        d.edits.insert(PATH.into(), Some("new-exe".into()));
+        assert!(!d.changes_program_and_model());
+        d.catalog_request = 1;
+        assert!(d.catalog_pending_for_edits() && d.changes_program_and_model());
+        d.catalog = Some(Ok(None));
+        assert!(!d.catalog_pending_for_edits() && !d.changes_program_and_model());
+        d.catalog = Some(Ok(Some(vec![ModelChoice { model: "new".into(), display_name: None, efforts: Some(vec!["low".into()]) }])));
+        assert!(d.incompatible_effort(&[]));
+        d.edits.insert(COORDINATOR_EFFORT.into(), None);
+        assert!(!d.incompatible_effort(&[]));
     }
 
     /// The provider that only the tests have declares every kind of setting there is, and this dialog was not written for it.
