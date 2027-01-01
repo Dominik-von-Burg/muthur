@@ -89,8 +89,8 @@ const PERMISSIONS: &str = "permissions";
 /// second starts sessions MUTHUR does not know; the third works on without a turn that MUTHUR sees.
 const OFF: [&str; 3] = ["unified_exec_tty", "multi_agent", "goals"];
 
-const MODELS: Kind = Kind::Choice { options: &["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"], other: true };
-const LEVELS: Kind = Kind::Choice { options: &["low", "medium", "high", "xhigh", "max", "ultra"], other: false };
+const MODELS: Kind = Kind::Choice { options: &[], other: true };
+const LEVELS: Kind = Kind::Choice { options: &[], other: true };
 
 const SETTINGS: &[Field] = &[
     Field::new(
@@ -101,12 +101,12 @@ const SETTINGS: &[Field] = &[
     )
     .default("default"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Codex, from its next start on. Not set: the one chosen in Codex.", MODELS).check(model_id),
-    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the one chosen in Codex.", LEVELS),
+    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the one chosen in Codex.", LEVELS).check(model_id),
     Field::new(PATH, "Program", "The full path of Codex's program. Not set: the codex found on PATH, else the one OpenAI's installer put in its folder.", Kind::File),
 ];
 
 fn model_id(m: &str) -> Result<(), String> {
-    if m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/:".contains(c)) {
+    if !m.is_empty() && !m.starts_with('-') && m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/:".contains(c)) {
         Ok(())
     } else {
         Err(format!("'{m}' is no model id"))
@@ -460,15 +460,26 @@ impl AgentCli for Codex {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
     }
     fn worker_models(&self) -> Result<Option<Vec<WorkerModel>>, String> {
+        Ok(self.coordinator_models()?.map(|models| models.into_iter().map(|m| WorkerModel {
+            model: m.model,
+            efforts: m.efforts.unwrap_or_default(),
+        }).collect()))
+    }
+
+    fn coordinator_models(&self) -> Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String> {
         let c = self.server()?;
         signed_in(&c)?;
         let models = pages(&c, "model/list", json!({"includeHidden": false})).map_err(CallError::text)?;
-        Ok(Some(models.iter().filter(|m| m["hidden"] != true).filter_map(|m| Some(WorkerModel { model: m["id"].as_str()?.into(), efforts: model_efforts(m).map(str::to_string).collect() })).collect()))
+        Ok(Some(models.iter().filter(|m| m["hidden"] != true).filter_map(|m| Some(mu_core::agent_cli::ModelChoice {
+            model: m["id"].as_str()?.into(),
+            display_name: m["displayName"].as_str().map(str::to_string),
+            efforts: m["supportedReasoningEfforts"].as_array().map(|_| model_efforts(m).map(str::to_string).collect()),
+        })).collect()))
     }
 
     fn wording(&self) -> Wording {
         Wording {
-            models: "gpt-6.2-sol|gpt-6.2-astra|gpt-6-luna",
+            models: "model-id",
             model_help: "Use mu agent models for the signed-in account’s model and thinking-level combinations.",
             message: "mu agent tell",
             send: "`mu agent tell <project> <task-id> \"<message>\"`",

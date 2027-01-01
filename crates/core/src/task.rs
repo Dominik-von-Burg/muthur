@@ -260,7 +260,8 @@ mod tests {
         let check = |m| check_model(&ctx(), m);
         assert_eq!(check(" sonnet "), Ok("sonnet"));
         assert_eq!(check("claude-haiku-5-5"), Ok("claude-haiku-5-5"));
-        assert!(check("gpt-5").is_err() && check("opus; rm").is_err());
+        assert_eq!(check("account/custom-model"), Ok("account/custom-model"));
+        assert!(check("invalid model").is_err() && check("opus; rm").is_err() && check("--help").is_err());
     }
 
     #[test]

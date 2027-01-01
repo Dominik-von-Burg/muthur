@@ -37,6 +37,7 @@ pub struct Answer {
     n: u64,
     done: Vec<(About, Result<Value, String>)>,
     state: Result<State, String>,
+    catalog: Option<(String, Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String>)>,
 }
 
 #[derive(Default)]
@@ -48,6 +49,7 @@ pub struct Panel {
     seen: u64,
     /// The numbers of the last question and of the newest one whose answer shows: an older answer may come later.
     asks: u64,
+    catalog_asks: u64,
     shows: u64,
     /// A change is being carried out. Until then nothing else can be changed.
     saving: bool,
@@ -70,6 +72,8 @@ pub struct Dialog {
     typed: BTreeSet<String>,
     /// Text fields the user typed in, to forget what they hold when the dialog closes.
     fields: Vec<Id>,
+    catalog_request: u64,
+    catalog: Option<Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String>>,
 }
 
 /// What a click asks for.
@@ -79,6 +83,7 @@ enum Act {
     /// Say what depends on this provider; None: no more.
     Ask(Option<String>),
     Configure(String),
+    RefreshModels,
     /// This agent program for all of MUTHUR; true: also after what was said about it.
     Use(String, bool),
     Save,
@@ -87,7 +92,27 @@ enum Act {
 
 impl Dialog {
     fn new(provider: String) -> Dialog {
-        Dialog { provider, edits: BTreeMap::new(), errors: BTreeMap::new(), typed: BTreeSet::new(), fields: vec![] }
+        Dialog { provider, edits: BTreeMap::new(), errors: BTreeMap::new(), typed: BTreeSet::new(), fields: vec![], catalog_request: 0, catalog: None }
+    }
+
+    fn catalog_pending_for_edits(&self) -> bool {
+        use mu_core::agent_cli::{COORDINATOR_MODEL, COORDINATOR_EFFORT};
+        self.catalog_request != 0 && self.catalog.is_none()
+            && (self.edits.contains_key(COORDINATOR_MODEL) || self.edits.contains_key(COORDINATOR_EFFORT))
+    }
+
+    fn changes_program_and_model(&self) -> bool {
+        use mu_core::agent_cli::{PATH, COORDINATOR_MODEL, COORDINATOR_EFFORT};
+        self.catalog_request != 0 && !matches!(&self.catalog, Some(Ok(None))) && self.edits.contains_key(PATH)
+            && (self.edits.contains_key(COORDINATOR_MODEL) || self.edits.contains_key(COORDINATOR_EFFORT))
+    }
+
+    fn incompatible_effort(&self, settings: &[Setting]) -> bool {
+        use mu_core::agent_cli::{COORDINATOR_MODEL, COORDINATOR_EFFORT};
+        if !self.edits.contains_key(COORDINATOR_MODEL) && !self.edits.contains_key(COORDINATOR_EFFORT) { return false; }
+        let value = |key: &str| self.edits.get(key).cloned().unwrap_or_else(|| settings.iter().find(|s| s.id == key).and_then(|s| typed(&s.stored)));
+        let (Some(model), Some(effort), Some(Ok(Some(models)))) = (value(COORDINATOR_MODEL), value(COORDINATOR_EFFORT), &self.catalog) else { return false };
+        models.iter().find(|m| m.model == model).is_some_and(|m| m.efforts.as_ref().is_some_and(|levels| !levels.contains(&effort)))
     }
 
     /// The requests that save the edits.
@@ -127,6 +152,12 @@ impl Dialog {
 
 impl Panel {
     fn answered(&mut self, a: Answer, ctx: &egui::Context) {
+        if let Some((provider, result)) = a.catalog {
+            if let Some(d) = self.dialog.as_mut().filter(|d| d.provider == provider && d.catalog_request == a.n) {
+                d.catalog = Some(result);
+            }
+            return;
+        }
         self.saving &= a.done.is_empty();
         if a.n > self.shows {
             self.shows = a.n;
@@ -168,7 +199,7 @@ impl Panel {
 /// In the background: carry the changes out one after the other, then read everything again.
 fn carry_out(n: u64, changes: Vec<(About, client::Instruction)>) -> Answer {
     let done = changes.into_iter().map(|(about, what)| (about, client::submit(what))).collect();
-    Answer { n, done, state: client::read(client::Providers).map(|all| State { all }) }
+    Answer { n, done, state: client::read(client::Providers).map(|all| State { all }), catalog: None }
 }
 
 impl App {
@@ -182,14 +213,39 @@ impl App {
         self.spawn(move || Msg::Integrations(Box::new(carry_out(n, changes))));
     }
 
+    fn request_models(&mut self) {
+        let panel = &mut self.integrations;
+        let Some(d) = &mut panel.dialog else { return };
+        if !panel.state.as_ref().is_some_and(|s| s.all.iter().any(|v| v.id == d.provider && v.category == Category::Agent.id())) { return; }
+        panel.catalog_asks += 1;
+        let n = panel.catalog_asks;
+        d.catalog_request = n;
+        d.catalog = None;
+        let provider = d.provider.clone();
+        self.spawn(move || {
+            let result = client::read(client::ProviderModels(provider.clone()));
+            Msg::Integrations(Box::new(Answer { n, done: vec![], state: Err(String::new()), catalog: Some((provider, result)) }))
+        });
+    }
+
     pub(crate) fn integrations_open(&mut self) {
         (self.integrations.asked, self.integrations.change, self.integrations.refused) = (None, None, None);
         self.integrations_ask(vec![]);
     }
 
     pub(crate) fn integrations_answered(&mut self, a: Answer) {
+        let context = |panel: &Panel| {
+            let d = panel.dialog.as_ref()?;
+            let v = panel.state.as_ref()?.all.iter().find(|v| v.id == d.provider)?;
+            Some((v.id.clone(), v.enabled, v.settings.iter().filter(|s| s.id == mu_core::agent_cli::PATH).map(|s| s.value.clone()).collect::<Vec<_>>()))
+        };
+        let before = context(&self.integrations);
         let ctx = self.ctx.clone();
         self.integrations.answered(a, &ctx);
+        let after = context(&self.integrations);
+        if after.is_some() && before != after {
+            self.request_models();
+        }
     }
 
     /// The popup's content.
@@ -222,10 +278,13 @@ impl App {
             Act::Configure(id) => {
                 (panel.asked, panel.change, panel.refused) = (None, None, None);
                 panel.dialog = Some(Dialog::new(id));
+                self.request_models();
                 return;
             }
+            Act::RefreshModels => return self.request_models(),
             Act::Save => {
                 let Some((d, s)) = panel.dialog.as_ref().zip(panel.state.as_ref()) else { return };
+                if d.catalog_pending_for_edits() || d.changes_program_and_model() || s.all.iter().find(|v| v.id == d.provider).is_some_and(|v| d.incompatible_effort(&v.settings)) { return; }
                 changes = d.changes(&s.all);
             }
             Act::Switch(id, on) => {
@@ -475,13 +534,45 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
             Some(v) => {
                 // keeps the scrollbar off the fields
                 egui::Frame::new().inner_margin(egui::Margin { right: 12, ..Default::default() }).show(ui, |ui| {
+                    if d.catalog_request != 0 {
+                        match &d.catalog {
+                            None => { muted(ui, p, "Loading models…"); }
+                            Some(Err(e)) => { muted(ui, p, &format!("Model discovery failed: {}", clean(e))); }
+                            Some(Ok(None)) => { muted(ui, p, "Model discovery is not supported by this provider."); }
+                            Some(Ok(Some(models))) if models.is_empty() => { muted(ui, p, "No selectable models were reported."); }
+                            Some(Ok(Some(_))) => {}
+                        }
+                        if text_button(ui, p, "Refresh models", ready && d.catalog.is_some()).clicked() {
+                            act = Some(Act::RefreshModels);
+                        }
+                    }
                     for s in &v.settings {
-                        setting(ui, p, s, d, ready);
+                        let mut field = s.clone();
+                        if let Some(Ok(Some(models))) = &d.catalog {
+                            if s.id == mu_core::agent_cli::COORDINATOR_MODEL {
+                                field.options = models.iter().map(|m| m.model.clone()).collect();
+                            } else if s.id == mu_core::agent_cli::COORDINATOR_EFFORT {
+                                let model = d.edits.get(mu_core::agent_cli::COORDINATOR_MODEL).cloned().unwrap_or_else(|| v.settings.iter().find(|s| s.id == mu_core::agent_cli::COORDINATOR_MODEL).and_then(|s| typed(&s.stored)));
+                                if let Some(m) = models.iter().find(|m| Some(&m.model) == model.as_ref()) {
+                                    if let Some(levels) = &m.efforts {
+                                        field.options = levels.clone();
+                                        field.other = false;
+                                    }
+                                }
+                            }
+                        }
+                        setting(ui, p, &field, d, ready);
                     }
                 });
             }
         });
         ui.add_space(6.0);
+        let incompatible = all.is_some_and(|v| d.incompatible_effort(&v.settings));
+        let pending = d.catalog_pending_for_edits();
+        let changed_program = d.changes_program_and_model();
+        if pending { muted(ui, p, "Wait for model discovery before saving model changes."); }
+        if changed_program { muted(ui, p, "Save the program path first, then reopen settings to choose a model for that program."); }
+        if incompatible { muted(ui, p, "Choose a supported thinking level or reset it to Default before saving."); }
         ui.horizontal(|ui| {
             let n = d.edits.len();
             if n == 0 {
@@ -490,7 +581,7 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
                 }
                 return;
             }
-            if big_button(ui, p, &if n == 1 { "Save".into() } else { format!("Save {n} changes") }, true, ready).clicked() {
+            if big_button(ui, p, &if n == 1 { "Save".into() } else { format!("Save {n} changes") }, true, ready && !incompatible && !pending && !changed_program).clicked() {
                 act = Some(Act::Save);
             }
             if big_button(ui, p, "Cancel", false, ready).clicked() {
@@ -538,7 +629,17 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
     let mut edit = d.edits.remove(&key);
     let before = edit.clone();
     let mut own = d.typed.remove(&key);
-    ui.add_enabled_ui(ready, |ui| control(ui, p, s, id, &mut edit, &mut own));
+    let names: BTreeMap<String, String> = if s.id == mu_core::agent_cli::COORDINATOR_MODEL {
+        match &d.catalog {
+            Some(Ok(Some(models))) => models.iter().filter_map(|m| m.display_name.as_ref().filter(|name| *name != &m.model).map(|name| (m.model.clone(), format!("{name} ({})", m.model)))).collect(),
+            _ => BTreeMap::new(),
+        }
+    } else { BTreeMap::new() };
+    let dynamic = d.catalog_request != 0 && !matches!(&d.catalog, Some(Ok(None)));
+    ui.add_enabled_ui(ready, |ui| control(ui, p, s, id, &mut edit, &mut own, &names, dynamic));
+    if s.id == mu_core::agent_cli::COORDINATOR_EFFORT && s.other && d.catalog_request != 0 {
+        muted(ui, p, "Thinking levels are not verified for this model.");
+    }
     if own {
         d.typed.insert(key.clone());
     }
@@ -557,7 +658,7 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
 }
 
 /// The control of one setting. `edit`: None while it is as stored; `own`: the user typed the value instead of picking it.
-fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<String>>, own: &mut bool) {
+fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<String>>, own: &mut bool, names: &BTreeMap<String, String>, dynamic: bool) {
     if s.kind == "secret" {
         return secret(ui, p, s, id, edit);
     }
@@ -574,7 +675,16 @@ fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<S
     match s.kind.as_str() {
         "choice" => {
             options.extend(s.options.iter().map(|o| (o.clone(), now.as_ref() == Some(o))));
-            if let Some(i) = buttons(ui, p, &options, true, false) {
+            let picked = if dynamic && [mu_core::agent_cli::COORDINATOR_MODEL, mu_core::agent_cli::COORDINATOR_EFFORT].contains(&s.id.as_str()) {
+                let mut picked = None;
+                egui::ComboBox::from_id_salt(id.with("catalog")).selected_text(now.as_ref().map(|v| names.get(v).unwrap_or(v).as_str()).unwrap_or(&unset)).width(ui.available_width()).show_ui(ui, |ui| {
+                    for (i, (label, on)) in options.iter().enumerate() {
+                        if ui.selectable_label(*on, names.get(label).unwrap_or(label)).clicked() { picked = Some(i); }
+                    }
+                });
+                picked
+            } else { buttons(ui, p, &options, true, false) };
+            if let Some(i) = picked {
                 now = i.checked_sub(skip).map(|i| s.options[i].clone());
                 *own = false;
             }
@@ -745,6 +855,24 @@ mod tests {
         d.borrow().edits.iter().map(|(s, v)| (s.clone(), v.clone())).collect()
     }
 
+    #[test]
+    fn discovery_guards_only_dynamic_model_edits() {
+        use mu_core::agent_cli::{COORDINATOR_MODEL, COORDINATOR_EFFORT, PATH, ModelChoice};
+        let mut d = Dialog::new("mock".into());
+        d.edits.insert(COORDINATOR_MODEL.into(), Some("new".into()));
+        d.edits.insert(COORDINATOR_EFFORT.into(), Some("high".into()));
+        d.edits.insert(PATH.into(), Some("new-exe".into()));
+        assert!(!d.changes_program_and_model());
+        d.catalog_request = 1;
+        assert!(d.catalog_pending_for_edits() && d.changes_program_and_model());
+        d.catalog = Some(Ok(None));
+        assert!(!d.catalog_pending_for_edits() && !d.changes_program_and_model());
+        d.catalog = Some(Ok(Some(vec![ModelChoice { model: "new".into(), display_name: None, efforts: Some(vec!["low".into()]) }])));
+        assert!(d.incompatible_effort(&[]));
+        d.edits.insert(COORDINATOR_EFFORT.into(), None);
+        assert!(!d.incompatible_effort(&[]));
+    }
+
     /// The provider that only the tests have declares every kind of setting there is, and this dialog was not written for it.
     #[test]
     fn one_dialog_sets_every_kind_of_setting() {
@@ -874,7 +1002,7 @@ mod tests {
         let mut d = Dialog::new("mock".into());
         d.edits = [(key("retries"), Some("9".into())), (key("greeting"), Some("Hi".into()))].into();
         let mut panel = Panel { dialog: Some(d), saving: true, asks: 2, ..Default::default() };
-        let answer = |n, done| Answer { n, done, state: Ok(state(vec![])) };
+        let answer = |n, done| Answer { n, done, state: Ok(state(vec![])), catalog: None };
         panel.answered(answer(1, vec![]), &ctx);
         assert!(panel.saving, "the answer to an earlier question");
         panel.answered(answer(2, vec![(About::Setting(key("greeting")), Ok(Value::Null)), (About::Setting(key("retries")), Err("\u{2}one of 0, 1".into()))]), &ctx);
@@ -889,8 +1017,8 @@ mod tests {
     fn an_older_answer_does_not_replace_a_newer_one() {
         let ctx = egui::Context::default();
         let mut panel = Panel::default();
-        panel.answered(Answer { n: 2, done: vec![], state: Ok(state(vec![])) }, &ctx);
-        panel.answered(Answer { n: 1, done: vec![(About::Provider("forge".into()), Err("\u{2}no".into()))], state: Err("late".into()) }, &ctx);
+        panel.answered(Answer { n: 2, done: vec![], state: Ok(state(vec![])), catalog: None }, &ctx);
+        panel.answered(Answer { n: 1, done: vec![(About::Provider("forge".into()), Err("\u{2}no".into()))], state: Err("late".into()), catalog: None }, &ctx);
         assert!(panel.error.is_none() && panel.refused == Some((About::Provider("forge".into()), "no".into())), "but what became of a change always counts");
     }
 
@@ -979,7 +1107,7 @@ mod tests {
         let w = Screen::new(|ui| overview(ui, &Pal::get(false), &panel));
         assert!(w.shows("Cannot run MUTHUR yet") && w.all().iter().filter(|t| **t == "Use").count() == 2, "only GitHub Copilot and OpenAI Codex: {:?}", w.all());
 
-        let answer = |c: Change| Answer { n: 1, done: vec![(About::Agent("mock".into()), Ok(serde_json::to_value(c).unwrap()))], state: Ok(mock(true)) };
+        let answer = |c: Change| Answer { n: 1, done: vec![(About::Agent("mock".into()), Ok(serde_json::to_value(c).unwrap()))], state: Ok(mock(true)), catalog: None };
         let ask = Change { done: false, parked: vec!["b-1 (beta)".into()], restarts: true };
         let mut panel = Panel::default();
         panel.answered(answer(ask.clone()), &egui::Context::default());
@@ -993,7 +1121,7 @@ mod tests {
         assert_eq!(panel.change, None);
         // one that works still: the reason shows in its row
         let mut panel = Panel::default();
-        panel.answered(Answer { n: 1, done: vec![(About::Agent("mock".into()), Err("\u{2}b-1 (beta) still runs on Claude Code".into()))], state: Ok(mock(true)) }, &egui::Context::default());
+        panel.answered(Answer { n: 1, done: vec![(About::Agent("mock".into()), Err("\u{2}b-1 (beta) still runs on Claude Code".into()))], state: Ok(mock(true)), catalog: None }, &egui::Context::default());
         assert!(Screen::new(|ui| overview(ui, &Pal::get(false), &panel)).shows("b-1 (beta) still runs on Claude Code"));
     }
 

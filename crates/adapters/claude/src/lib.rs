@@ -2,6 +2,7 @@
 //! settings files, hook payloads, trust, logs and token usage is here. (The status line, with the plan limits, is still read in
 //! mu-core: only the coordinator has one, and it runs on Claude Code.)
 mod hooks;
+mod models;
 mod sessions;
 mod trust;
 mod usage;
@@ -30,7 +31,6 @@ pub struct ClaudeCode<C: Cli = Process>(pub C);
 pub const CLAUDE_CODE: ClaudeCode = ClaudeCode(Process);
 
 const ID: &str = "claude";
-const MODELS: &[&str] = &["haiku", "sonnet", "opus", "fable"];
 const PERMISSION_MODE: &str = "permission_mode";
 
 const SETTINGS: &[Field] = &[
@@ -41,24 +41,32 @@ const SETTINGS: &[Field] = &[
         Kind::Choice { options: &["default", "acceptEdits", "plan", "auto", "bypassPermissions", "dontAsk"], other: false },
     )
     .default("auto"),
-    Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, from its next start on. Not set: Claude Code's own default.", Kind::Choice { options: MODELS, other: true })
-        .check(known_model),
-    // a model without the chosen level runs at its next lower one
+    Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, from its next start on. Not set: Claude Code's own default.", Kind::Choice { options: &[], other: true })
+        .check(model_id),
+    // Claude may downgrade an unverified manually entered effort.
     Field::new(
         COORDINATOR_EFFORT,
         "MUTHUR's thinking level",
         "The thinking level of the MUTHUR session, from its next start on. Not set: Claude Code's own default.",
-        Kind::Choice { options: &["low", "medium", "high", "xhigh", "max"], other: false },
-    ),
+        Kind::Choice { options: &[], other: true },
+    ).check(effort_id),
     Field::new(PATH, "Program", "The full path of Claude Code's program. Not set: the claude found on PATH.", Kind::File),
 ];
 
-/// What `claude --model` accepts: an alias or a full `claude-...` id.
-fn known_model(m: &str) -> Result<(), String> {
-    if MODELS.contains(&m) || (m.starts_with("claude-") && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')) {
+/// Validate syntax only: Claude resolves aliases and account-specific model IDs.
+fn model_id(m: &str) -> Result<(), String> {
+    if !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/:@[]".contains(c)) && !m.starts_with('-') {
         Ok(())
     } else {
-        Err(format!("unknown model '{m}' - use haiku, sonnet, opus, fable or a full claude-... id"))
+        Err(format!("invalid model ID '{m}'"))
+    }
+}
+
+fn effort_id(level: &str) -> Result<(), String> {
+    if !level.is_empty() && level.as_bytes()[0].is_ascii_alphanumeric() && level.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+        Ok(())
+    } else {
+        Err(format!("invalid thinking level '{level}'"))
     }
 }
 
@@ -86,6 +94,9 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
     fn program(&self) -> &'static str {
         "claude"
     }
+    fn coordinator_models(&self) -> Result<Option<Vec<ModelChoice>>, String> {
+        self.0.models()
+    }
     fn abilities(&self) -> Abilities {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
     }
@@ -95,7 +106,7 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
 
     fn wording(&self) -> Wording {
         Wording {
-            models: "haiku|sonnet|opus|fable",
+            models: "model-id",
             model_help: "Claude Code resolves aliases and account limits. See https://code.claude.com/docs/en/model-config#adjust-effort-level for supported combinations.",
             message: "SendMessage",
             send: "`SendMessage` to the session named after the task ID; `ListAgents` shows it",
@@ -126,6 +137,13 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
         sessions::resume(&self.0, spec)
     }
     fn coordinator(&self, spec: &CoordinatorSpec) -> Result<TerminalCommand, AgentError> {
+        if let (Some(model), Some(effort)) = (spec.values.text(COORDINATOR_MODEL), spec.values.text(COORDINATOR_EFFORT)) {
+            if let Ok(Some(catalog)) = self.coordinator_models() {
+                if catalog.iter().find(|m| m.model == model).and_then(|m| m.efforts.as_ref()).is_some_and(|levels| !levels.iter().any(|level| level == effort)) {
+                    return Err(AgentError::Refused(format!("The model '{model}' has no thinking level '{effort}'")));
+                }
+            }
+        }
         let (program, pre) = mu_core::resolve(&program()).map_err(AgentError::Failed)?;
         let mut args: Vec<String> = pre.iter().map(|p| p.display().to_string()).collect();
         args.extend(["--session-id".into(), spec.session_id.into(), "-n".into(), spec.name.into()]);
@@ -207,10 +225,14 @@ mod tests {
 
     #[test]
     fn model_names() {
-        for ok in ["sonnet", "claude-haiku-5-5"] {
+        for ok in ["sonnet", "claude-haiku-5-5", "account/custom-model", "gpt-5"] {
             assert_eq!(check_model(&CLAUDE_CODE, ok), Ok(()));
         }
-        assert!(check_model(&CLAUDE_CODE, "gpt-5").is_err() && check_model(&CLAUDE_CODE, "opus; rm").is_err());
+        for bad in ["", "--help", "opus; rm"] {
+            assert!(check_model(&CLAUDE_CODE, bad).is_err(), "{bad}");
+        }
+        assert!(effort_id("future-level").is_ok());
+        assert!(effort_id("--help").is_err());
     }
 
     #[test]

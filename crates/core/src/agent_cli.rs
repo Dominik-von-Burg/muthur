@@ -32,6 +32,8 @@ pub trait AgentCli: Provider + Sync {
     fn worker_models(&self) -> Result<Option<Vec<WorkerModel>>, String> {
         Ok(None)
     }
+    /// Coordinator choices; adapters may report a different catalog from workers.
+    fn coordinator_models(&self) -> Result<Option<Vec<ModelChoice>>, String> { Ok(None) }
     fn abilities(&self) -> Abilities;
     /// Its wording in MUTHUR's instructions (`guide`).
     fn wording(&self) -> Wording;
@@ -155,10 +157,18 @@ pub struct Abilities {
     pub usage: bool,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorkerModel {
     pub model: String,
     pub efforts: Vec<String>,
+}
+
+/// A selectable coordinator model; absent effort metadata is not an empty list.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ModelChoice {
+    pub model: String,
+    pub display_name: Option<String>,
+    pub efforts: Option<Vec<String>>,
 }
 
 /// How MUTHUR's instructions name what only this CLI has. Each completes a sentence in `guide/*.md`.

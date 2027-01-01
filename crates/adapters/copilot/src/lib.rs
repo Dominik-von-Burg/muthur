@@ -67,8 +67,8 @@ const COORDINATOR_TOOLS: &[&str] = &[
 ];
 const PERMISSIONS: &str = "permissions";
 
-const MODELS: Kind = Kind::Choice { options: &["auto", "claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5", "gpt-6-luna", "gpt-6-sol"], other: true };
-const LEVELS: Kind = Kind::Choice { options: &["none", "low", "medium", "high", "xhigh", "max"], other: false };
+const MODELS: Kind = Kind::Choice { options: &[], other: true };
+const LEVELS: Kind = Kind::Choice { options: &[], other: true };
 
 const SETTINGS: &[Field] = &[
     Field::new(
@@ -79,7 +79,7 @@ const SETTINGS: &[Field] = &[
     )
     .default("ask"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Copilot, from its next start on. Not set: the one chosen in Copilot.", MODELS).check(model_id),
-    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the model's own default.", LEVELS),
+    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the model's own default.", LEVELS).check(model_id),
     Field::new(PATH, "Program", "The full path of Copilot's program. Not set: the one WinGet installed, else the copilot found on PATH.", Kind::File),
 ];
 
@@ -92,7 +92,7 @@ fn model_efforts(m: &Value) -> impl Iterator<Item = &str> {
 }
 
 fn model_id(m: &str) -> Result<(), String> {
-    if m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/".contains(c)) {
+    if !m.is_empty() && !m.starts_with('-') && m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/".contains(c)) {
         Ok(())
     } else {
         Err(format!("'{m}' is no model id"))
@@ -288,14 +288,28 @@ impl AgentCli for Copilot {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
     }
     fn worker_models(&self) -> Result<Option<Vec<WorkerModel>>, String> {
+        Ok(self.coordinator_models()?.map(|models| models.into_iter().map(|m| WorkerModel {
+            model: m.model,
+            efforts: m.efforts.unwrap_or_default(),
+        }).collect()))
+    }
+
+    fn coordinator_models(&self) -> Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String> {
         let c = self.server()?;
         let catalog = c.call("models.list", json!({})).map_err(|e| e.text())?;
-        Ok(Some(available_models(&catalog).filter_map(|m| Some(WorkerModel { model: m["id"].as_str()?.into(), efforts: model_efforts(m).map(str::to_string).collect() })).collect()))
+        if !catalog["models"].is_array() {
+            return Err("Copilot did not return a model catalog".into());
+        }
+        Ok(Some(available_models(&catalog).filter_map(|m| Some(mu_core::agent_cli::ModelChoice {
+            model: m["id"].as_str()?.into(),
+            display_name: m["name"].as_str().map(str::to_string),
+            efforts: m["supportedReasoningEfforts"].as_array().map(|_| model_efforts(m).map(str::to_string).collect()),
+        })).collect()))
     }
 
     fn wording(&self) -> Wording {
         Wording {
-            models: "claude-haiku-5.5|claude-sonnet-5.5|claude-opus-5.5|gpt-6-luna|gpt-6-sol",
+            models: "model-id",
             model_help: "Use mu agent models for the signed-in account’s model and thinking-level combinations.",
             message: "mu agent tell",
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
@@ -407,6 +421,22 @@ impl AgentCli for Copilot {
     }
     fn coordinator(&self, spec: &CoordinatorSpec) -> Result<TerminalCommand, AgentError> {
         let c = self.server().map_err(AgentError::Refused)?;
+        if let Some(model) = spec.values.text(COORDINATOR_MODEL) {
+            // "auto" is an explicit CLI selection independent of the account's model list.
+            if let Ok(catalog) = c.call("models.list", json!({})) {
+                if catalog["models"].is_array() {
+                    if let Some(m) = available_models(&catalog).find(|m| m["id"] == model) {
+                        if let Some(effort) = spec.values.text(COORDINATOR_EFFORT) {
+                            if m["supportedReasoningEfforts"].is_array() && !model_efforts(m).any(|e| e == effort) {
+                                return Err(AgentError::Refused(format!("The model '{model}' has no thinking level '{effort}'")));
+                            }
+                        }
+                    } else if model != "auto" {
+                        return Err(AgentError::Refused(format!("The model '{model}' is not available in Copilot")));
+                    }
+                }
+            }
+        }
         let folder = spec.cwd.to_string_lossy();
         // it would ask in the terminal, and the hooks report only after that
         if !trusts(&c, &folder).map_err(|e| AgentError::Failed(e.text()))? {

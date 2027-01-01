@@ -270,6 +270,22 @@ fn set_live(s: &mut Value, state: &str, status: &str, waiting: &str) {
 fn claude(d: &Path, args: &[String]) -> R<String> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a.as_slice() {
+        ["-p", "--input-format", "stream-json", "--output-format", "stream-json", ..] => {
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line).map_err(|e| e.to_string())?;
+            let request: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+            if request["type"] != "control_request" || request["request"]["subtype"] != "initialize" {
+                return Err("expected the prompt-free discovery handshake".into());
+            }
+            let models = json!([
+                {"value": "default"},
+                {"value": "haiku", "displayName": "Haiku", "supportsEffort": false},
+                {"value": "sonnet", "displayName": "Sonnet"},
+                {"value": "opus", "displayName": "Opus", "supportedEffortLevels": ["low", "high"]},
+                {"value": "custom-model", "displayName": "Account model"}
+            ]);
+            Ok(json!({"type": "control_response", "response": {"request_id": request["request_id"], "subtype": "success", "response": {"models": models}}}).to_string() + "\n")
+        }
         ["--version"] => Ok(format!("{} (Claude Code)\n", std::fs::read_to_string(d.join("claude-version")).map_or("2.1.400".into(), |v| v.trim().to_string()))),
         ["agents", ..] if std::env::var("MU_MOCK_AGENTS").is_ok_and(|v| v == "fail") => Err("the background service does not answer".into()),
         ["agents", ..] if std::env::var("MU_MOCK_AGENTS").is_ok_and(|v| v == "empty") => Ok(String::new()),
