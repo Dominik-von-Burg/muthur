@@ -2,7 +2,8 @@
 //! The wire protocol is not a stable public API; incompatible replies are discovery errors.
 use mu_core::agent_cli::ModelChoice;
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
@@ -46,9 +47,20 @@ pub fn discover(program: &str) -> Result<Vec<ModelChoice>, String> {
         .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--no-session-persistence", "--strict-mcp-config", "--mcp-config", "{\"mcpServers\":{}}",
             "--settings", "{\"disableAllHooks\":true}"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .spawn().map_err(|e| format!("Cannot start Claude model discovery: {e}"))?;
     let process = mu_core::process::Process::of(child.id());
+    let emitted_stderr = Arc::new(AtomicBool::new(false));
+    if let Some(mut stderr) = child.stderr.take() {
+        let emitted = Arc::clone(&emitted_stderr);
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 1024];
+            while let Ok(n) = stderr.read(&mut chunk) {
+                if n == 0 { break; }
+                emitted.store(true, Ordering::Relaxed);
+            }
+        });
+    }
     let result = (|| {
         let mut input = child.stdin.take().ok_or("Missing Claude discovery input")?;
         let output = child.stdout.take().ok_or("Missing Claude discovery output")?;
@@ -76,8 +88,11 @@ pub fn discover(program: &str) -> Result<Vec<ModelChoice>, String> {
     // Only this discovery-owned process is terminated, on every exit path.
     if let Some(p) = process { p.kill(); }
     let _ = child.kill();
-    let _ = child.wait();
-    result
+    let status = child.wait().ok();
+    result.map_err(|e: String| {
+        // Raw provider stderr may contain private configuration.
+        format!("{e} (exit: {}; provider stderr: {})", status.map_or_else(|| "unknown".into(), |s| s.to_string()), if emitted_stderr.load(Ordering::Relaxed) { "present" } else { "none" })
+    })
 }
 
 #[cfg(test)]
