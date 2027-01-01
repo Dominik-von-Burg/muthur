@@ -31,7 +31,6 @@ pub struct ClaudeCode<C: Cli = Process>(pub C);
 pub const CLAUDE_CODE: ClaudeCode = ClaudeCode(Process);
 
 const ID: &str = "claude";
-const MODELS: &[&str] = &["haiku", "sonnet", "opus", "fable"];
 const PERMISSION_MODE: &str = "permission_mode";
 
 const SETTINGS: &[Field] = &[
@@ -43,7 +42,7 @@ const SETTINGS: &[Field] = &[
     )
     .default("auto"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, from its next start on. Not set: Claude Code's own default.", Kind::Choice { options: &[], other: true })
-        .check(known_model),
+        .check(model_id),
     // Claude may downgrade an unverified manually entered effort.
     Field::new(
         COORDINATOR_EFFORT,
@@ -54,12 +53,12 @@ const SETTINGS: &[Field] = &[
     Field::new(PATH, "Program", "The full path of Claude Code's program. Not set: the claude found on PATH.", Kind::File),
 ];
 
-/// What `claude --model` accepts: an alias or a full `claude-...` id.
-fn known_model(m: &str) -> Result<(), String> {
-    if MODELS.contains(&m) || (m.starts_with("claude-") && m.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')) {
+/// Validate syntax only: Claude resolves aliases and account-specific model IDs.
+fn model_id(m: &str) -> Result<(), String> {
+    if !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/:@[]".contains(c)) && !m.starts_with('-') {
         Ok(())
     } else {
-        Err(format!("unknown model '{m}' - use haiku, sonnet, opus, fable or a full claude-... id"))
+        Err(format!("invalid model ID '{m}'"))
     }
 }
 
@@ -99,7 +98,7 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
 
     fn wording(&self) -> Wording {
         Wording {
-            models: "haiku|sonnet|opus|fable",
+            models: "<model-id>",
             model_help: "Claude Code resolves aliases and account limits. See https://code.claude.com/docs/en/model-config#adjust-effort-level for supported combinations.",
             message: "SendMessage",
             send: "`SendMessage` to the session named after the task ID; `ListAgents` shows it",
