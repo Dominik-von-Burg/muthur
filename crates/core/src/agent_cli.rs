@@ -155,7 +155,7 @@ pub struct Abilities {
     pub usage: bool,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorkerModel {
     pub model: String,
     pub efforts: Vec<String>,
