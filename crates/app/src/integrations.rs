@@ -37,7 +37,7 @@ pub struct Answer {
     n: u64,
     done: Vec<(About, Result<Value, String>)>,
     state: Result<State, String>,
-    catalog: Option<(String, Result<Option<Vec<mu_core::agent_cli::WorkerModel>>, String>)>,
+    catalog: Option<(String, Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String>)>,
 }
 
 #[derive(Default)]
@@ -73,7 +73,7 @@ pub struct Dialog {
     /// Text fields the user typed in, to forget what they hold when the dialog closes.
     fields: Vec<Id>,
     catalog_request: u64,
-    catalog: Option<Result<Option<Vec<mu_core::agent_cli::WorkerModel>>, String>>,
+    catalog: Option<Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String>>,
 }
 
 /// What a click asks for.
@@ -100,7 +100,7 @@ impl Dialog {
         if !self.edits.contains_key(COORDINATOR_MODEL) && !self.edits.contains_key(COORDINATOR_EFFORT) { return false; }
         let value = |key: &str| self.edits.get(key).cloned().unwrap_or_else(|| settings.iter().find(|s| s.id == key).and_then(|s| typed(&s.stored)));
         let (Some(model), Some(effort), Some(Ok(Some(models)))) = (value(COORDINATOR_MODEL), value(COORDINATOR_EFFORT), &self.catalog) else { return false };
-        models.iter().find(|m| m.model == model).is_some_and(|m| !m.efforts.is_empty() && !m.efforts.contains(&effort))
+        models.iter().find(|m| m.model == model).is_some_and(|m| m.efforts.as_ref().is_some_and(|levels| !levels.contains(&effort)))
     }
 
     /// The requests that save the edits.
@@ -517,6 +517,7 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
                             None => { muted(ui, p, "Loading models…"); }
                             Some(Err(e)) => { muted(ui, p, &format!("Model discovery failed: {}", clean(e))); }
                             Some(Ok(None)) => { muted(ui, p, "Model discovery is not supported by this provider."); }
+                            Some(Ok(Some(models))) if models.is_empty() => { muted(ui, p, "No selectable models were reported."); }
                             Some(Ok(Some(_))) => {}
                         }
                         if text_button(ui, p, "Refresh models", ready && d.catalog.is_some()).clicked() {
@@ -531,7 +532,10 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
                             } else if s.id == mu_core::agent_cli::COORDINATOR_EFFORT {
                                 let model = d.edits.get(mu_core::agent_cli::COORDINATOR_MODEL).cloned().unwrap_or_else(|| v.settings.iter().find(|s| s.id == mu_core::agent_cli::COORDINATOR_MODEL).and_then(|s| typed(&s.stored)));
                                 if let Some(m) = models.iter().find(|m| Some(&m.model) == model.as_ref()) {
-                                    field.options = m.efforts.clone();
+                                    if let Some(levels) = &m.efforts {
+                                        field.options = levels.clone();
+                                        field.other = false;
+                                    }
                                 }
                             }
                         }
