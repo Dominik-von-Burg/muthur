@@ -49,6 +49,7 @@ pub struct Panel {
     seen: u64,
     /// The numbers of the last question and of the newest one whose answer shows: an older answer may come later.
     asks: u64,
+    catalog_asks: u64,
     shows: u64,
     /// A change is being carried out. Until then nothing else can be changed.
     saving: bool,
@@ -196,10 +197,8 @@ impl App {
         let panel = &mut self.integrations;
         let Some(d) = &mut panel.dialog else { return };
         if !panel.state.as_ref().is_some_and(|s| s.all.iter().any(|v| v.id == d.provider && v.category == Category::Agent.id())) { return; }
-        panel.asks += 1;
-        // Catalog requests do not replace the provider overview answer.
-        let n = panel.asks;
-        panel.shows = n;
+        panel.catalog_asks += 1;
+        let n = panel.catalog_asks;
         d.catalog_request = n;
         d.catalog = None;
         let provider = d.provider.clone();
@@ -506,9 +505,9 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
                 egui::Frame::new().inner_margin(egui::Margin { right: 12, ..Default::default() }).show(ui, |ui| {
                     if d.catalog_request != 0 {
                         match &d.catalog {
-                            None => muted(ui, p, "Loading models…"),
-                            Some(Err(e)) => muted(ui, p, &format!("Model discovery failed: {}", clean(e))),
-                            Some(Ok(None)) => muted(ui, p, "Model discovery is not supported by this provider."),
+                            None => { muted(ui, p, "Loading models…"); }
+                            Some(Err(e)) => { muted(ui, p, &format!("Model discovery failed: {}", clean(e))); }
+                            Some(Ok(None)) => { muted(ui, p, "Model discovery is not supported by this provider."); }
                             Some(Ok(Some(_))) => {}
                         }
                         if text_button(ui, p, "Refresh models", ready && d.catalog.is_some()).clicked() {
@@ -925,7 +924,7 @@ mod tests {
         let mut d = Dialog::new("mock".into());
         d.edits = [(key("retries"), Some("9".into())), (key("greeting"), Some("Hi".into()))].into();
         let mut panel = Panel { dialog: Some(d), saving: true, asks: 2, ..Default::default() };
-        let answer = |n, done| Answer { n, done, state: Ok(state(vec![])) };
+        let answer = |n, done| Answer { n, done, state: Ok(state(vec![])), catalog: None };
         panel.answered(answer(1, vec![]), &ctx);
         assert!(panel.saving, "the answer to an earlier question");
         panel.answered(answer(2, vec![(About::Setting(key("greeting")), Ok(Value::Null)), (About::Setting(key("retries")), Err("\u{2}one of 0, 1".into()))]), &ctx);
@@ -940,8 +939,8 @@ mod tests {
     fn an_older_answer_does_not_replace_a_newer_one() {
         let ctx = egui::Context::default();
         let mut panel = Panel::default();
-        panel.answered(Answer { n: 2, done: vec![], state: Ok(state(vec![])) }, &ctx);
-        panel.answered(Answer { n: 1, done: vec![(About::Provider("forge".into()), Err("\u{2}no".into()))], state: Err("late".into()) }, &ctx);
+        panel.answered(Answer { n: 2, done: vec![], state: Ok(state(vec![])), catalog: None }, &ctx);
+        panel.answered(Answer { n: 1, done: vec![(About::Provider("forge".into()), Err("\u{2}no".into()))], state: Err("late".into()), catalog: None }, &ctx);
         assert!(panel.error.is_none() && panel.refused == Some((About::Provider("forge".into()), "no".into())), "but what became of a change always counts");
     }
 
@@ -1030,7 +1029,7 @@ mod tests {
         let w = Screen::new(|ui| overview(ui, &Pal::get(false), &panel));
         assert!(w.shows("Cannot run MUTHUR yet") && w.all().iter().filter(|t| **t == "Use").count() == 2, "only GitHub Copilot and OpenAI Codex: {:?}", w.all());
 
-        let answer = |c: Change| Answer { n: 1, done: vec![(About::Agent("mock".into()), Ok(serde_json::to_value(c).unwrap()))], state: Ok(mock(true)) };
+        let answer = |c: Change| Answer { n: 1, done: vec![(About::Agent("mock".into()), Ok(serde_json::to_value(c).unwrap()))], state: Ok(mock(true)), catalog: None };
         let ask = Change { done: false, parked: vec!["b-1 (beta)".into()], restarts: true };
         let mut panel = Panel::default();
         panel.answered(answer(ask.clone()), &egui::Context::default());
@@ -1044,7 +1043,7 @@ mod tests {
         assert_eq!(panel.change, None);
         // one that works still: the reason shows in its row
         let mut panel = Panel::default();
-        panel.answered(Answer { n: 1, done: vec![(About::Agent("mock".into()), Err("\u{2}b-1 (beta) still runs on Claude Code".into()))], state: Ok(mock(true)) }, &egui::Context::default());
+        panel.answered(Answer { n: 1, done: vec![(About::Agent("mock".into()), Err("\u{2}b-1 (beta) still runs on Claude Code".into()))], state: Ok(mock(true)), catalog: None }, &egui::Context::default());
         assert!(Screen::new(|ui| overview(ui, &Pal::get(false), &panel)).shows("b-1 (beta) still runs on Claude Code"));
     }
 
