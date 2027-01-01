@@ -8,6 +8,7 @@ use std::path::Path;
 /// The `claude` program (a fake in the tests).
 pub trait Cli: Sync {
     fn agents(&self) -> Result<Vec<Value>, String>;
+    fn models(&self) -> Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String> { Ok(None) }
     fn launch(&self, cwd: &Path, args: &[String]) -> Result<String, String>;
     fn stop(&self, short_id: &str) -> Result<(), String>;
 }
@@ -31,6 +32,9 @@ pub fn mark_dead_pids(agents: Vec<Value>, running: impl Fn(u64) -> bool) -> Vec<
 }
 
 impl Cli for Process {
+    fn models(&self) -> Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String> {
+        super::models::discover(&super::program()).map(Some)
+    }
     fn agents(&self) -> Result<Vec<Value>, String> {
         match run_json(&super::program(), &["agents", "--json", "--all"])? {
             Value::Array(a) => Ok(mark_dead_pids(a, mu_core::process::runs)),
