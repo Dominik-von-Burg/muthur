@@ -466,6 +466,17 @@ impl AgentCli for Codex {
         Ok(Some(models.iter().filter(|m| m["hidden"] != true).filter_map(|m| Some(WorkerModel { model: m["id"].as_str()?.into(), efforts: model_efforts(m).map(str::to_string).collect() })).collect()))
     }
 
+    fn coordinator_models(&self) -> Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String> {
+        let c = self.server()?;
+        signed_in(&c)?;
+        let models = pages(&c, "model/list", json!({"includeHidden": false})).map_err(CallError::text)?;
+        Ok(Some(models.iter().filter(|m| m["hidden"] != true).filter_map(|m| Some(mu_core::agent_cli::ModelChoice {
+            model: m["id"].as_str()?.into(),
+            display_name: m["displayName"].as_str().map(str::to_string),
+            efforts: m["supportedReasoningEfforts"].as_array().map(|_| model_efforts(m).map(str::to_string).collect()),
+        })).collect()))
+    }
+
     fn wording(&self) -> Wording {
         Wording {
             models: "<model-id>",
