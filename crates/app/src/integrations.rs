@@ -234,8 +234,18 @@ impl App {
     }
 
     pub(crate) fn integrations_answered(&mut self, a: Answer) {
+        let context = |panel: &Panel| {
+            let d = panel.dialog.as_ref()?;
+            let v = panel.state.as_ref()?.all.iter().find(|v| v.id == d.provider)?;
+            Some((v.id.clone(), v.enabled, v.settings.iter().filter(|s| s.id == mu_core::agent_cli::PATH).map(|s| s.value.clone()).collect::<Vec<_>>()))
+        };
+        let before = context(&self.integrations);
         let ctx = self.ctx.clone();
         self.integrations.answered(a, &ctx);
+        let after = context(&self.integrations);
+        if after.is_some() && before != after {
+            self.request_models();
+        }
     }
 
     /// The popup's content.
