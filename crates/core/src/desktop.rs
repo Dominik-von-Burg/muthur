@@ -71,6 +71,8 @@ pub enum Instruction {
     KeepOpen,
     /// Every provider with its settings. Answers `Vec<provider::View>`.
     Providers,
+    /// Read the account's selectable models for one agent provider.
+    ProviderModels(String),
     /// Switch a provider (its id) on or off. Answers as `Providers`. Err names what needs it.
     SwitchProvider(String, bool),
     /// Store a setting of a provider, or go back to what counts without it. Answers as `Providers`.
@@ -109,7 +111,7 @@ impl Instruction {
     pub fn effect(&self) -> Effect {
         use Instruction::*;
         match self {
-            TaskDetail(..) | PullRequestSeen(..) | Providers | MuConfirmed => Effect::Reads,
+            TaskDetail(..) | PullRequestSeen(..) | Providers | ProviderModels(..) | MuConfirmed => Effect::Reads,
             MuRuns(..) | CloseMu(..) => Effect::Ends,
             _ => Effect::Changes,
         }
@@ -263,6 +265,10 @@ pub fn carry_out(request: Instruction) -> Result<Value, String> {
             };
         }
         Providers => return encode(provider::views(&home)?),
+        ProviderModels(id) => {
+            let cli = crate::adapters::agent(id).ok_or_else(|| format!("Unknown agent provider: {id}"))?;
+            return encode(cli.worker_models()?);
+        }
         SwitchProvider(id, on) => {
             provider::switch(&home, id, *on, false)?;
             return encode(provider::views(&home)?);
@@ -341,7 +347,7 @@ pub fn carry_out(request: Instruction) -> Result<Value, String> {
         UseAgentProvider { provider, confirmed } => encode(agents::change_provider(&ctx, &provider, confirmed)?),
         AllowOnce(id, digest) => encode(allow_once(&ctx, &id, &digest)?),
         Deny(id) => encode(deny(&ctx, &id)?),
-        StartMu { .. } | MuConfirmed | MuRuns(..) | CloseMu(..) | Closing | StopWorkers | KeepOpen | Providers | SwitchProvider(..) | SetForProvider { .. } | SetSecret { .. } => {
+        StartMu { .. } | MuConfirmed | MuRuns(..) | CloseMu(..) | Closing | StopWorkers | KeepOpen | Providers | ProviderModels(..) | SwitchProvider(..) | SetForProvider { .. } | SetSecret { .. } => {
             unreachable!("answered above")
         }
     }
