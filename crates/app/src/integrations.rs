@@ -95,6 +95,14 @@ impl Dialog {
         Dialog { provider, edits: BTreeMap::new(), errors: BTreeMap::new(), typed: BTreeSet::new(), fields: vec![], catalog_request: 0, catalog: None }
     }
 
+    fn incompatible_effort(&self, settings: &[Setting]) -> bool {
+        use mu_core::agent_cli::{COORDINATOR_MODEL, COORDINATOR_EFFORT};
+        if !self.edits.contains_key(COORDINATOR_MODEL) && !self.edits.contains_key(COORDINATOR_EFFORT) { return false; }
+        let value = |key: &str| self.edits.get(key).cloned().unwrap_or_else(|| settings.iter().find(|s| s.id == key).and_then(|s| typed(&s.stored)));
+        let (Some(model), Some(effort), Some(Ok(Some(models)))) = (value(COORDINATOR_MODEL), value(COORDINATOR_EFFORT), &self.catalog) else { return false };
+        models.iter().find(|m| m.model == model).is_some_and(|m| !m.efforts.is_empty() && !m.efforts.contains(&effort))
+    }
+
     /// The requests that save the edits.
     fn changes(&self, all: &[View]) -> Vec<(About, client::Instruction)> {
         let settings = all.iter().find(|v| v.id == self.provider).map_or(&[][..], |v| &v.settings);
@@ -254,6 +262,7 @@ impl App {
             Act::RefreshModels => return self.request_models(),
             Act::Save => {
                 let Some((d, s)) = panel.dialog.as_ref().zip(panel.state.as_ref()) else { return };
+                if s.all.iter().find(|v| v.id == d.provider).is_some_and(|v| d.incompatible_effort(&v.settings)) { return; }
                 changes = d.changes(&s.all);
             }
             Act::Switch(id, on) => {
@@ -532,6 +541,8 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
             }
         });
         ui.add_space(6.0);
+        let incompatible = all.is_some_and(|v| d.incompatible_effort(&v.settings));
+        if incompatible { muted(ui, p, "Choose a supported thinking level or reset it to Default before saving."); }
         ui.horizontal(|ui| {
             let n = d.edits.len();
             if n == 0 {
@@ -540,7 +551,7 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
                 }
                 return;
             }
-            if big_button(ui, p, &if n == 1 { "Save".into() } else { format!("Save {n} changes") }, true, ready).clicked() {
+            if big_button(ui, p, &if n == 1 { "Save".into() } else { format!("Save {n} changes") }, true, ready && !incompatible).clicked() {
                 act = Some(Act::Save);
             }
             if big_button(ui, p, "Cancel", false, ready).clicked() {
@@ -624,7 +635,16 @@ fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<S
     match s.kind.as_str() {
         "choice" => {
             options.extend(s.options.iter().map(|o| (o.clone(), now.as_ref() == Some(o))));
-            if let Some(i) = buttons(ui, p, &options, true, false) {
+            let picked = if [mu_core::agent_cli::COORDINATOR_MODEL, mu_core::agent_cli::COORDINATOR_EFFORT].contains(&s.id.as_str()) {
+                let mut picked = None;
+                egui::ComboBox::from_id_salt(id.with("catalog")).selected_text(now.as_deref().unwrap_or(&unset)).width(ui.available_width()).show_ui(ui, |ui| {
+                    for (i, (label, on)) in options.iter().enumerate() {
+                        if ui.selectable_label(*on, label).clicked() { picked = Some(i); }
+                    }
+                });
+                picked
+            } else { buttons(ui, p, &options, true, false) };
+            if let Some(i) = picked {
                 now = i.checked_sub(skip).map(|i| s.options[i].clone());
                 *own = false;
             }
