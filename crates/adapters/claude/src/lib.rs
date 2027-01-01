@@ -49,7 +49,7 @@ const SETTINGS: &[Field] = &[
         "MUTHUR's thinking level",
         "The thinking level of the MUTHUR session, from its next start on. Not set: Claude Code's own default.",
         Kind::Choice { options: &[], other: true },
-    ),
+    ).check(effort_id),
     Field::new(PATH, "Program", "The full path of Claude Code's program. Not set: the claude found on PATH.", Kind::File),
 ];
 
@@ -59,6 +59,14 @@ fn model_id(m: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!("invalid model ID '{m}'"))
+    }
+}
+
+fn effort_id(level: &str) -> Result<(), String> {
+    if !level.is_empty() && level.as_bytes()[0].is_ascii_alphanumeric() && level.chars().all(|c| c.is_ascii_alphanumeric() || "-_".contains(c)) {
+        Ok(())
+    } else {
+        Err(format!("invalid thinking level '{level}'"))
     }
 }
 
@@ -87,7 +95,7 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
         "claude"
     }
     fn coordinator_models(&self) -> Result<Option<Vec<ModelChoice>>, String> {
-        models::discover(&program()).map(Some)
+        self.0.models()
     }
     fn abilities(&self) -> Abilities {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
@@ -217,10 +225,14 @@ mod tests {
 
     #[test]
     fn model_names() {
-        for ok in ["sonnet", "claude-haiku-5-5"] {
+        for ok in ["sonnet", "claude-haiku-5-5", "account/custom-model", "gpt-5"] {
             assert_eq!(check_model(&CLAUDE_CODE, ok), Ok(()));
         }
-        assert!(check_model(&CLAUDE_CODE, "gpt-5").is_err() && check_model(&CLAUDE_CODE, "opus; rm").is_err());
+        for bad in ["", "--help", "opus; rm"] {
+            assert!(check_model(&CLAUDE_CODE, bad).is_err(), "{bad}");
+        }
+        assert!(effort_id("future-level").is_ok());
+        assert!(effort_id("--help").is_err());
     }
 
     #[test]
