@@ -67,8 +67,8 @@ const COORDINATOR_TOOLS: &[&str] = &[
 ];
 const PERMISSIONS: &str = "permissions";
 
-const MODELS: Kind = Kind::Choice { options: &["auto", "claude-haiku-5.5", "claude-sonnet-5.5", "claude-opus-5.5", "gpt-6-luna", "gpt-6-sol"], other: true };
-const LEVELS: Kind = Kind::Choice { options: &["none", "low", "medium", "high", "xhigh", "max"], other: false };
+const MODELS: Kind = Kind::Choice { options: &[], other: true };
+const LEVELS: Kind = Kind::Choice { options: &[], other: true };
 
 const SETTINGS: &[Field] = &[
     Field::new(
@@ -79,7 +79,7 @@ const SETTINGS: &[Field] = &[
     )
     .default("ask"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Copilot, from its next start on. Not set: the one chosen in Copilot.", MODELS).check(model_id),
-    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the model's own default.", LEVELS),
+    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the model's own default.", LEVELS).check(model_id),
     Field::new(PATH, "Program", "The full path of Copilot's program. Not set: the one WinGet installed, else the copilot found on PATH.", Kind::File),
 ];
 
@@ -295,7 +295,7 @@ impl AgentCli for Copilot {
 
     fn wording(&self) -> Wording {
         Wording {
-            models: "claude-haiku-5.5|claude-sonnet-5.5|claude-opus-5.5|gpt-6-luna|gpt-6-sol",
+            models: "<model-id>",
             model_help: "Use mu agent models for the signed-in account’s model and thinking-level combinations.",
             message: "mu agent tell",
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
