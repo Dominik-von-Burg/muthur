@@ -603,7 +603,16 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
     let mut edit = d.edits.remove(&key);
     let before = edit.clone();
     let mut own = d.typed.remove(&key);
-    ui.add_enabled_ui(ready, |ui| control(ui, p, s, id, &mut edit, &mut own));
+    let names: BTreeMap<String, String> = if s.id == mu_core::agent_cli::COORDINATOR_MODEL {
+        match &d.catalog {
+            Some(Ok(Some(models))) => models.iter().filter_map(|m| m.display_name.as_ref().filter(|name| *name != &m.model).map(|name| (m.model.clone(), format!("{name} ({})", m.model)))).collect(),
+            _ => BTreeMap::new(),
+        }
+    } else { BTreeMap::new() };
+    ui.add_enabled_ui(ready, |ui| control_named(ui, p, s, id, &mut edit, &mut own, &names));
+    if s.id == mu_core::agent_cli::COORDINATOR_EFFORT && s.other && d.catalog_request != 0 {
+        muted(ui, p, "Thinking levels are not verified for this model.");
+    }
     if own {
         d.typed.insert(key.clone());
     }
@@ -623,6 +632,10 @@ fn setting(ui: &mut Ui, p: &Pal, s: &Setting, d: &mut Dialog, ready: bool) {
 
 /// The control of one setting. `edit`: None while it is as stored; `own`: the user typed the value instead of picking it.
 fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<String>>, own: &mut bool) {
+    control_named(ui, p, s, id, edit, own, &BTreeMap::new());
+}
+
+fn control_named(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<String>>, own: &mut bool, names: &BTreeMap<String, String>) {
     if s.kind == "secret" {
         return secret(ui, p, s, id, edit);
     }
@@ -641,9 +654,9 @@ fn control(ui: &mut Ui, p: &Pal, s: &Setting, id: Id, edit: &mut Option<Option<S
             options.extend(s.options.iter().map(|o| (o.clone(), now.as_ref() == Some(o))));
             let picked = if [mu_core::agent_cli::COORDINATOR_MODEL, mu_core::agent_cli::COORDINATOR_EFFORT].contains(&s.id.as_str()) {
                 let mut picked = None;
-                egui::ComboBox::from_id_salt(id.with("catalog")).selected_text(now.as_deref().unwrap_or(&unset)).width(ui.available_width()).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt(id.with("catalog")).selected_text(now.as_ref().map(|v| names.get(v).unwrap_or(v).as_str()).unwrap_or(&unset)).width(ui.available_width()).show_ui(ui, |ui| {
                     for (i, (label, on)) in options.iter().enumerate() {
-                        if ui.selectable_label(*on, label).clicked() { picked = Some(i); }
+                        if ui.selectable_label(*on, names.get(label).unwrap_or(label)).clicked() { picked = Some(i); }
                     }
                 });
                 picked
