@@ -89,8 +89,8 @@ const PERMISSIONS: &str = "permissions";
 /// second starts sessions MUTHUR does not know; the third works on without a turn that MUTHUR sees.
 const OFF: [&str; 3] = ["unified_exec_tty", "multi_agent", "goals"];
 
-const MODELS: Kind = Kind::Choice { options: &["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"], other: true };
-const LEVELS: Kind = Kind::Choice { options: &["low", "medium", "high", "xhigh", "max", "ultra"], other: false };
+const MODELS: Kind = Kind::Choice { options: &[], other: true };
+const LEVELS: Kind = Kind::Choice { options: &[], other: true };
 
 const SETTINGS: &[Field] = &[
     Field::new(
@@ -101,7 +101,7 @@ const SETTINGS: &[Field] = &[
     )
     .default("default"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Codex, from its next start on. Not set: the one chosen in Codex.", MODELS).check(model_id),
-    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the one chosen in Codex.", LEVELS),
+    Field::new(COORDINATOR_EFFORT, "MUTHUR's thinking level", "The thinking level of the MUTHUR session, from its next start on. Not set: the one chosen in Codex.", LEVELS).check(model_id),
     Field::new(PATH, "Program", "The full path of Codex's program. Not set: the codex found on PATH, else the one OpenAI's installer put in its folder.", Kind::File),
 ];
 
@@ -468,7 +468,7 @@ impl AgentCli for Codex {
 
     fn wording(&self) -> Wording {
         Wording {
-            models: "gpt-6.2-sol|gpt-6.2-astra|gpt-6-luna",
+            models: "<model-id>",
             model_help: "Use mu agent models for the signed-in account’s model and thinking-level combinations.",
             message: "mu agent tell",
             send: "`mu agent tell <project> <task-id> \"<message>\"`",
