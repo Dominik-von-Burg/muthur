@@ -95,6 +95,18 @@ impl Dialog {
         Dialog { provider, edits: BTreeMap::new(), errors: BTreeMap::new(), typed: BTreeSet::new(), fields: vec![], catalog_request: 0, catalog: None }
     }
 
+    fn catalog_pending_for_edits(&self) -> bool {
+        use mu_core::agent_cli::{COORDINATOR_MODEL, COORDINATOR_EFFORT};
+        self.catalog_request != 0 && self.catalog.is_none()
+            && (self.edits.contains_key(COORDINATOR_MODEL) || self.edits.contains_key(COORDINATOR_EFFORT))
+    }
+
+    fn changes_program_and_model(&self) -> bool {
+        use mu_core::agent_cli::{PATH, COORDINATOR_MODEL, COORDINATOR_EFFORT};
+        self.edits.contains_key(PATH)
+            && (self.edits.contains_key(COORDINATOR_MODEL) || self.edits.contains_key(COORDINATOR_EFFORT))
+    }
+
     fn incompatible_effort(&self, settings: &[Setting]) -> bool {
         use mu_core::agent_cli::{COORDINATOR_MODEL, COORDINATOR_EFFORT};
         if !self.edits.contains_key(COORDINATOR_MODEL) && !self.edits.contains_key(COORDINATOR_EFFORT) { return false; }
@@ -262,7 +274,7 @@ impl App {
             Act::RefreshModels => return self.request_models(),
             Act::Save => {
                 let Some((d, s)) = panel.dialog.as_ref().zip(panel.state.as_ref()) else { return };
-                if s.all.iter().find(|v| v.id == d.provider).is_some_and(|v| d.incompatible_effort(&v.settings)) { return; }
+                if d.catalog_pending_for_edits() || d.changes_program_and_model() || s.all.iter().find(|v| v.id == d.provider).is_some_and(|v| d.incompatible_effort(&v.settings)) { return; }
                 changes = d.changes(&s.all);
             }
             Act::Switch(id, on) => {
@@ -546,6 +558,10 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
         });
         ui.add_space(6.0);
         let incompatible = all.is_some_and(|v| d.incompatible_effort(&v.settings));
+        let pending = d.catalog_pending_for_edits();
+        let changed_program = d.changes_program_and_model();
+        if pending { muted(ui, p, "Wait for model discovery before saving model changes."); }
+        if changed_program { muted(ui, p, "Save the program path first, then reopen settings to choose a model for that program."); }
         if incompatible { muted(ui, p, "Choose a supported thinking level or reset it to Default before saving."); }
         ui.horizontal(|ui| {
             let n = d.edits.len();
@@ -555,7 +571,7 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
                 }
                 return;
             }
-            if big_button(ui, p, &if n == 1 { "Save".into() } else { format!("Save {n} changes") }, true, ready && !incompatible).clicked() {
+            if big_button(ui, p, &if n == 1 { "Save".into() } else { format!("Save {n} changes") }, true, ready && !incompatible && !pending && !changed_program).clicked() {
                 act = Some(Act::Save);
             }
             if big_button(ui, p, "Cancel", false, ready).clicked() {
