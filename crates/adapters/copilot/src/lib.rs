@@ -293,6 +293,16 @@ impl AgentCli for Copilot {
         Ok(Some(available_models(&catalog).filter_map(|m| Some(WorkerModel { model: m["id"].as_str()?.into(), efforts: model_efforts(m).map(str::to_string).collect() })).collect()))
     }
 
+    fn coordinator_models(&self) -> Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String> {
+        let c = self.server()?;
+        let catalog = c.call("models.list", json!({})).map_err(|e| e.text())?;
+        Ok(Some(available_models(&catalog).filter_map(|m| Some(mu_core::agent_cli::ModelChoice {
+            model: m["id"].as_str()?.into(),
+            display_name: m["name"].as_str().map(str::to_string),
+            efforts: m["supportedReasoningEfforts"].as_array().map(|_| model_efforts(m).map(str::to_string).collect()),
+        })).collect()))
+    }
+
     fn wording(&self) -> Wording {
         Wording {
             models: "<model-id>",
