@@ -283,6 +283,7 @@ pub struct Started {
 }
 
 pub struct ResumeSpec<'a> {
+    pub workspace: &'a str,
     pub session: SessionRef<'a>,
     pub cwd: &'a Path,
     pub prompt: &'a str,

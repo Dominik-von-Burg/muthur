@@ -96,8 +96,8 @@ const SETTINGS: &[Field] = &[
     Field::new(
         PERMISSIONS,
         "Worker permissions",
-        "Default (default) and Edit (edits) allow workspace edits. Ask (ask) allows read-only work. Committing, pushing and network access always ask.",
-        Kind::Choice { options: &["default", "ask", "edits"], other: false },
+        "Default (default) and Edit (edits) allow workspace edits. Checkout (checkout) also allows linked workers to edit the registered main checkout, including its source, shared Beads database and sibling worktrees. Ask (ask) allows read-only work. Committing, pushing and network access always ask.",
+        Kind::Choice { options: &["default", "ask", "edits", "checkout"], other: false },
     )
     .default("default"),
     Field::new(COORDINATOR_MODEL, "MUTHUR's model", "The model of the MUTHUR session, by its id in Codex, from its next start on. Not set: the one chosen in Codex.", MODELS).check(model_id),
@@ -153,13 +153,37 @@ fn options(c: &Connection, cwd: &Path) -> Result<Value, CallError> {
     }))
 }
 
+/// Grant only the registered project, and only to a worker Git lists in that checkout.
+fn writable_roots(values: &Values, workspace: &str, cwd: &Path) -> Result<Vec<PathBuf>, String> {
+    if values.text(PERMISSIONS) != Some("checkout") {
+        return Ok(vec![]);
+    }
+    let canonical = mu_core::paths::canonical;
+    let project = canonical(Path::new(workspace))?;
+    let worker = canonical(cwd)?;
+    if project == worker {
+        return Ok(vec![]);
+    }
+    let list = mu_core::run_raw("git", &["-C", workspace, "worktree", "list", "--porcelain", "-z"])?;
+    let mut trees = list.split('\0').filter_map(|field| field.strip_prefix("worktree ")).map(|p| canonical(Path::new(p)));
+    if trees.next() != Some(Ok(project.clone())) || !worker.starts_with(&project) || !trees.any(|tree| tree == Ok(worker.clone())) {
+        return Err(format!("Cannot verify {} as a linked worktree of the main checkout {}", worker.display(), project.display()));
+    }
+    let common = mu_core::run_in("git", &["rev-parse", "--path-format=absolute", "--git-common-dir"], &worker)?;
+    let main_common = mu_core::run_in("git", &["rev-parse", "--path-format=absolute", "--git-common-dir"], &project)?;
+    if canonical(Path::new(common.trim_end()))? != canonical(Path::new(main_common.trim_end()))? {
+        return Err(format!("The Git common directory of {} differs from the registered project", worker.display()));
+    }
+    Ok(vec![project])
+}
+
 /// Err: Codex says that the session may do more unasked than MUTHUR said.
-fn holds(v: &Value, writes: bool) -> Result<(), String> {
+fn holds(v: &Value, writes: bool, roots: &[PathBuf]) -> Result<(), String> {
     let s = &v["sandbox"];
     let closed = |k: &str| s[k].is_null() || s[k] == false;
     let sandbox = match s["type"].as_str() {
-        Some("readOnly") => closed("networkAccess"),
-        Some("workspaceWrite") => writes && closed("networkAccess") && (s["writableRoots"].is_null() || s["writableRoots"] == json!([])),
+        Some("readOnly") => roots.is_empty() && closed("networkAccess"),
+        Some("workspaceWrite") => writes && closed("networkAccess") && ((roots.is_empty() && s["writableRoots"].is_null()) || s["writableRoots"] == json!(roots)),
         _ => false,
     };
     if sandbox && v["approvalPolicy"] == "on-request" && v["approvalsReviewer"] == "user" {
@@ -229,9 +253,9 @@ const NO_MODEL: [&str; 4] =
 const TRUST: &str = "OpenAI Codex runs MUTHUR's hooks only once you trust them, and without them nothing would check what MUTHUR does. In the terminal below choose \"Trust all and continue\", or look at them first. MUTHUR starts by itself then. Codex asks again after an update of MUTHUR that changes them.";
 
 /// Give the session a message with its limits, all of them each time. A running turn hears it at its next step; an idle session begins one.
-fn message(c: &Connection, session: &str, writes: bool, effort: Option<&str>, text: &str) -> Result<(), CallError> {
+fn message(c: &Connection, session: &str, writes: bool, roots: &[PathBuf], effort: Option<&str>, text: &str) -> Result<(), CallError> {
     let sandbox = if writes {
-        json!({"type": "workspaceWrite", "writableRoots": [], "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false})
+        json!({"type": "workspaceWrite", "writableRoots": roots, "networkAccess": false, "excludeTmpdirEnvVar": false, "excludeSlashTmp": false})
     } else {
         json!({"type": "readOnly", "networkAccess": false})
     };
@@ -242,7 +266,7 @@ fn message(c: &Connection, session: &str, writes: bool, effort: Option<&str>, te
     c.call("turn/start", p)?;
     // for a session that runs this changes nothing: it says what counts there now
     let now = c.call("thread/resume", json!({"threadId": session, "excludeTurns": true}))?;
-    holds(&now, writes).map_err(|e| {
+    holds(&now, writes, roots).map_err(|e| {
         c.close(session).ok();
         CallError::Lost(e)
     })
@@ -268,7 +292,7 @@ impl Codex {
         let v = c.call("thread/start", json!({"cwd": text_of(spec.cwd)})).map_err(CallError::text)?;
         let id = v["thread"]["id"].as_str().filter(|i| !i.is_empty()).ok_or_else(|| format!("{NAME} does not say which session it opened"))?.to_string();
         c.open(&id, Opened { cwd: spec.cwd.into(), ..Default::default() });
-        holds(&v, false)?;
+        holds(&v, false, &[])?;
         // only one with a name is on disk before its first message
         c.call("thread/name/set", json!({"threadId": id, "name": spec.name})).and_then(|_| c.close(&id)).map_err(CallError::text)?;
         Ok(id)
@@ -336,11 +360,12 @@ impl Codex {
             return Err(AgentError::Failed(format!("{NAME} does not say which session it opened")));
         }
         o.log = v["thread"]["path"].as_str().unwrap_or("").into();
-        o.writes = matches!(values.text(PERMISSIONS), Some("default" | "edits"));
+        o.writes = matches!(values.text(PERMISSIONS), Some("default" | "edits" | "checkout"));
         let writes = o.writes;
+        let roots = o.writable_roots.clone();
         c.open(&id, o);
         // nothing ran in it yet
-        if let Err(e) = holds(v, false).and_then(|()| switched_off(c, json!({"threadId": id}))) {
+        if let Err(e) = holds(v, false, &[]).and_then(|()| switched_off(c, json!({"threadId": id}))) {
             c.close(&id).ok();
             return Err(AgentError::NothingChanged(e));
         }
@@ -352,7 +377,7 @@ impl Codex {
             }
             Ok(())
         });
-        ready.and_then(|_| message(c, &id, writes, effort, prompt).map_err(|e| e.text())).map_err(|e| {
+        ready.and_then(|_| message(c, &id, writes, &roots, effort, prompt).map_err(|e| e.text())).map_err(|e| {
             c.close(&id).ok();
             AgentError::Failed(e)
         })?;
@@ -490,11 +515,13 @@ impl AgentCli for Codex {
         if !spec.model.is_empty() {
             o["model"] = json!(spec.model);
         }
+        let writable_roots = writable_roots(spec.values, spec.workspace, spec.cwd).map_err(AgentError::NothingChanged)?;
         let v = c.call("thread/start", o).map_err(|e| match e {
             CallError::Said(e) => AgentError::NothingChanged(e),
             CallError::Lost(e) => AgentError::Failed(e),
         })?;
-        let session_id = self.begin(&c, &v, Opened { name: spec.name.into(), cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, spec.effort, spec.prompt, Some(spec.register))?;
+        let session_id =
+            self.begin(&c, &v, Opened { name: spec.name.into(), cwd: spec.cwd.into(), writable_roots, own, ..Default::default() }, spec.values, spec.effort, spec.prompt, Some(spec.register))?;
         Ok(Started { session_id, short_id: String::new() })
     }
 
@@ -519,12 +546,13 @@ impl AgentCli for Codex {
         self.check(&c, "", None).map_err(AgentError::NothingChanged)?;
         let mut o = options(&c, spec.cwd).map_err(|e| AgentError::NothingChanged(e.text()))?;
         (o["threadId"], o["excludeTurns"]) = (json!(id), json!(true));
+        let writable_roots = writable_roots(spec.values, spec.workspace, spec.cwd).map_err(AgentError::NothingChanged)?;
         let v = c.call("thread/resume", o).map_err(|e| match e {
             CallError::Said(e) => AgentError::NothingChanged(e),
             CallError::Lost(e) => AgentError::Failed(e),
         })?;
         let name = v["thread"]["name"].as_str().unwrap_or("").to_string();
-        self.begin(&c, &v, Opened { name, cwd: spec.cwd.into(), own, ..Default::default() }, spec.values, None, spec.prompt, None).map(drop)
+        self.begin(&c, &v, Opened { name, cwd: spec.cwd.into(), writable_roots, own, ..Default::default() }, spec.values, None, spec.prompt, None).map(drop)
     }
 
     fn hook_wakes(&self) -> bool {
@@ -607,8 +635,8 @@ impl AgentCli for Codex {
             return self.queue(s.session_id, text);
         }
         let c = self.running(s)?;
-        let writes = c.opened(s.session_id).is_some_and(|o| o.writes);
-        message(&c, s.session_id, writes, None, text).map_err(|e| match e {
+        let opened = c.opened(s.session_id).ok_or_else(|| AgentError::Refused("Session closed".into()))?;
+        message(&c, s.session_id, opened.writes, &opened.writable_roots, None, text).map_err(|e| match e {
             CallError::Said(e) => AgentError::NothingChanged(e),
             CallError::Lost(e) => AgentError::Failed(e),
         })
@@ -688,10 +716,14 @@ mod tests {
         let say = |sandbox: Value, policy: &str, reviewer: &str| json!({"sandbox": sandbox, "approvalPolicy": policy, "approvalsReviewer": reviewer});
         let write = |roots: Value, network: Value| json!({"type": "workspaceWrite", "writableRoots": roots, "networkAccess": network});
         let ask = |s: Value| say(s, "on-request", "user");
-        assert_eq!(holds(&ask(json!({"type": "readOnly", "networkAccess": false})), false), Ok(()));
-        assert_eq!(holds(&ask(write(json!([]), json!(false))), true), Ok(()));
+        assert_eq!(holds(&ask(json!({"type": "readOnly", "networkAccess": false})), false, &[]), Ok(()));
+        assert_eq!(holds(&ask(write(json!([]), json!(false))), true, &[]), Ok(()));
+        let roots = [PathBuf::from("project")];
+        for reported in [json!([]), json!(["other"]), json!(["project", "other"])] {
+            assert!(holds(&ask(write(reported, json!(false))), true, &roots).is_err());
+        }
         // Codex gives less where it has no sandbox
-        assert_eq!(holds(&ask(json!({"type": "readOnly"})), true), Ok(()));
+        assert_eq!(holds(&ask(json!({"type": "readOnly"})), true, &[]), Ok(()));
         for (v, writes) in [
             (ask(write(json!([]), json!(false))), false),
             (ask(write(json!([]), json!(true))), true),
@@ -704,7 +736,7 @@ mod tests {
             (say(json!({"type": "readOnly"}), "on-request", "auto_review"), true),
             (Value::Null, true),
         ] {
-            assert!(holds(&v, writes).is_err(), "{v}");
+            assert!(holds(&v, writes, &[]).is_err(), "{v}");
         }
     }
 }

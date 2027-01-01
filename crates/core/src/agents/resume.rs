@@ -32,6 +32,7 @@ pub(super) fn wake(agents: &Agents, ctx: &Ctx, db: &TaskDb, s: &Session, live: &
     let resumed = cli.resume(&ResumeSpec {
         session: SessionRef { session_id: &s.session_id, short_id: &short },
         cwd: &cwd,
+        workspace: &db.ws,
         prompt: &prompt,
         values: &values,
         settings: &settings,

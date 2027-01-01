@@ -56,6 +56,7 @@ pub struct Opened {
     pub own: Own,
     /// May it write in its folder?
     pub writes: bool,
+    pub writable_roots: Vec<PathBuf>,
     /// The turn that runs.
     pub turn: Option<String>,
     /// The last one that ended, and why when it failed.

@@ -6669,10 +6669,17 @@ fn a_codex_worker_whose_switches_are_not_off_does_not_run() {
 
 #[test]
 fn codex_worker_permissions_map_to_sandbox_limits() {
-    for (setting, sandbox) in [(None, "workspaceWrite"), (Some("default"), "workspaceWrite"), (Some("ask"), "readOnly"), (Some("edits"), "workspaceWrite")] {
+    for (setting, sandbox) in [(None, "workspaceWrite"), (Some("default"), "workspaceWrite"), (Some("ask"), "readOnly"), (Some("edits"), "workspaceWrite"), (Some("checkout"), "workspaceWrite")] {
         let e = on_codex(&format!("codex-permissions-{}", setting.unwrap_or("unset")));
         if let Some(setting) = setting {
             e.ok(&["config", "set", "providers.codex.permissions", setting]);
+        }
+        if setting == Some("checkout") {
+            for args in [&["init", "-q"][..], &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--allow-empty", "-m", "Start"]] {
+                assert!(Command::new("git").args(args).current_dir(&e.ws).status().unwrap().success());
+            }
+            e.ok(&["config", "set", "--project", "alpha", "pr", "none"]);
+            e.ok(&["config", "set", "--project", "alpha", "worktree", "true"]);
         }
         let id = e.new_task(&format!("Codex permissions {setting:?}"));
         e.ok(&["agent", "start", "alpha", &id]);
@@ -6681,6 +6688,10 @@ fn codex_worker_permissions_map_to_sandbox_limits() {
         let thread = w.thread();
         let turn = &thread["turns"][0];
         assert_eq!(turn["sandboxPolicy"]["type"], sandbox, "{setting:?}");
+        if sandbox == "workspaceWrite" {
+            let roots = if setting == Some("checkout") { json!([mu_core::paths::canonical(&e.ws).unwrap()]) } else { json!([]) };
+            assert_eq!(turn["sandboxPolicy"]["writableRoots"], roots);
+        }
         assert_eq!(turn["sandboxPolicy"]["networkAccess"], false);
         assert_eq!(turn["approvalPolicy"], "on-request");
         assert_eq!(turn["approvalsReviewer"], "user");
