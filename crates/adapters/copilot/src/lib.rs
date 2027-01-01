@@ -92,7 +92,7 @@ fn model_efforts(m: &Value) -> impl Iterator<Item = &str> {
 }
 
 fn model_id(m: &str) -> Result<(), String> {
-    if m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/".contains(c)) {
+    if !m.is_empty() && !m.starts_with('-') && m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/".contains(c)) {
         Ok(())
     } else {
         Err(format!("'{m}' is no model id"))
@@ -297,6 +297,9 @@ impl AgentCli for Copilot {
     fn coordinator_models(&self) -> Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String> {
         let c = self.server()?;
         let catalog = c.call("models.list", json!({})).map_err(|e| e.text())?;
+        if !catalog["models"].is_array() {
+            return Err("Copilot did not return a model catalog".into());
+        }
         Ok(Some(available_models(&catalog).filter_map(|m| Some(mu_core::agent_cli::ModelChoice {
             model: m["id"].as_str()?.into(),
             display_name: m["name"].as_str().map(str::to_string),
@@ -419,12 +422,17 @@ impl AgentCli for Copilot {
     fn coordinator(&self, spec: &CoordinatorSpec) -> Result<TerminalCommand, AgentError> {
         let c = self.server().map_err(AgentError::Refused)?;
         if let Some(model) = spec.values.text(COORDINATOR_MODEL) {
+            // "auto" is an explicit CLI selection independent of the account's model list.
             if let Ok(catalog) = c.call("models.list", json!({})) {
-                let m = available_models(&catalog).find(|m| m["id"] == model)
-                    .ok_or_else(|| AgentError::Refused(format!("The model '{model}' is not available in Copilot")))?;
-                if let Some(effort) = spec.values.text(COORDINATOR_EFFORT) {
-                    if m["supportedReasoningEfforts"].is_array() && !model_efforts(m).any(|e| e == effort) {
-                        return Err(AgentError::Refused(format!("The model '{model}' has no thinking level '{effort}'")));
+                if catalog["models"].is_array() {
+                    if let Some(m) = available_models(&catalog).find(|m| m["id"] == model) {
+                        if let Some(effort) = spec.values.text(COORDINATOR_EFFORT) {
+                            if m["supportedReasoningEfforts"].is_array() && !model_efforts(m).any(|e| e == effort) {
+                                return Err(AgentError::Refused(format!("The model '{model}' has no thinking level '{effort}'")));
+                            }
+                        }
+                    } else if model != "auto" {
+                        return Err(AgentError::Refused(format!("The model '{model}' is not available in Copilot")));
                     }
                 }
             }
