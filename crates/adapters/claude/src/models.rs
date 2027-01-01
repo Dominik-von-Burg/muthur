@@ -26,7 +26,13 @@ fn parse(v: &Value) -> Result<Option<Vec<ModelChoice>>, String> {
         } else if m["supportsEffort"] == false {
             Some(Vec::new())
         } else { None };
-        choices.push(ModelChoice { model: model.into(), display_name: m["displayName"].as_str().map(str::to_string), efforts });
+        let display_name = m["displayName"].as_str().map(str::to_string);
+        choices.push(ModelChoice { model: model.into(), display_name: display_name.clone(), efforts: efforts.clone() });
+        if let Some(id) = m["resolvedModel"].as_str().filter(|id| *id != model && !id.is_empty()) {
+            if !choices.iter().any(|c| c.model == id) {
+                choices.push(ModelChoice { model: id.into(), display_name, efforts });
+            }
+        }
     }
     Ok(Some(choices))
 }
@@ -39,6 +45,7 @@ pub fn discover(program: &str) -> Result<Vec<ModelChoice>, String> {
             "--settings", "{\"disableAllHooks\":true}"])
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|e| format!("Cannot start Claude model discovery: {e}"))?;
+    let process = mu_core::process::Process::of(child.id());
     let result = (|| {
         let mut input = child.stdin.take().ok_or("Missing Claude discovery input")?;
         let output = child.stdout.take().ok_or("Missing Claude discovery output")?;
@@ -59,10 +66,12 @@ pub fn discover(program: &str) -> Result<Vec<ModelChoice>, String> {
             .map_err(|e| e.to_string())?;
         // Keep stdin open until the correlated response arrives.
         let result = rx.recv_timeout(Duration::from_secs(20)).map_err(|_| "Claude model discovery timed out".to_string())?;
+        if let Some(p) = process { p.kill(); }
         drop(input);
         result
     })();
     // Only this discovery-owned process is terminated, on every exit path.
+    if let Some(p) = process { p.kill(); }
     let _ = child.kill();
     let _ = child.wait();
     result
