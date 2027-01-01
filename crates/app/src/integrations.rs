@@ -37,6 +37,7 @@ pub struct Answer {
     n: u64,
     done: Vec<(About, Result<Value, String>)>,
     state: Result<State, String>,
+    catalog: Option<(String, Result<Option<Vec<mu_core::agent_cli::WorkerModel>>, String>)>,
 }
 
 #[derive(Default)]
@@ -70,6 +71,8 @@ pub struct Dialog {
     typed: BTreeSet<String>,
     /// Text fields the user typed in, to forget what they hold when the dialog closes.
     fields: Vec<Id>,
+    catalog_request: u64,
+    catalog: Option<Result<Option<Vec<mu_core::agent_cli::WorkerModel>>, String>>,
 }
 
 /// What a click asks for.
@@ -79,6 +82,7 @@ enum Act {
     /// Say what depends on this provider; None: no more.
     Ask(Option<String>),
     Configure(String),
+    RefreshModels,
     /// This agent program for all of MUTHUR; true: also after what was said about it.
     Use(String, bool),
     Save,
@@ -87,7 +91,7 @@ enum Act {
 
 impl Dialog {
     fn new(provider: String) -> Dialog {
-        Dialog { provider, edits: BTreeMap::new(), errors: BTreeMap::new(), typed: BTreeSet::new(), fields: vec![] }
+        Dialog { provider, edits: BTreeMap::new(), errors: BTreeMap::new(), typed: BTreeSet::new(), fields: vec![], catalog_request: 0, catalog: None }
     }
 
     /// The requests that save the edits.
@@ -127,6 +131,12 @@ impl Dialog {
 
 impl Panel {
     fn answered(&mut self, a: Answer, ctx: &egui::Context) {
+        if let Some((provider, result)) = a.catalog {
+            if let Some(d) = self.dialog.as_mut().filter(|d| d.provider == provider && d.catalog_request == a.n) {
+                d.catalog = Some(result);
+            }
+            return;
+        }
         self.saving &= a.done.is_empty();
         if a.n > self.shows {
             self.shows = a.n;
@@ -168,7 +178,7 @@ impl Panel {
 /// In the background: carry the changes out one after the other, then read everything again.
 fn carry_out(n: u64, changes: Vec<(About, client::Instruction)>) -> Answer {
     let done = changes.into_iter().map(|(about, what)| (about, client::submit(what))).collect();
-    Answer { n, done, state: client::read(client::Providers).map(|all| State { all }) }
+    Answer { n, done, state: client::read(client::Providers).map(|all| State { all }), catalog: None }
 }
 
 impl App {
@@ -180,6 +190,23 @@ impl App {
         panel.seen = self.seen;
         let n = panel.asks;
         self.spawn(move || Msg::Integrations(Box::new(carry_out(n, changes))));
+    }
+
+    fn request_models(&mut self) {
+        let panel = &mut self.integrations;
+        let Some(d) = &mut panel.dialog else { return };
+        if !panel.state.as_ref().is_some_and(|s| s.all.iter().any(|v| v.id == d.provider && v.category == Category::Agent.id())) { return; }
+        panel.asks += 1;
+        // Catalog requests do not replace the provider overview answer.
+        let n = panel.asks;
+        panel.shows = n;
+        d.catalog_request = n;
+        d.catalog = None;
+        let provider = d.provider.clone();
+        self.spawn(move || {
+            let result = client::read(client::ProviderModels(provider.clone()));
+            Msg::Integrations(Box::new(Answer { n, done: vec![], state: Err(String::new()), catalog: Some((provider, result)) }))
+        });
     }
 
     pub(crate) fn integrations_open(&mut self) {
@@ -222,8 +249,10 @@ impl App {
             Act::Configure(id) => {
                 (panel.asked, panel.change, panel.refused) = (None, None, None);
                 panel.dialog = Some(Dialog::new(id));
+                self.request_models();
                 return;
             }
+            Act::RefreshModels => return self.request_models(),
             Act::Save => {
                 let Some((d, s)) = panel.dialog.as_ref().zip(panel.state.as_ref()) else { return };
                 changes = d.changes(&s.all);
@@ -475,8 +504,30 @@ fn dialog(ctx: &egui::Context, p: &Pal, state: Option<&State>, d: &mut Dialog, r
             Some(v) => {
                 // keeps the scrollbar off the fields
                 egui::Frame::new().inner_margin(egui::Margin { right: 12, ..Default::default() }).show(ui, |ui| {
+                    if d.catalog_request != 0 {
+                        match &d.catalog {
+                            None => muted(ui, p, "Loading models…"),
+                            Some(Err(e)) => muted(ui, p, &format!("Model discovery failed: {}", clean(e))),
+                            Some(Ok(None)) => muted(ui, p, "Model discovery is not supported by this provider."),
+                            Some(Ok(Some(_))) => {}
+                        }
+                        if text_button(ui, p, "Refresh models", ready && d.catalog.is_some()).clicked() {
+                            act = Some(Act::RefreshModels);
+                        }
+                    }
                     for s in &v.settings {
-                        setting(ui, p, s, d, ready);
+                        let mut field = s.clone();
+                        if let Some(Ok(Some(models))) = &d.catalog {
+                            if s.id == mu_core::agent_cli::COORDINATOR_MODEL {
+                                field.options = models.iter().map(|m| m.model.clone()).collect();
+                            } else if s.id == mu_core::agent_cli::COORDINATOR_EFFORT {
+                                let model = d.edits.get(mu_core::agent_cli::COORDINATOR_MODEL).cloned().unwrap_or_else(|| v.settings.iter().find(|s| s.id == mu_core::agent_cli::COORDINATOR_MODEL).and_then(|s| typed(&s.stored)));
+                                if let Some(m) = models.iter().find(|m| Some(&m.model) == model.as_ref()) {
+                                    field.options = m.efforts.clone();
+                                }
+                            }
+                        }
+                        setting(ui, p, &field, d, ready);
                     }
                 });
             }
