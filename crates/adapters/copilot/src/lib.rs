@@ -418,11 +418,14 @@ impl AgentCli for Copilot {
     }
     fn coordinator(&self, spec: &CoordinatorSpec) -> Result<TerminalCommand, AgentError> {
         let c = self.server().map_err(AgentError::Refused)?;
-        if let (Some(model), Some(effort)) = (spec.values.text(COORDINATOR_MODEL), spec.values.text(COORDINATOR_EFFORT)) {
-            let catalog = c.call("models.list", json!({})).map_err(|e| AgentError::Refused(e.text()))?;
-            if let Some(m) = available_models(&catalog).find(|m| m["id"] == model) {
-                if m["supportedReasoningEfforts"].is_array() && !model_efforts(m).any(|e| e == effort) {
-                    return Err(AgentError::Refused(format!("The model '{model}' has no thinking level '{effort}'")));
+        if let Some(model) = spec.values.text(COORDINATOR_MODEL) {
+            if let Ok(catalog) = c.call("models.list", json!({})) {
+                let m = available_models(&catalog).find(|m| m["id"] == model)
+                    .ok_or_else(|| AgentError::Refused(format!("The model '{model}' is not available in Copilot")))?;
+                if let Some(effort) = spec.values.text(COORDINATOR_EFFORT) {
+                    if m["supportedReasoningEfforts"].is_array() && !model_efforts(m).any(|e| e == effort) {
+                        return Err(AgentError::Refused(format!("The model '{model}' has no thinking level '{effort}'")));
+                    }
                 }
             }
         }
