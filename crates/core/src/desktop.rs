@@ -267,7 +267,7 @@ pub fn carry_out(request: Instruction) -> Result<Value, String> {
         Providers => return encode(provider::views(&home)?),
         ProviderModels(id) => {
             let cli = crate::adapters::agent(id).ok_or_else(|| format!("Unknown agent provider: {id}"))?;
-            return encode(cli.worker_models()?);
+            return encode(cli.coordinator_models()?);
         }
         SwitchProvider(id, on) => {
             provider::switch(&home, id, *on, false)?;
