@@ -106,7 +106,7 @@ const SETTINGS: &[Field] = &[
 ];
 
 fn model_id(m: &str) -> Result<(), String> {
-    if m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/:".contains(c)) {
+    if !m.is_empty() && !m.starts_with('-') && m.chars().all(|c| c.is_ascii_alphanumeric() || "-._/:".contains(c)) {
         Ok(())
     } else {
         Err(format!("'{m}' is no model id"))
