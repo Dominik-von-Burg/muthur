@@ -65,7 +65,7 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
         assert!(provider::field(cli, removed).is_none(), "{who}: {removed} is a launch option");
     }
     // A dynamic provider describes the argument rather than inventing example model IDs.
-    assert!(w.models == "<model-id>" && !w.model_help.is_empty() || w.models.split('|').all(|m| check_model(cli, m).is_ok()), "{who}: {}", w.models);
+    assert!(w.models == "model-id" && !w.model_help.is_empty() || w.models.split('|').all(|m| check_model(cli, m).is_ok()), "{who}: {}", w.models);
 
     // settings say how to call MUTHUR back, and which files they are
     let spec = HookSpec { dir, exe: "C:/x/mu.exe", hook_args: " --agent x", agent_commands: vec!["bd".into()], coordinator_commands: vec!["gh pr view"] };

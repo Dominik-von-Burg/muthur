@@ -309,7 +309,7 @@ impl AgentCli for Copilot {
 
     fn wording(&self) -> Wording {
         Wording {
-            models: "<model-id>",
+            models: "model-id",
             model_help: "Use mu agent models for the signed-in account’s model and thinking-level combinations.",
             message: "mu agent tell",
             send: "`mu agent tell <project> <task-id> \"<message>\"`",

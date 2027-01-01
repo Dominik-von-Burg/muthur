@@ -1640,8 +1640,8 @@ fn queued_tasks_are_added_started_and_removed() {
     assert!(e.calls("claude").iter().any(|a| a.contains(&"--bg".into()) && a.windows(2).any(|w| w == ["--effort", "high"])));
     let t = e.issue(v["id"].as_str().unwrap());
     assert!(t["status"] == "in_progress" && t["metadata"]["model"] == "opus", "{t}");
-    let o = e.mu(&["task", "add", "alpha", "--title", "x", "--model", "gpt"]);
-    assert_eq!(o.code, 2, "unknown model: {}", o.stderr);
+    let o = e.mu(&["task", "add", "alpha", "--title", "x", "--model", "invalid model"]);
+    assert_eq!(o.code, 2, "invalid model syntax: {}", o.stderr);
 }
 
 /// Two people with a MUTHUR each on one task list: every task belongs to one of them.
@@ -2157,8 +2157,8 @@ fn a_blocked_task_that_waits_for_another_one_does_not_need_the_user() {
 fn a_failed_start_goes_on_hold_with_the_reason_and_the_next_one_starts() {
     let e = Env::new("autofail");
     let [a, b] = ready_tasks(&e, ["Fails", "Works"]);
-    // a model that no CLI knows: refused before anything is launched
-    assert_eq!(e.bd(&["update", &a, "--set-metadata", "model=nonsense"]).code, 0);
+    // invalid model syntax: refused before anything is launched
+    assert_eq!(e.bd(&["update", &a, "--set-metadata", "model=nonsense!"]).code, 0);
     resume_quietly(&e);
     let v = run_queue(&e);
     assert_eq!((&v["failed"], &v["started"]), (&json!([a]), &json!([b])), "{v}");
@@ -3356,7 +3356,7 @@ fn two_projects_get_instructions_in_their_providers_words() {
     let has = |text: &str, all: &[&str]| all.iter().for_each(|w| assert!(text.contains(w), "'{w}' missing in:\n{text}"));
     let topic = |t: &str, p: &str| e.text(&["help", t, p]);
     has(&e.text(&["help", "workers"]), &["bd -C <workspace> search", "bd -C <workspace> dep add <id> <blocker>", "SendMessage", "add the project's id"]);
-    has(&topic("workers", "alpha"), &["a Claude Code session", "haiku|sonnet|opus", "bd -C ", "--title-contains"]);
+    has(&topic("workers", "alpha"), &["a Claude Code session", "--model <model-id>", "bd -C ", "--title-contains"]);
     has(&topic("merges", "alpha"), &["GitHub refuses", "mu action done <rid>", "not a native permission grant"]);
     // another agent program: in every project
     use_mock(&e);
@@ -4540,17 +4540,29 @@ fn mu_starts_and_renews_with_the_chosen_model_and_thinking_level() {
         let claude = all.as_array().unwrap().iter().find(|p| p["id"] == "claude").unwrap();
         claude["settings"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap().clone()
     };
-    // nothing chosen: the CLI's own defaults
-    for (id, options) in [("coordinator_model", json!(["haiku", "sonnet", "opus", "fable"])), ("coordinator_effort", json!(["low", "medium", "high", "xhigh", "max"]))] {
+    // Nothing chosen: the CLI's own defaults. The selectable values are a separate live catalog.
+    for id in ["coordinator_model", "coordinator_effort"] {
         let s = setting(id);
-        assert!(s["value"].is_null() && s["options"] == options, "{s}");
+        assert!(s["value"].is_null() && s["options"] == json!([]) && s["other"] == true, "{s}");
     }
+    let models = desktop_ok(&e, json!({"ProviderModels": "claude"}));
+    assert_eq!(models, json!([
+        {"model": "haiku", "display_name": "Haiku", "efforts": []},
+        {"model": "sonnet", "display_name": "Sonnet", "efforts": null},
+        {"model": "opus", "display_name": "Opus", "efforts": ["low", "high"]},
+        {"model": "custom-model", "display_name": "Account model", "efforts": null}
+    ]));
 
     assert_eq!((choose("coordinator_model", json!("opus")).code, choose("coordinator_effort", json!("high")).code), (0, 0));
     assert_eq!(setting("coordinator_model")["value"], "opus");
     assert_eq!(e.ok(&["config", "get", "providers.claude.coordinator_effort"])["value"], "high", "the app and the command share one place");
-    // a value the CLI does not accept is refused and changes nothing
-    assert_eq!((choose("coordinator_model", json!("gpt")).code, choose("coordinator_effort", json!("huge")).code), (2, 2));
+    // A syntactically invalid value is refused and changes nothing; new IDs remain configurable.
+    assert_eq!((choose("coordinator_model", json!("invalid model")).code, choose("coordinator_effort", json!("invalid effort")).code), (2, 2));
+    assert_eq!(choose("coordinator_effort", json!("medium")).code, 0);
+    let incompatible = start_mu(&e, &window, None);
+    assert_ne!(incompatible.code, 0);
+    assert!(incompatible.stderr.contains("no thinking level 'medium'"), "{}", incompatible.stderr);
+    assert_eq!(choose("coordinator_effort", json!("high")).code, 0);
     let launch = start_mu(&e, &window, None);
     assert_eq!(flags(&launch), (Some("opus".into()), Some("high".into())));
     assert!(launch.json()["warning"].is_null());
@@ -4571,10 +4583,10 @@ fn mu_starts_and_renews_with_the_chosen_model_and_thinking_level() {
     // an unusable stored value: the default, and the user is told; the other setting still applies
     let yaml = e.home.join("projects.yaml");
     let text = std::fs::read_to_string(&yaml).unwrap();
-    std::fs::write(&yaml, text.replace("coordinator_model: opus", "coordinator_model: gpt")).unwrap();
+    std::fs::write(&yaml, text.replace("coordinator_model: opus", "coordinator_model: invalid model")).unwrap();
     let launch = start_mu(&e, &window, None);
     assert_eq!(flags(&launch), (None, Some("high".into())));
-    assert!(launch.json()["warning"].as_str().unwrap().contains("unknown model 'gpt'"), "{}", launch.stdout);
+    assert!(launch.json()["warning"].as_str().unwrap().contains("invalid model ID 'invalid model'"), "{}", launch.stdout);
     assert!(setting("coordinator_model")["problem"].as_str().unwrap().contains("coordinator_model"));
     // back to the default
     assert_eq!(choose("coordinator_model", Value::Null).code, 0);

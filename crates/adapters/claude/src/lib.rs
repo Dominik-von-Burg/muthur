@@ -106,7 +106,7 @@ impl<C: Cli> AgentCli for ClaudeCode<C> {
 
     fn wording(&self) -> Wording {
         Wording {
-            models: "<model-id>",
+            models: "model-id",
             model_help: "Claude Code resolves aliases and account limits. See https://code.claude.com/docs/en/model-config#adjust-effort-level for supported combinations.",
             message: "SendMessage",
             send: "`SendMessage` to the session named after the task ID; `ListAgents` shows it",
