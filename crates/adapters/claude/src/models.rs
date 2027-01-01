@@ -21,6 +21,9 @@ fn parse(v: &Value) -> Result<Option<Vec<ModelChoice>>, String> {
         let model = m["value"].as_str().ok_or("Claude Code returned a model without an ID")?;
         // The unset setting already represents the provider default.
         if model == "default" { continue; }
+        if let Some(index) = choices.iter().position(|c: &ModelChoice| c.model == model) {
+            choices.remove(index);
+        }
         let efforts = if let Some(levels) = m["supportedEffortLevels"].as_array() {
             Some(levels.iter().map(|v| v.as_str().map(str::to_string).ok_or("Invalid Claude thinking level")).collect::<Result<Vec<_>, _>>()?)
         } else if m["supportsEffort"] == false {
@@ -81,6 +84,27 @@ pub fn discover(program: &str) -> Result<Vec<ModelChoice>, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn catalog_ignores_unrelated_messages_and_reports_errors() {
+        assert!(parse(&json!({"type":"system"})).unwrap().is_none());
+        assert!(parse(&json!({"type":"control_response","response":{"request_id":"other"}})).unwrap().is_none());
+        assert!(parse(&json!({"type":"control_response","response":{"request_id":"muthur-models","subtype":"error"}})).is_err());
+        assert!(parse(&json!({"type":"control_response","response":{"request_id":"muthur-models","subtype":"success","response":{}}})).is_err());
+        assert!(parse(&json!({"type":"control_response","response":{"request_id":"muthur-models","subtype":"success","response":{"models":[]}}})).unwrap().unwrap().is_empty());
+    }
+
+    #[test]
+    fn explicit_model_metadata_wins_over_resolved_alias() {
+        let v = json!({"type":"control_response","response":{"request_id":"muthur-models","subtype":"success","response":{"models":[
+            {"value":"opus","resolvedModel":"claude-example","supportedEffortLevels":["high"]},
+            {"value":"claude-example","supportedEffortLevels":["medium"]}
+        ]}}});
+        let models = parse(&v).unwrap().unwrap();
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].model, "claude-example");
+        assert_eq!(models[1].efforts, Some(vec!["medium".into()]));
+    }
 
     #[test]
     fn catalog_preserves_aliases_and_unknown_effort() {
