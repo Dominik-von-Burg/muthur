@@ -288,9 +288,10 @@ impl AgentCli for Copilot {
         Abilities { coordinator: true, resume: true, messages: true, usage: true }
     }
     fn worker_models(&self) -> Result<Option<Vec<WorkerModel>>, String> {
-        let c = self.server()?;
-        let catalog = c.call("models.list", json!({})).map_err(|e| e.text())?;
-        Ok(Some(available_models(&catalog).filter_map(|m| Some(WorkerModel { model: m["id"].as_str()?.into(), efforts: model_efforts(m).map(str::to_string).collect() })).collect()))
+        Ok(self.coordinator_models()?.map(|models| models.into_iter().map(|m| WorkerModel {
+            model: m.model,
+            efforts: m.efforts.unwrap_or_default(),
+        }).collect()))
     }
 
     fn coordinator_models(&self) -> Result<Option<Vec<mu_core::agent_cli::ModelChoice>>, String> {
@@ -417,6 +418,14 @@ impl AgentCli for Copilot {
     }
     fn coordinator(&self, spec: &CoordinatorSpec) -> Result<TerminalCommand, AgentError> {
         let c = self.server().map_err(AgentError::Refused)?;
+        if let (Some(model), Some(effort)) = (spec.values.text(COORDINATOR_MODEL), spec.values.text(COORDINATOR_EFFORT)) {
+            let catalog = c.call("models.list", json!({})).map_err(|e| AgentError::Refused(e.text()))?;
+            if let Some(m) = available_models(&catalog).find(|m| m["id"] == model) {
+                if m["supportedReasoningEfforts"].is_array() && !model_efforts(m).any(|e| e == effort) {
+                    return Err(AgentError::Refused(format!("The model '{model}' has no thinking level '{effort}'")));
+                }
+            }
+        }
         let folder = spec.cwd.to_string_lossy();
         // it would ask in the terminal, and the hooks report only after that
         if !trusts(&c, &folder).map_err(|e| AgentError::Failed(e.text()))? {
