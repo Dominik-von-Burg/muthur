@@ -185,7 +185,8 @@ pub(super) mod tests {
         for (p, k, v) in [
             (None, "timezone", "Mars/Base"),
             (None, "providers.claude.permission_mode", "yolo"),
-            (None, "providers.claude.coordinator_model", "gpt"),
+            (None, "providers.claude.coordinator_model", "invalid model"),
+            (None, "providers.claude.coordinator_effort", "--help"),
             (None, "providers.claude.colour", "red"),
             (None, "providers.claude", "red"),
             (None, "providers.beads.x", "1"),
@@ -210,6 +211,9 @@ pub(super) mod tests {
             let e = ch(p, k, "set", Some(v)).unwrap_err();
             assert!(e.starts_with('\u{2}'), "{k}={v}: {e}");
         }
+        // Dynamic provider IDs and levels are stored without a hardcoded allowlist.
+        assert_eq!(ch(None, "providers.claude.coordinator_model", "set", Some("account/custom-model")).unwrap().2, json!("account/custom-model"));
+        assert_eq!(ch(None, "providers.claude.coordinator_effort", "set", Some("future-level")).unwrap().2, json!("future-level"));
         assert!(ch(Some("a"), "max_parallel", "set", None).unwrap_err().contains("missing VALUE"));
         assert_eq!(ch(Some("a"), "pr", "set", Some("github o/r main")).unwrap().2, json!("github o/r main"));
     }
