@@ -33,7 +33,6 @@ const COMMANDS: &[(&str, &str)] = &[
     ("recurring", "recurring duties and their occurrences"),
     ("deliverable", "finished files and web pages for the user"),
     ("attach", "copy files into MUTHUR's attachments"),
-    ("learn", "log the user's rules and corrections"),
     ("project", "add, import or remove a project"),
     ("config", "read or change a setting: parallel workers, time zone, a project's name, context limits, ..."),
     ("provider", "the programs and services MUTHUR works with: switch one on or off, its settings"),
@@ -55,7 +54,6 @@ const RULES: &str = "Rules:
   - Commands whose help says WRITES change tasks or MUTHUR's files; the others only read.
   - A closed task is delivered, not accepted: it waits in the app until the user accepts it or sends it back.
   - Add to a task's notes, never replace them (the command: mu help workers).
-  - A rule or correction of the user is logged only when you log it: mu learn --help.
 Results are JSON on stdout (startup, briefing, inbox, usage and a few lists print text), errors on stderr.";
 
 const EXITS: &str =
@@ -86,14 +84,6 @@ Acting on an answer or approval and what ends it: mu help requests, for a PR mu 
         "New work goes into the queue. Each project's Ready tasks start by themselves, top first, as many at once as the project allows (setting max_parallel).
 A task on hold never does. Change the order, a hold or the pause only on the user's word; the user does the same in the app's Queue.
 A start that failed puts the task on hold with the reason: fix that, then mu task ready. To start one now, ahead of the queue: mu agent start.",
-    ),
-    (
-        "learn",
-        "What could save the user the same answer next time. Nothing is logged by itself, in chat, in the app or with mu respond. Log what you or the user
-call a rule or a correction: a correction or standing instruction, also one given to a worker in its own session (--kind correction), a decision that
-holds beyond its case (--kind decision), such feedback on a PR (--kind pr-review), and something you asked them that should not have reached them
-(--kind misrouted-escalation). The weekly maintenance pass reads the other answers in mu action history --since.
-Broken tooling or a wrong instruction is no learning: mu help workflow-issues.",
     ),
     (
         "recurring",

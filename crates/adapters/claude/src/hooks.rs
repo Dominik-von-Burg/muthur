@@ -149,7 +149,7 @@ fn settings_json(spec: &HookSpec, mu: bool) -> Value {
     let mut v = json!({"hooks": {"SessionStart": cmd("session-start"), "UserPromptSubmit": cmd("prompt"), "Stop": cmd("stop"),
         "Notification": cmd("notification"), "SessionEnd": cmd("session-end")},
         "worktree": {"bgIsolation": "none"}, "crossSessionInbound": "accept",
-        // what MUTHUR learns lives in Beads and the learnings log, never in per-folder session memory
+        // what MUTHUR learns lives in Beads, never in per-folder session memory
         "autoMemoryEnabled": false});
     if mu {
         let wait = json!({"hooks": [{"type": "command", "command": format!("\"{exe}\" hook after-turn --mu{args}"), "asyncRewake": true, "timeout": WATCH_SECS}]});

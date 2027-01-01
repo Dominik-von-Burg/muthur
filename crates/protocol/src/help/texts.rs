@@ -1,11 +1,11 @@
 //! What each command of `mu` does, in the order of the commands: (usage, one line, details).
 use super::Cmd;
 
-pub(super) const ALL: &[&[Cmd]] = &[STATUS, CHECKIN, INBOX, ASK, SHUTDOWN, ACTION, AGENT, USAGE, DELIVERABLE, ATTACH, RECURRING, LEARN, HOOK, TASK, ISSUE, PROJECT, CONFIG, PROVIDER];
+pub(super) const ALL: &[&[Cmd]] = &[STATUS, CHECKIN, INBOX, ASK, SHUTDOWN, ACTION, AGENT, USAGE, DELIVERABLE, ATTACH, RECURRING, HOOK, TASK, ISSUE, PROJECT, CONFIG, PROVIDER];
 
 const STATUS: &[Cmd] = &[(
     "status [--since ISO] [--days N] [--project ID] [--fresh]",
-    "everything a check-in needs: tasks by bucket per project, duties due, workers, the user's responses to relay, MUTHUR's repo, learnings",
+    "everything a check-in needs: tasks by bucket per project, duties due, workers, the user's responses to relay, MUTHUR's repo",
     "read-only, apart from ending registry entries whose worker session is gone (as mu agent list does). One reading of the tasks per project (and at most
 once a minute one 'gh issue list' per repository with issues), in parallel with the agent CLIs' session lists. mu briefing turns this into the briefing.
 flags:
@@ -53,7 +53,6 @@ output: {generated_at, since, projects: {<id>: {review_ready, in_progress, block
     each {id, kind, ref, project, task, status, response (shortened)},
   mu_repo: {repo, prs: [{number, spec}] | {error}} or null: the PRs of MUTHUR's own repo that wait for the user's approval or need a new
     one, from state/actions.json; nothing is read from the code host (projects.yaml mu_repo, else the repo the release was built from),
-  learnings: {open, proposed, applied, dismissed} counts,
   maintenance: {last_summary, age_days, due}: due = Friday or later and state/maintenance-summary.md missing or older than 6 days,
   handoff: state/handoff.md exists}
 nothing starts an occurrence by itself, the user starts each one (mu recurring due|start|skip).
@@ -416,50 +415,6 @@ Output includes run_id. A task can have only one unfinished execution. Never sta
         "If registering files for an execution, use deliverable add --run ID before completing it. Delivered results require user acceptance; no_work_needed does not.
 A retry of the same outcome and message can finish a partially recorded completion. A task closed externally is never reopened.
 Use --outcome cancelled only after stopping the worker and cancelling any queued start to resolve an abandoned execution.",
-    ),
-];
-
-const LEARN: &[Cmd] = &[
-    (
-        "learn add --project P --source S --kind K --said TEXT --rule TEXT [--scope MUTHUR|project]",
-        "log one of the user's answers or corrections",
-        "WRITES: appends one JSON line to state/learnings.jsonl (state dir override: env MU_STATE_DIR). Safe with concurrent writers.
-flags:
-  --project P   project id, or 'MUTHUR' for coordination
-  --source S    task ID or <repo>#<n>
-  --kind K      decision | correction | pr-review | misrouted-escalation
-  --said TEXT   what the user said, short (reference IDs, do not paste content)
-  --rule TEXT   candidate rule, one sentence
-  --scope S     mu | project; default: mu if project is mu, else project
-output: the new entry {id, date, project, source, kind, said, rule, scope_guess, status: open, ref: null}
-note: nothing is logged by itself. Add what the user, or you, call a rule or a correction, not every answer.
-refused (2): missing flag, invalid kind or scope.
-example: mu learn add --project demo_app --source demo_app-x1y --kind decision --said \"B, keep drafts local\" --rule \"Keep Jira drafts local until approved\"",
-    ),
-    (
-        "learn list [--status S] [--project P] [--since YYYY-MM-DD]",
-        "list logged learnings",
-        "read-only. A missing file is an empty list; malformed lines are skipped.
-flags:
-  --status S    open | proposed | applied | dismissed
-  --project P   only this project
-  --since D     entries dated on or after D
-output: JSON array of entries
-example: mu learn list --status open",
-    ),
-    (
-        "learn set <id> [--status S] [--rule TEXT] [--ref R] [--force]",
-        "update an entry's status, rule or reference",
-        "WRITES: rewrites state/learnings.jsonl under the lock (temp file, then rename). Other lines are kept byte for byte; the changed line keeps its own line ending.
-flags:
-  --status S   open | proposed | applied | dismissed
-  --rule TEXT  set or overwrite the candidate rule (one sentence)
-  --ref R      PR (<repo>#<n>) or task ID of the rule proposal; kept as is if omitted
-  --force      allow proposed -> open, or re-proposing an entry that is already proposed
-At least one of --status, --rule, --ref is required.
-output: the updated entry
-error (1): id not found. refused (2): invalid status; nothing to change; proposed -> open or proposed -> proposed without --force.
-example: mu learn set L-20261216-001 --status open --rule \"Keep Jira drafts local until approved\"",
     ),
 ];
 

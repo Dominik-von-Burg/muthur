@@ -218,22 +218,6 @@ commands! {
     }
     DeliverableList("deliverable" "list") { task: Option<String> = ["--task"] }
     Attach("attach") { task: Option<String> = ["--task"], files: Vec<String> = [] }
-    LearnAdd("learn" "add") {
-        project: Option<String> = ["--project"],
-        source: Option<String> = ["--source"],
-        kind: Option<String> = ["--kind"],
-        said: Option<String> = ["--said"],
-        rule: Option<String> = ["--rule"],
-        scope: Option<String> = ["--scope"],
-    }
-    LearnList("learn" "list") { status: Option<String> = ["--status"], project: Option<String> = ["--project"], since: Option<String> = ["--since"] }
-    LearnSet("learn" "set") {
-        status: Option<String> = ["--status"],
-        rule: Option<String> = ["--rule"],
-        reference: Option<String> = ["--ref"],
-        force: bool = ["--force"],
-        id: Option<String> = [],
-    }
     /// A topic of `help`, in the words of the providers in use.
     Help("help") { topic: Option<String> = [], project: Option<String> = [] }
     /// An event of an agent CLI's hooks. What the CLI says about it comes on stdin.
