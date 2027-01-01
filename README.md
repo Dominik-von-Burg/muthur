@@ -58,7 +58,3 @@ Get the [latest release](../../releases/latest) for Windows or Linux (Ubuntu 24.
 See [installation and build instructions](scripts/INSTALL.md) for prerequisites, first-time trust, provider setup, updates and building from source. Ask MUTHUR to run its doctor if something is not working.
 
 For development, see [AGENTS.md](AGENTS.md).
-
-### Worker session migration
-
-After upgrading, restart workers that were launched by an earlier version to refresh their launch environment and permissions. Before restarting, collect their latest task notes and any outputs they report. See `mu help workers` for the coordinator’s artifact handoff. The startup prompt names only the task ID. Start notes and recurring execution context are recorded on the task. For repository-backed tasks, use the native repository issue for the brief workers need. Internal coordination notes stay in MUTHUR. The coordinator handles any follow-up that depends on them.
