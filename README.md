@@ -51,6 +51,8 @@ flowchart TD
 - **Pull requests:** GitHub.
 - **Notifications and requests:** Slack or Telegram (optional).
 
+With Codex, a linked worker in Default mode can edit its own worktree. Beads may still request approval because its database and gate lock live in the main checkout. To enable shared Beads access for a project, run `mu.exe config set --project <project> providers.codex.permissions checkout`. This grants write access to the registered main checkout, including source files and sibling worktrees under it. Codex keeps its native protected paths and on-request approval policy.
+
 ## Get started
 
 Get the [latest release](../../releases/latest) for Windows or Linux (Ubuntu 24.04+ x86_64). Unpack it, launch `mu-app` and tell MUTHUR about your projects.

@@ -106,14 +106,14 @@ pub fn agent_cli(cli: &dyn AgentCli, p: &Payloads, dir: &Path, park: &dyn Fn(&st
     assert!(sent.is_err() || w.send.contains("mu agent tell"), "{who}: MUTHUR's instructions say how its sessions are messaged");
     park(&s.session_id);
     assert_eq!((live().state.as_str(), live().alive), ("parked", false), "{who}");
-    let resumed = cli.resume(&ResumeSpec { session: SessionRef { ..session }, cwd: dir, prompt: "Go on.", values: &values, settings: &settings.worker, shared: dir });
+    let resumed = cli.resume(&ResumeSpec { workspace: start.workspace, session: SessionRef { ..session }, cwd: dir, prompt: "Go on.", values: &values, settings: &settings.worker, shared: dir });
     if cli.abilities().resume {
         assert_eq!(resumed, Ok(()), "{who}");
         assert!(live().alive, "{who}: resumed under the same id");
         assert_eq!(cli.stop(&session), Ok(()), "{who}");
         assert!(!live().alive, "{who}");
         // closing MUTHUR stops a session, and the next start goes on with it
-        let again = cli.resume(&ResumeSpec { session: SessionRef { ..session }, cwd: dir, prompt: "Go on.", values: &values, settings: &settings.worker, shared: dir });
+        let again = cli.resume(&ResumeSpec { workspace: start.workspace, session: SessionRef { ..session }, cwd: dir, prompt: "Go on.", values: &values, settings: &settings.worker, shared: dir });
         assert_eq!((again, live().alive), (Ok(()), true), "{who}: a stopped session can be resumed");
         assert_eq!(cli.stop(&session), Ok(()), "{who}");
     } else {
