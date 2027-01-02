@@ -601,10 +601,10 @@ mod tests {
         let c = egui::Event::Key { key: egui::Key::C, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
         for (events, copy, left) in [(vec![c.clone(), egui::Event::Copy, egui::Event::Text("x".into())], true, 1), (vec![egui::Event::Text("c".into())], false, 1)] {
             let ctx = egui::Context::default();
-            let _ = ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
+            ctx.run_ui(egui::RawInput { events, ..Default::default() }, |ui| {
                 assert_eq!(ui.input_mut(take_copy), copy);
                 assert_eq!(ui.input(|i| i.events.len()), left);
-            });
+            }).drop_without_applying_deltas();
         }
     }
 

@@ -527,11 +527,11 @@ mod tests {
         let mut b = Builder::new(width, Pal::get(false));
         let mut longest = Duration::ZERO;
         while !b.done {
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
                 let t = Instant::now();
                 b.step(ui, &doc, t + slice);
                 longest = longest.max(t.elapsed());
-            });
+            }).drop_without_applying_deltas();
         }
         (b.page, longest)
     }

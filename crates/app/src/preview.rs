@@ -1141,11 +1141,11 @@ mod tests {
         let frame = |events: Vec<egui::Event>, enabled: bool| {
             let mut out = (None, egui::Rect::NOTHING);
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(800.0, 600.0))), events, ..Default::default() };
-            let _ = ctx.run_ui(input, |ui| {
+            ctx.run_ui(input, |ui| {
                 let before = ui.cursor().min;
                 out.0 = permission_buttons(ui, &Pal::get(false), enabled);
                 out.1 = egui::Rect::from_min_size(before + egui::Vec2::new(4.0, 4.0), egui::Vec2::splat(8.0));
-            });
+            }).drop_without_applying_deltas();
             out
         };
         let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };

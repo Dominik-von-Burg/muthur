@@ -347,12 +347,12 @@ mod tests {
     fn frame(events: Vec<egui::Event>, ctx: &egui::Context) -> (Rect, bool) {
         let mut out = (Rect::NOTHING, false);
         let input = egui::RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(290.0, 400.0))), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        ctx.run_ui(input, |ui| {
             let p = Pal::get(false);
             let live = TaskLive { total: 45_900, hist: [0, 300, 0, 1200].into_iter().collect(), unknown: false };
             let r = row(ui, &p, &entry(), false, 0.0, Third::Live { live: Some(&live), dot: p.ok, idle_word: "Idle", reduced: true, now: 0.0 });
             out = (r.rect, r.clicked());
-        });
+        }).drop_without_applying_deltas();
         out
     }
 
@@ -385,13 +385,14 @@ mod tests {
         for live in [true, false] {
             for title in ["A short title", "A much longer task title that needs more than a single line in the sidebar"] {
                 let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(290.0, 400.0))), ..Default::default() };
-                let out = ctx.run_ui(input, |ui| {
+                let mut out = ctx.run_ui(input, |ui| {
                     ui.spacing_mut().interact_size.y = crate::theme::BTN_H;
                     let mut e = entry();
                     e.title = title.into();
                     let third = if live { Third::Live { live: None, dot: p.ok, idle_word: "Working", reduced: true, now: 0.0 } } else { Third::Text("Working") };
                     row(ui, &p, &e, true, 0.0, third);
                 });
+                out.textures_delta.clear();
                 let (mut highlight, mut texts) = (None, vec![]);
                 out.shapes.iter().for_each(|s| collect(&s.shape, &p, &mut highlight, &mut texts));
                 let r = highlight.expect("selected row highlight");
@@ -410,7 +411,7 @@ mod tests {
         let input = || egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), ..Default::default() };
         let mut out = (Rect::NOTHING, Rect::NOTHING);
         for _ in 0..3 {
-            let _ = ctx.run_ui(input(), |ui| {
+            ctx.run_ui(input(), |ui| {
                 let p = Pal::get(false);
                 out = popup_window(
                     ui.ctx(),
@@ -427,7 +428,7 @@ mod tests {
                         ui.add_space(2000.0);
                     },
                 );
-            });
+            }).drop_without_applying_deltas();
         }
         let (window, scroll) = out;
         // only the 1 px border is between them
