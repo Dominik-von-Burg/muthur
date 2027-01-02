@@ -44,6 +44,54 @@ pub fn write_settings(spec: &HookSpec) -> Result<Settings, String> {
     Ok(Settings { worker: file, coordinator })
 }
 
+/// The packaged client, using the same spelling as the coordinator's guard.
+pub fn packaged_client(workspace: &Path) -> String {
+    mu_core::paths::slashes(&workspace.join("bin").join(mu_core::cmd::platform::MU).to_string_lossy())
+}
+
+// Trust the installed client by exact absolute path, not the program name on
+// PATH or an arbitrary shell wrapper. The coordinator's guard remains active.
+fn client_rules(exe: &str) -> String {
+    format!("# MUTHUR: local Codex coordinator client rule.\n# Keep the existing guard hooks; other programs retain native permissions.\nprefix_rule(pattern = {}, decision = \"allow\")\n", json!([exe]))
+}
+
+/// Install the coordinator's initial rules in its trusted workspace, not in the
+/// user's global configuration or a worker project. Preserve any existing file
+/// so the user can narrow the permissions (or empty it to opt out).
+pub fn write_coordinator_rules(workspace: &Path) -> Result<(), String> {
+    use std::io::Write;
+    if !workspace.is_absolute() {
+        return Err("MUTHUR's workspace must be absolute to install Codex rules".into());
+    }
+    let mut dir = workspace.to_path_buf();
+    for part in [".codex", "rules"] {
+        dir.push(part);
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("{}: {e}", dir.display())),
+        }
+        // Never put these permissions into a linked configuration directory.
+        if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir() && !m.file_type().is_symlink()) {
+            return Err(format!("{} is not an ordinary directory", dir.display()));
+        }
+    }
+    let file = dir.join("muthur.rules");
+    let result = std::fs::OpenOptions::new().write(true).create_new(true).open(&file);
+    match result {
+        Ok(mut output) => {
+            if let Err(e) = output.write_all(client_rules(&packaged_client(workspace)).as_bytes()) {
+                drop(output);
+                std::fs::remove_file(&file).ok();
+                return Err(format!("{}: {e}", file.display()));
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
+}
+
 /// The hooks of MUTHUR's session: Codex's name, ours, and whether a call may not run without its answer.
 const TERMINAL: [(&str, &str, bool); 6] = [
     ("PreToolUse", "pretool", true),
@@ -441,6 +489,31 @@ mod tests {
         assert!(say(vec![hook("a", "trusted", true), hook("b", "trusted", false)]).is_err());
         assert!(say(vec![hook("a", "trusted", true)]).is_err() && standing(&Value::Null, &ours).is_err());
         assert!(say(vec![hook("a", "trusted", true), json!({"command": "b", "source": "user", "enabled": true, "trustStatus": "trusted"})]).is_err());
+    }
+
+    #[test]
+    fn coordinator_rules_allow_the_entire_packaged_client_only() {
+        let exe = "C:/my x/workspace/bin/mu.exe";
+        let rules = client_rules(exe);
+        let patterns: Vec<_> = rules.lines().filter_map(|line| {
+            let (pattern, _) = line.strip_prefix("prefix_rule(pattern = ")?.split_once(", decision = ")?;
+            Some(serde_json::from_str::<Vec<String>>(pattern).unwrap())
+        }).collect();
+        assert_eq!(patterns, vec![vec![exe.to_string()]]);
+        assert_eq!(rules.matches("decision = \"allow\"").count(), 1);
+    }
+
+    #[test]
+    fn coordinator_rules_are_local_and_preserve_user_changes() {
+        let d = std::env::temp_dir().join(format!("mu-codex-rules-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join(".codex").join("rules").join("muthur.rules");
+        write_coordinator_rules(&d).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), client_rules(&packaged_client(&d)));
+        std::fs::write(&file, "# user opted out\n").unwrap();
+        write_coordinator_rules(&d).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "# user opted out\n");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

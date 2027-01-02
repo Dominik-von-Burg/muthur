@@ -48,6 +48,8 @@ Copilot hooks may fail open after 24 hours if they hang; the check normally refu
 
 Choose **Trust all and continue** when asked about the coordinator's hooks, or review them first. MUTHUR will not start without trusted hooks and safe coordinator settings. Codex workers use native sandbox/permission decisions; the coordinator is refused project work, and only plain, shell-independent commands can be answered without asking you.
 
+The coordinator initializes `workspace/.codex/rules/muthur.rules` with a native permission rule for the packaged client (all subcommands) by its absolute path. This does not authorize a user decision, bypass MUTHUR's coordination guard, change global Codex rules, or change worker permissions. The guard hooks and workflow approval checks still apply. To opt out or narrow the rules, edit the file (leave it empty to disable these rules) and restart MUTHUR; existing files are preserved. If you move the installation, review the absolute path in the rules file.
+
 Codex has been tested offline, not with a real account. In the Windows sandbox, an IPC or network error may require an escalated command. If Esc pauses incoming coordinator messages, type something to resume them.
 
 ## Slack requests (optional)
