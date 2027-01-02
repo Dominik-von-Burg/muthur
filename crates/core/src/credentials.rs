@@ -146,15 +146,13 @@ mod tests {
         });
     }
 
-    /// A session that MUTHUR started has the user's live folder in MU_HOME, and a test may forget to name its own.
-    /// `crates/.cargo/config.toml` replaces it for whatever Cargo starts: state files and the names of secrets both follow it.
     #[test]
-    fn no_test_can_reach_the_live_home() {
-        let ours = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("target").join("test-home");
+    fn tests_keep_state_with_the_test_executable() {
+        let exe = std::env::current_exe().unwrap();
+        let ours = exe.parent().unwrap().join(crate::status::WORKSPACE_DIR);
         let home = crate::status::find_home();
-        assert_eq!(paths::display(&home), paths::display(&ours), "run the tests with Cargo from crates/");
+        assert_eq!(home, ours);
         assert!(crate::status::state_dir(&home).starts_with(&home), "MU_STATE_DIR names another state folder");
-        assert_eq!(home_id(&home), home_id(&ours));
     }
 
     /// The real store of this computer, under names that only this test uses.

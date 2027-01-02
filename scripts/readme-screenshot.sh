@@ -32,7 +32,8 @@ export XDG_DATA_HOME="$scratch/user/.local/share" XDG_CACHE_HOME="$scratch/user/
 export XDG_RUNTIME_DIR="$scratch/user/runtime"
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 export CLAUDE_CONFIG_DIR="$scratch/user/.claude"
-export MU_HOME="$scratch/install/workspace" MU_MOCK_DIR="$scratch/mock" MU_MOCK_GH="$scratch/mock"
+workspace="$scratch/install/workspace"
+export MU_MOCK_DIR="$scratch/mock" MU_MOCK_GH="$scratch/mock"
 export MU_CLAUDE="$scratch/bin/claude" MU_COPILOT="$scratch/bin/copilot" MU_CODEX="$scratch/bin/codex"
 export MU_GH="$scratch/bin/gh" MU_BD="$scratch/bin/bd" PATH="$scratch/bin:$PATH"
 export MU_MOCK_USER=demo BEADS_ACTOR=demo MU_MOCK_HOLD=1 MU_MOCK_PID=$$
@@ -46,8 +47,8 @@ if [[ -n "$selected_output" ]]; then
     export MU_APP_CLICKS='1280,128@20;move:1050,550@21'
 fi
 export LIBGL_ALWAYS_SOFTWARE=1
-mu="$MU_HOME/bin/mu"
-cat > "$MU_HOME/projects.yaml" <<YAML
+mu="$workspace/bin/mu"
+cat > "$workspace/projects.yaml" <<YAML
 timezone: UTC
 mu_repo: demo/muthur
 projects:
@@ -58,7 +59,7 @@ projects:
     worktree: false
     max_parallel: 1
 YAML
-python3 - "$HOME/.claude.json" "$MU_HOME" "$scratch/atlas" <<'PY'
+python3 - "$HOME/.claude.json" "$workspace" "$scratch/atlas" <<'PY'
 import json, sys
 with open(sys.argv[1], "w") as f:
     json.dump({"projects": {p: {"hasTrustDialogAccepted": True} for p in sys.argv[2:]}}, f)

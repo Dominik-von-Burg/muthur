@@ -170,7 +170,7 @@ impl Env {
     fn with(name: &str, max_parallel: u32) -> Env {
         let root = std::env::temp_dir().join(format!("mu-e2e-{name}-{}", std::process::id()));
         std::fs::remove_dir_all(&root).ok();
-        let (home, ws, user, mock, bin) = (root.join("home"), root.join("ws").join("alpha"), root.join("user"), root.join("mock"), root.join("bin"));
+        let (home, ws, user, mock, bin) = (root.join("workspace"), root.join("ws").join("alpha"), root.join("user"), root.join("mock"), root.join("bin"));
         for d in [&home, &ws, &user, &mock, &bin] {
             std::fs::create_dir_all(d).unwrap();
         }
@@ -182,6 +182,9 @@ impl Env {
                 put(MOCK, &to);
             }
         }
+        std::fs::create_dir(home.join("bin")).unwrap();
+        put(MU, &home.join("bin").join(program("mu")));
+        put(TESTBED, &root.join(program("mu-testbed")));
         // merge_method(s) are settings of earlier releases: such a file still loads, and they do nothing
         let yaml = format!(
             "timezone: UTC\nmu_repo: acme/muthur\nmerge_methods:\n  acme/muthur: merge\nproviders:\n  claude:\n    permission_mode: auto\nprojects:\n  - id: alpha\n    name: Alpha project\n    workspace: {}\n    pr: github acme/alpha main\n    merge_method: squash\n    worktree: false\n    max_parallel: {max_parallel}\n",
@@ -218,16 +221,18 @@ impl Env {
         self.bin.join(program(name))
     }
 
-    fn install_cli(&self) {
-        let bin = self.home.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        put(MU, &bin.join(program("mu")));
+    fn cli(&self) -> PathBuf {
+        self.home.join("bin").join(program("mu"))
     }
 
     fn cmd(&self, exe: &str) -> Command {
+        let exe = match exe {
+            MU => self.cli(),
+            TESTBED => self.root.join(program("mu-testbed")),
+            path => PathBuf::from(path),
+        };
         let mut c = Command::new(exe);
-        c.env("MU_HOME", &self.home)
-            .env("MU_CLAUDE", self.tool("claude"))
+        c.env("MU_CLAUDE", self.tool("claude"))
             .env("MU_COPILOT", self.tool("copilot"))
             .env("MU_CODEX", self.tool("codex"))
             .env("MU_GH", self.tool("gh"))
@@ -1413,7 +1418,6 @@ fn an_answer_wakes_a_mu_session_that_no_hook_can_wake() {
 #[test]
 fn a_mu_session_waits_for_what_the_user_confirms_and_its_yes_comes_at_the_prompt() {
     let e = on_mock("confirm-first").0;
-    e.install_cli();
     let window = Proc::window();
     let what = "Mock wants you to trust MUTHUR's hooks: choose Trust in the terminal.";
     set_mock_agent(&e, |v| (v["confirm"], v["picks"]) = (json!(what), json!("its-own-id")));
@@ -1759,7 +1763,6 @@ fn wait_for(what: &str, ok: impl Fn() -> bool) {
 #[test]
 fn any_agent_cli_can_run_the_mu_session_as_it_declares() {
     let e = two("mock-mu").0;
-    e.install_cli();
     set_mock_agent(&e, |v| (v["coordinates"], v["unfit"]) = (json!(true), json!("Mock Agent is too old: update it")));
     e.ok(&["config", "set", "mu.agent_provider", "mock"]);
     let window = Proc::window();
@@ -5397,10 +5400,10 @@ fn an_install_writes_projects_yaml_once_and_an_update_keeps_it() {
         put(MU, &exe);
         std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
     };
-    // no MU_HOME: the app and mu find their home by where they lie, as installed
+    // The app and CLI find the same installed workspace from another working directory.
     let app = install_app(&e, "install");
     let config = |args: &[&str]| {
-        let o = e.cmd(exe.to_str().unwrap()).env_remove("MU_HOME").current_dir(&e.root).args(args).output().unwrap();
+        let o = e.cmd(exe.to_str().unwrap()).current_dir(&e.root).args(args).output().unwrap();
         assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
@@ -5427,7 +5430,7 @@ fn an_install_writes_projects_yaml_once_and_an_update_keeps_it() {
     std::fs::remove_file(ws.join("projects.yaml")).unwrap();
     let running = app();
     let run = |args: &[&str]| {
-        let o = e.cmd(exe.to_str().unwrap()).env_remove("MU_HOME").current_dir(&e.root).args(args).output().unwrap();
+        let o = e.cmd(exe.to_str().unwrap()).current_dir(&e.root).args(args).output().unwrap();
         (o.status.code().unwrap(), String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr))
     };
     for args in [&["status"][..], &["config", "get"], &["config", "set", "timezone", "Europe/Zurich"], &["project", "import", "beta", "--workspace", &fwd(&e.ws)]] {
@@ -5466,7 +5469,7 @@ fn install_app<'a>(e: &'a Env, root: &str) -> impl Fn() -> Host + 'a {
     move || {
         put(TESTBED, &exe);
         let mut c = e.cmd(exe.to_str().unwrap());
-        c.arg("serve").env_remove("MU_HOME").current_dir(&e.root);
+        c.arg("serve").current_dir(&e.root);
         Host::start(c, &[])
     }
 }
@@ -5481,7 +5484,7 @@ fn a_new_install_starts_silently_with_the_empty_projects_yaml() {
     std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
     let _app = install_app(&e, "fresh")();
     for args in [&["startup"][..], &["doctor"]] {
-        let o = e.cmd(ws.join("bin").join(program("mu")).to_str().unwrap()).env_remove("MU_HOME").current_dir(&e.root).args(args).output().unwrap();
+        let o = e.cmd(ws.join("bin").join(program("mu")).to_str().unwrap()).current_dir(&e.root).args(args).output().unwrap();
         let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
         assert!(!out.contains("missing") && !out.contains("config restore"), "{args:?}: {out}");
         assert!(ws.join("projects.yaml").is_file());
@@ -6001,7 +6004,6 @@ fn type_to_mu(e: &Env, id: &str, text: &str) {
 #[test]
 fn copilot_runs_the_mu_session() {
     let e = mu_on_copilot("copilot-mu");
-    e.install_cli();
     let id = e.new_task("On Copilot");
     let window = Proc::window();
     let mu = "mu";
@@ -6431,7 +6433,6 @@ fn codex_is_not_asked_about_the_trust_once_the_user_has_left() {
 #[test]
 fn codex_updates_plan_usage_from_the_coordinator_transcript() {
     let e = on_codex("codex-plan-usage");
-    e.install_cli();
     let window = Proc::window();
     trust_codex_hooks(&e, &window);
     let (id, _term) = run_mu_until(&e, &start_mu(&e, &window, None), "idle", &[]);
@@ -6467,7 +6468,6 @@ fn codex_updates_plan_usage_from_the_coordinator_transcript() {
 #[test]
 fn codex_runs_the_mu_session() {
     let e = on_codex("codex-mu");
-    e.install_cli();
     e.ok(&["config", "set", "providers.codex.coordinator_model", "gpt-6.2-sol"]);
     let id = e.new_task("On Codex");
     let window = Proc::window();
@@ -6952,14 +6952,16 @@ fn mu_is_recognised_when_the_processes_in_between_have_ended() {
         Proc(c.args(args).current_dir(&e.root).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap())
     };
     let bat = |name: &str, line: &str| std::fs::write(e.root.join(name), format!("@{line}\r\n")).unwrap();
-    bat("say.bat", &format!("\"{MU}\" respond acme/alpha#7 --approve --sha {SHA_A} > %1.tmp 2>&1\r\n@move %1.tmp %1 >nul"));
+    let cli = e.cli();
+    let cli = cli.display();
+    bat("say.bat", &format!("\"{cli}\" respond acme/alpha#7 --approve --sha {SHA_A} > %1.tmp 2>&1\r\n@move %1.tmp %1 >nul"));
     // it ends as soon as the next one started; that one waits until it has
     bat("late.bat", "ping -n 2 127.0.0.1 >nul\r\n@call .\\say.bat %1");
     let respond = |from: &mut Proc, out: &str| {
         let line = if cfg!(windows) {
             format!("cmd /d /c \"start /b cmd /d /c .\\late.bat {out}\"\r")
         } else {
-            format!("sh -c '(sleep 1; \"{MU}\" respond acme/alpha#7 --approve --sha {SHA_A} > {out}.tmp 2>&1; mv {out}.tmp {out}) &'")
+            format!("sh -c '(sleep 1; \"{cli}\" respond acme/alpha#7 --approve --sha {SHA_A} > {out}.tmp 2>&1; mv {out}.tmp {out}) &'")
         };
         writeln!(from.0.stdin.as_mut().unwrap(), "{line}").unwrap();
         let file = e.root.join(out);

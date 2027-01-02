@@ -121,7 +121,7 @@ impl Service {
             Effect::Reads => None,
             effect => Some(self.shared.begin(effect == Effect::Ends).ok_or_else(|| crate::refuse(CLOSING))?),
         };
-        self.shared.contained(|| desktop::carry_out(what)).unwrap_or_else(Err)
+        self.shared.contained(|| desktop::carry_out(&self.shared.home, what)).unwrap_or_else(Err)
     }
 
     /// Take no new changes from now on.

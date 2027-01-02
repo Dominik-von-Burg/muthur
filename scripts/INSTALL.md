@@ -104,4 +104,4 @@ Packages are written under `crates/target/package/`. See the [development rules]
 CC_x86_64_unknown_linux_gnu=true AR_x86_64_unknown_linux_gnu=true CARGO_TARGET_DIR=target/linux-check cargo check --target x86_64-unknown-linux-gnu --workspace --all-targets
 ```
 
-For manual tests, launch `mu-app` or `mu-testbed serve` with a scratch `MU_HOME` containing `projects.yaml`, then use `mu status` with the same `MU_HOME`. Never use live user state.
+For manual tests, unpack a build into a scratch folder and put a test `projects.yaml` in its `workspace/`. Launch `mu-app` from that installation and use its `workspace/bin/mu status`. For tests without a window, place `mu-testbed` next to `mu-app` and run `mu-testbed serve`. The app and CLI find their workspace by executable location, so you can launch them from any working directory.
