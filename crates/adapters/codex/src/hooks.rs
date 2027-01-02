@@ -49,17 +49,10 @@ pub fn packaged_client(workspace: &Path) -> String {
     mu_core::paths::slashes(&workspace.join("bin").join(mu_core::cmd::platform::MU).to_string_lossy())
 }
 
-// Start with inspection commands only. Prefix rules accept extra arguments, so
-// do not include prefixes shared with commands that launch work or record decisions.
-const INSPECTION_COMMANDS: &[&[&str]] = &[&["status"], &["inbox"], &["agent", "list"], &["task", "list"]];
-
-fn inspection_rules(exe: &str) -> String {
-    let mut rules = "# MUTHUR: local Codex coordinator inspection commands.\n# Keep the existing guard hooks; other commands retain native permissions.\n".to_string();
-    for words in INSPECTION_COMMANDS {
-        let pattern: Vec<&str> = std::iter::once(exe).chain(words.iter().copied()).collect();
-        rules.push_str(&format!("prefix_rule(pattern = {}, decision = \"allow\")\n", json!(pattern)));
-    }
-    rules
+// Trust the installed client by exact absolute path, not the program name on
+// PATH or an arbitrary shell wrapper. The coordinator's guard remains active.
+fn client_rules(exe: &str) -> String {
+    format!("# MUTHUR: local Codex coordinator client rule.\n# Keep the existing guard hooks; other programs retain native permissions.\nprefix_rule(pattern = {}, decision = \"allow\")\n", json!([exe]))
 }
 
 /// Install the coordinator's initial rules in its trusted workspace, not in the
@@ -87,7 +80,7 @@ pub fn write_coordinator_rules(workspace: &Path) -> Result<(), String> {
     let result = std::fs::OpenOptions::new().write(true).create_new(true).open(&file);
     match result {
         Ok(mut output) => {
-            if let Err(e) = output.write_all(inspection_rules(&packaged_client(workspace)).as_bytes()) {
+            if let Err(e) = output.write_all(client_rules(&packaged_client(workspace)).as_bytes()) {
                 drop(output);
                 std::fs::remove_file(&file).ok();
                 return Err(format!("{}: {e}", file.display()));
@@ -499,20 +492,15 @@ mod tests {
     }
 
     #[test]
-    fn coordinator_rules_only_name_the_packaged_inspection_commands() {
+    fn coordinator_rules_allow_the_entire_packaged_client_only() {
         let exe = "C:/my x/workspace/bin/mu.exe";
-        let rules = inspection_rules(exe);
+        let rules = client_rules(exe);
         let patterns: Vec<_> = rules.lines().filter_map(|line| {
             let (pattern, _) = line.strip_prefix("prefix_rule(pattern = ")?.split_once(", decision = ")?;
             Some(serde_json::from_str::<Vec<String>>(pattern).unwrap())
         }).collect();
-        assert_eq!(patterns, vec![
-            vec![exe.to_string(), "status".into()],
-            vec![exe.to_string(), "inbox".into()],
-            vec![exe.to_string(), "agent".into(), "list".into()],
-            vec![exe.to_string(), "task".into(), "list".into()],
-        ]);
-        assert!(!rules.contains("respond") && !rules.contains("start"));
+        assert_eq!(patterns, vec![vec![exe.to_string()]]);
+        assert_eq!(rules.matches("decision = \"allow\"").count(), 1);
     }
 
     #[test]
@@ -521,7 +509,7 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         let file = d.join(".codex").join("rules").join("muthur.rules");
         write_coordinator_rules(&d).unwrap();
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), inspection_rules(&packaged_client(&d)));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), client_rules(&packaged_client(&d)));
         std::fs::write(&file, "# user opted out\n").unwrap();
         write_coordinator_rules(&d).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "# user opted out\n");
