@@ -211,7 +211,7 @@ const HOW: &str = "Commands of mu, of the task system and of the code host need 
 fn terminal_flags(cwd: &Path, settings: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let (hooks, commands) = hooks::flags(settings)?;
     let how = format!(
-        "{HOW} For status, inbox, agent list and task list, prefer the installed client at {:?} rather than looking it up on PATH. MUTHUR's local Codex rules name that exact executable.",
+        "{HOW} For all mu commands, prefer the installed client at {:?} rather than looking it up on PATH. MUTHUR's local Codex rules name that exact executable.",
         hooks::packaged_client(cwd)
     );
     let mut set = vec![
