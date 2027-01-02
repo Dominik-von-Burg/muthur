@@ -88,12 +88,13 @@ pub fn missed_text(d: &DueItem) -> Option<String> {
     Some(format!("missed {} day{} ({})", d.missed.len(), if d.missed.len() == 1 { "" } else { "s" }, days.join(", ")))
 }
 
-/// "Skip today and 2 missed days?" (or just "Skip today?").
+/// Name the selected occurrence even when it is in the past or future.
 pub fn confirm_text(d: &DueItem) -> String {
+    let date = iso_day(&d.due);
     match d.missed.len() {
-        0 => "Skip today?".to_string(),
-        1 => "Skip today and 1 missed day?".to_string(),
-        n => format!("Skip today and {n} missed days?"),
+        0 => format!("Skip the {date} occurrence?"),
+        1 => format!("Skip the {date} occurrence and 1 earlier occurrence?"),
+        n => format!("Skip the {date} occurrence and {n} earlier occurrences?"),
     }
 }
 
@@ -166,7 +167,13 @@ mod tests {
         assert_eq!(missed_text(&item("x", true, &[])), None);
         assert_eq!(missed_text(&item("x", true, &["2026-12-13", "2026-12-14"])).as_deref(), Some("missed 2 days (12-13, 12-14)"));
         assert_eq!(missed_text(&item("x", true, &["2026-12-13"])).as_deref(), Some("missed 1 day (12-13)"));
-        assert_eq!(confirm_text(&item("x", true, &["2026-12-13", "2026-12-14"])), "Skip today and 2 missed days?");
-        assert_eq!(confirm_text(&item("x", false, &[])), "Skip today?");
+    }
+
+    #[test]
+    fn skip_confirmation_names_the_selected_date() {
+        let upcoming = item("2027-01-01T08:00:00+00:00", false, &["2026-12-18", "2026-12-25"]);
+        let overdue = item("2026-12-25T08:00:00+00:00", true, &["2026-12-18"]);
+        assert_eq!(confirm_text(&upcoming), "Skip the 2027-01-01 occurrence and 2 earlier occurrences?");
+        assert_eq!(confirm_text(&overdue), "Skip the 2026-12-25 occurrence and 1 earlier occurrence?");
     }
 }
