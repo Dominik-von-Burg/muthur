@@ -210,6 +210,10 @@ const HOW: &str = "Commands of mu, of the task system and of the code host need 
 /// user's settings, and no other session has it.
 fn terminal_flags(cwd: &Path, settings: &Path) -> Result<(Vec<String>, Vec<String>), String> {
     let (hooks, commands) = hooks::flags(settings)?;
+    let how = format!(
+        "{HOW} For status, inbox, agent list and task list, prefer the installed client at {:?} rather than looking it up on PATH. MUTHUR's local Codex rules name that exact executable.",
+        hooks::packaged_client(cwd)
+    );
     let mut set = vec![
         // only MUTHUR's own folder counts, no folder above it. It is said to be trusted here, else Codex asks at every start
         "project_root_markers=[]".to_string(),
@@ -221,7 +225,7 @@ fn terminal_flags(cwd: &Path, settings: &Path) -> Result<(Vec<String>, Vec<Strin
         "web_search=\"disabled\"".into(),
         // the server that opens the conversation lets go of it at once
         "thread_unload_delay_secs=0".into(),
-        format!("developer_instructions={}", hooks::text(HOW)),
+        format!("developer_instructions={}", hooks::text(&how)),
     ];
     set.extend(hooks);
     let mut flags: Vec<String> = OFF.iter().flat_map(|f| ["--disable".to_string(), f.to_string()]).collect();
@@ -581,6 +585,7 @@ impl AgentCli for Codex {
         signed_in(&c).map_err(|e| format!("MUTHUR was not started on {NAME}: {e}"))
     }
     fn coordinator(&self, spec: &CoordinatorSpec) -> Result<TerminalCommand, AgentError> {
+        hooks::write_coordinator_rules(spec.cwd).map_err(AgentError::Refused)?;
         let (mut flags, commands) = terminal_flags(spec.cwd, spec.settings).map_err(AgentError::Refused)?;
         for (key, field) in [("model", COORDINATOR_MODEL), ("model_reasoning_effort", COORDINATOR_EFFORT)] {
             flags.extend(spec.values.text(field).into_iter().flat_map(|v| ["-c".to_string(), format!("{key}={}", hooks::text(v))]));
