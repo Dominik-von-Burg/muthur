@@ -1,5 +1,5 @@
 //! MUTHUR home discovery, the projects.yaml seed, the state folder, locks and atomic writes.
-pub use crate::cmd::home::{home_candidates, is_home, WORKSPACE_DIR};
+pub use crate::cmd::home::{is_home, WORKSPACE_DIR};
 use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -50,7 +50,7 @@ pub fn seed_projects(home: &Path) -> std::io::Result<bool> {
 /// `cmd::home::find_home`. A new install gets its projects.yaml here (first start after unzipping).
 pub fn find_home() -> PathBuf {
     let home = crate::cmd::home::find_home();
-    if crate::cmd::home::installed().is_some_and(|d| d == home) {
+    if is_home(&home) {
         let _ = seed_projects(&home);
     }
     home
@@ -203,7 +203,7 @@ mod tests {
         std::fs::create_dir_all(&ws).unwrap();
         assert!(!is_home(&ws));
         std::fs::write(ws.join("AGENTS.md"), "rules\n").unwrap();
-        assert_eq!(home_candidates(&ws).into_iter().find(|d| is_home(d)), Some(ws.clone()));
+        assert!(is_home(&ws));
         assert!(seed_projects(&ws).unwrap());
         assert_eq!(std::fs::read_to_string(ws.join("projects.yaml")).unwrap(), crate::cmd::platform::named(PROJECTS_SEED));
         std::fs::write(ws.join("projects.yaml"), "projects: []\n").unwrap();

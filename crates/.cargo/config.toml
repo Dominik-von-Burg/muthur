@@ -6,8 +6,5 @@ MU_CLAUDE = { value = "C:/no-real-agent-in-tests/claude", force = true }
 MU_COPILOT = { value = "C:/no-real-agent-in-tests/copilot", force = true }
 MU_CODEX = { value = "C:/no-real-agent-in-tests/codex", force = true }
 
-# Nothing that Cargo starts finds the MUTHUR folder of whoever runs it: a session that MUTHUR started has MU_HOME set to the
-# user's live one. This folder (in crates/target) also gives the entries in the credential store their name (checked by
-# `no_test_can_reach_the_live_home` in core/src/credentials.rs). To run a build in another folder, start its exe directly.
-MU_HOME = { value = "target/test-home", relative = true, force = true }
+# Keep test state under each test workspace.
 MU_STATE_DIR = { value = "", force = true }

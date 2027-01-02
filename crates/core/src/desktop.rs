@@ -242,48 +242,47 @@ fn encode(value: impl Serialize) -> Result<Value, String> {
     serde_json::to_value(value).map_err(|e| e.to_string())
 }
 
-pub fn carry_out(request: Instruction) -> Result<Value, String> {
+pub(crate) fn carry_out(home: &std::path::Path, request: Instruction) -> Result<Value, String> {
     use Instruction::*;
     // MUTHUR's own session needs no projects: it must start when projects.yaml is damaged, to repair it
-    let home = status::find_home();
     match &request {
-        StartMu { host, renew } => return encode(coordinator::start(&home, *host, renew.as_deref())?),
-        MuConfirmed => return encode(coordinator::confirmed(&home)?),
-        MuRuns(id, pid) => return encode(coordinator::runs(&home, id, *pid)?),
-        CloseMu(id) => return encode(coordinator::close(&home, id)?),
+        StartMu { host, renew } => return encode(coordinator::start(home, *host, renew.as_deref())?),
+        MuConfirmed => return encode(coordinator::confirmed(home)?),
+        MuRuns(id, pid) => return encode(coordinator::runs(home, id, *pid)?),
+        CloseMu(id) => return encode(coordinator::close(home, id)?),
         Closing | StopWorkers | KeepOpen => {
             // the app must close when projects.yaml is damaged too: the sessions say which CLIs are in use
-            let agents = agents::Agents::in_use(&home, &crate::config::load(&home).unwrap_or(Value::Null));
+            let agents = agents::Agents::in_use(home, &crate::config::load(home).unwrap_or(Value::Null));
             return match request {
-                Closing => encode(agents::closing::begin(&agents, &home)?),
-                StopWorkers => encode(agents::closing::stop_all(&agents, &home)?),
+                Closing => encode(agents::closing::begin(&agents, home)?),
+                StopWorkers => encode(agents::closing::stop_all(&agents, home)?),
                 _ => {
-                    agents::closing::stay(&agents, &home)?;
-                    crate::starts::kick(&home, false);
+                    agents::closing::stay(&agents, home)?;
+                    crate::starts::kick(home, false);
                     Ok(Value::Null)
                 }
             };
         }
-        Providers => return encode(provider::views(&home)?),
+        Providers => return encode(provider::views(home)?),
         ProviderModels(id) => {
             let cli = crate::adapters::agent(id).ok_or_else(|| format!("Unknown agent provider: {id}"))?;
             return encode(cli.coordinator_models()?);
         }
         SwitchProvider(id, on) => {
-            provider::switch(&home, id, *on, false)?;
-            return encode(provider::views(&home)?);
+            provider::switch(home, id, *on, false)?;
+            return encode(provider::views(home)?);
         }
         SetForProvider { provider: id, setting, value } => {
-            provider::put(&home, id, setting, value.as_deref(), false)?;
-            return encode(provider::views(&home)?);
+            provider::put(home, id, setting, value.as_deref(), false)?;
+            return encode(provider::views(home)?);
         }
         SetSecret { provider, setting, value } => {
-            credentials::put(&home, provider, setting, value.as_ref())?;
-            return encode(provider::views(&home)?);
+            credentials::put(home, provider, setting, value.as_ref())?;
+            return encode(provider::views(home)?);
         }
         _ => {}
     }
-    let ctx = status::Ctx { by: crate::ledger::By::App, ..status::load()? };
+    let ctx = status::Ctx { by: crate::ledger::By::App, ..status::load_in(home)? };
     match request {
         Notified(ids) => encode(crate::ledger::mark_mu_notified(&ctx.home, &ids, "terminal")?),
         ApproveReviewed(target, head) => {

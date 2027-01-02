@@ -20,7 +20,7 @@ Each test builds a sandbox under `%TEMP%\mu-e2e-<name>-<pid>` (deleted when the 
 
 | Folder | Role | Env var |
 |---|---|---|
-| `home\` | MUTHUR home with a generated `projects.yaml` (one project `alpha`, GitHub `acme/alpha`, MUTHUR repo `acme/muthur`) | `MU_HOME` |
+| `workspace\` | MUTHUR workspace with a generated `projects.yaml` (one project `alpha`, GitHub `acme/alpha`, MUTHUR repo `acme/muthur`) | Located beside `mu-testbed` and above the CLI in `workspace/bin` |
 | `ws\alpha\` | the project workspace; its fake Beads DB is `.beads-mock.json` | (from projects.yaml) |
 | `bin\` | mu-mock copied as `claude.exe`, `copilot.exe`, `codex.exe`, `gh.exe`, `bd.exe`, marked as programs without a console (`windowless_mock`: one process less per call) | `MU_CLAUDE`, `MU_COPILOT`, `MU_CODEX`, `MU_GH`, `MU_BD` |
 | `user\` | the user profile: `.claude.json` (folder trust), `.claude\projects\` (transcripts) | `USERPROFILE`, `HOME`, `CLAUDE_CONFIG_DIR` |

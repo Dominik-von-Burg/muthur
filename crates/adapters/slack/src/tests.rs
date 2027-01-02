@@ -342,7 +342,6 @@ impl Served {
         let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let f = &installed().0;
         let home = folder(tag);
-        std::env::set_var("MU_HOME", &home);
         std::env::set_var("MU_MOCK_DIR", &home);
         {
             let mut st = f.state();

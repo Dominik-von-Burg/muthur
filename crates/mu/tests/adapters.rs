@@ -30,7 +30,6 @@ fn dir() -> &'static Path {
         for k in ["USERPROFILE", "HOME", "CLAUDE_CONFIG_DIR", "MU_MOCK_DIR"] {
             std::env::set_var(k, &d);
         }
-        std::env::set_var("MU_HOME", d.join("served"));
         d
     })
 }
@@ -218,7 +217,6 @@ fn a_running_service_takes_answers_from_the_window_and_from_a_channel() {
     use std::time::{Duration, Instant};
     install_all();
     let home = dir().join("served");
-    assert_eq!(mu_core::status::find_home(), home);
     let state = home.join("state");
     std::fs::create_dir_all(&state).unwrap();
     std::fs::write(home.join("projects.yaml"), "timezone: UTC\nprojects: []\nproviders:\n  pager:\n    enabled: true\n    channel: C2\n    users: [U7]\n").unwrap();

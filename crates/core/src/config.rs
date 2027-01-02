@@ -42,7 +42,7 @@ pub(crate) fn held(home: &Path) -> Result<Arc<Projects>, String> {
     if let Some(lost) = status::projects_lost(home) {
         return Err(refuse(lost));
     }
-    store::get(&p, || Projects::of(std::fs::read_to_string(&p).map_err(|e| format!("cannot read {}: {e} - set MU_HOME to the MUTHUR folder", p.display()))?))
+    store::get(&p, || Projects::of(std::fs::read_to_string(&p).map_err(|e| format!("cannot read {}: {e} - check the workspace in the MUTHUR installation", p.display()))?))
 }
 
 /// The parsed projects.yaml.
