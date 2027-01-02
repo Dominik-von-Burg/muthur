@@ -811,7 +811,8 @@ mod tests {
         fn frame(&mut self, events: Vec<Event>) {
             let input = RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 2400.0))), ..Default::default() };
             let mut act = None;
-            let out = self.ctx.clone().run_ui(input, |ui| act = (self.draw)(ui).or(act.take()));
+            let mut out = self.ctx.clone().run_ui(input, |ui| act = (self.draw)(ui).or(act.take()));
+            out.textures_delta.clear();
             self.act = act.or(self.act.take());
             self.texts.clear();
             for s in &out.shapes {

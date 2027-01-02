@@ -534,13 +534,14 @@ mod tests {
                     let mut input = egui::RawInput::default();
                     input.viewports.get_mut(&input.viewport_id).unwrap().native_pixels_per_point = Some(scale);
                     let mut y = 0.0;
-                    let out = ctx.run_ui(input, |ui| {
+                    let mut out = ctx.run_ui(input, |ui| {
                         // A small horizontal UI, as in the titlebar, gives the meter its entire height.
                         ui.allocate_ui_with_layout(Vec2::new(280.0, TITLE_H), egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             y = ui.max_rect().center().y;
                             meter_ui(ui, &p, &m, bar);
                         });
                     });
+                    out.textures_delta.clear();
                     let (mut texts, mut tracks) = (vec![], vec![]);
                     out.shapes.iter().for_each(|s| bounds(&s.shape, p.track, &mut texts, &mut tracks));
                     assert_eq!(texts.len(), 2);
@@ -559,10 +560,10 @@ mod tests {
         let ctx = egui::Context::default();
         let mut out = (vec![], [Rect::NOTHING; 6]);
         let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0))), ..Default::default() };
-        let _ = ctx.run_ui(input, |ui| {
+        ctx.run_ui(input, |ui| {
             let p = Pal::get(false);
             out = titlebar(ui, &p, Rect::from_min_size(Pos2::ZERO, Vec2::new(width, TITLE_H)), bar);
-        });
+        }).drop_without_applying_deltas();
         out
     }
 
@@ -615,9 +616,10 @@ mod tests {
         crate::theme::install(&ctx);
         let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 900.0))), ..Default::default() };
         input.viewports.get_mut(&input.viewport_id).unwrap().native_pixels_per_point = Some(scale);
-        let out = ctx.run_ui(input, |ui| {
+        let mut out = ctx.run_ui(input, |ui| {
             titlebar(ui, &Pal::get(false), Rect::from_min_size(Pos2::ZERO, Vec2::new(width, TITLE_H)), bar);
         });
+        out.textures_delta.clear();
         let mut found = vec![];
         out.shapes.iter().for_each(|s| add(&s.shape, &mut found));
         found.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));

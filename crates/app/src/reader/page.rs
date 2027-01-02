@@ -343,7 +343,7 @@ mod tests {
             self.time += 0.05;
             let mut open = None;
             let raw = egui::RawInput { screen_rect: Some(SCREEN), time: Some(self.time), events, focused: true, ..Default::default() };
-            let out = self.ctx.clone().run_ui(raw, |ui| {
+            let mut out = self.ctx.clone().run_ui(raw, |ui| {
                 while !self.page.done {
                     self.page.step(ui, &self.doc, Instant::now() + Duration::from_secs(5));
                 }
@@ -351,6 +351,7 @@ mod tests {
                     open = show(ui, &Pal::get(false), &self.doc, &self.page.page, &mut self.view, 1);
                 });
             });
+            out.textures_delta.clear();
             (open, out)
         }
 

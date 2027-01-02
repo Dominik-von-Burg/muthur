@@ -253,7 +253,8 @@ mod tests {
         let mut outcome = None;
         let mut frame = |events: Vec<Event>, seen: &mut Vec<(String, Rect)>| {
             let input = RawInput { events, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 700.0))), ..Default::default() };
-            let out = ctx.clone().run_ui(input, |ui| outcome = c.ui(ui.ctx(), &p, |_, id| (id == "d-1").then(|| "Tidy up".into())).or(outcome));
+            let mut out = ctx.clone().run_ui(input, |ui| outcome = c.ui(ui.ctx(), &p, |_, id| (id == "d-1").then(|| "Tidy up".into())).or(outcome));
+            out.textures_delta.clear();
             seen.clear();
             out.shapes.iter().for_each(|s| texts(&s.shape, seen));
         };

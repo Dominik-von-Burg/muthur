@@ -98,13 +98,13 @@ mod tests {
             assert!(img.pixels.iter().any(|p| p.a() > 200) && img.pixels.iter().any(|p| p.a() < 50), "{}", r.provider().id());
         }
         let ctx = egui::Context::default();
-        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+        ctx.run_ui(egui::RawInput::default(), |ui| {
             let p = Pal::get(false);
             for id in [None, Some("nobody")] {
                 assert!(show(ui, &p, id, SMALL, "").is_none() && in_button(ui.ctx(), id, p.text).is_none());
             }
             let first = adapters::providers().next().unwrap().provider().id();
             assert_eq!(show(ui, &p, Some(first), SMALL, "").unwrap().rect.size(), vec2(SMALL, SMALL));
-        });
+        }).drop_without_applying_deltas();
     }
 }
